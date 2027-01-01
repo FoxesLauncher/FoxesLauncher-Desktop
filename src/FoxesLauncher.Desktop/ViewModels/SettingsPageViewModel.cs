@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace FoxesLauncher.Desktop.ViewModels;
 
 /// <summary>
-/// “设置”页：编辑并校验游戏目录、Java、离线玩家名、内存与版本隔离。
+/// “设置”页：编辑并校验游戏目录、Java、离线玩家名、内存、版本隔离、下载源与启动选项（窗口分辨率、GC、额外 JVM 参数）。
 /// 只有点击“保存设置”才会持久化；切换页面会丢弃未保存的修改。
 /// </summary>
 public sealed partial class SettingsPageViewModel : PageViewModelBase
@@ -62,6 +62,31 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
                 "优先从 BMCLAPI 镜像下载版本、运行库与资源，失败时自动回退官方源。")
         ];
         SelectedDownloadSource = DownloadSourceOptions[0];
+
+        GcModeOptions =
+        [
+            new(
+                GameGcMode.G1,
+                "G1GC（推荐）",
+                "默认选择；吞吐与停顿较均衡，也是启动器此前一直使用的选项。"),
+            new(
+                GameGcMode.Zgc,
+                "ZGC（低延迟）",
+                "追求更低的停顿；需要 JDK 17 及以上（Java 21 可用），通常会占用更多内存。"),
+            new(
+                GameGcMode.Parallel,
+                "ParallelGC（吞吐优先）",
+                "适合更看重吞吐的场景；旧版 Java 兼容性较好。"),
+            new(
+                GameGcMode.Serial,
+                "SerialGC（小内存/调试）",
+                "单线程回收，适合很小内存或调试；现代客户端一般不建议。"),
+            new(
+                GameGcMode.JvmDefault,
+                "不指定（由 JVM 决定）",
+                "不额外传递 GC 参数，交给 JVM 默认策略（Java 21 默认通常是 G1）。")
+        ];
+        SelectedGcMode = GcModeOptions[0];
     }
 
     [ObservableProperty]
@@ -78,6 +103,23 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
 
     [ObservableProperty]
     public partial decimal MaxMemoryMb { get; set; } = LauncherRules.DefaultMaxMemoryMb;
+
+    /// <summary>游戏窗口宽度；0 且高度为 0 时使用游戏默认窗口尺寸。</summary>
+    [ObservableProperty]
+    public partial decimal WindowWidth { get; set; }
+
+    /// <summary>游戏窗口高度；0 且宽度为 0 时使用游戏默认窗口尺寸。</summary>
+    [ObservableProperty]
+    public partial decimal WindowHeight { get; set; }
+
+    public IReadOnlyList<GcModeOption> GcModeOptions { get; }
+
+    [ObservableProperty]
+    public partial GcModeOption SelectedGcMode { get; set; } = null!;
+
+    /// <summary>额外 JVM 参数（空格分隔）；默认空。</summary>
+    [ObservableProperty]
+    public partial string AdditionalJvmArguments { get; set; } = string.Empty;
 
     public IReadOnlyList<VersionIsolationOption> VersionIsolationOptions { get; }
 
@@ -263,6 +305,10 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
                                    ?? VersionIsolationOptions[0];
         SelectedDownloadSource = DownloadSourceOptions.FirstOrDefault(option => option.Mode == settings.DownloadSource)
                                  ?? DownloadSourceOptions[0];
+        WindowWidth = settings.WindowWidth;
+        WindowHeight = settings.WindowHeight;
+        SelectedGcMode = GcModeOptions.FirstOrDefault(option => option.Mode == settings.GcMode) ?? GcModeOptions[0];
+        AdditionalJvmArguments = settings.AdditionalJvmArguments ?? string.Empty;
     }
 
     private LauncherSettings BuildDraft() => new()
@@ -270,13 +316,17 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         GameDirectory = GameDirectory,
         JavaExecutablePath = string.IsNullOrWhiteSpace(JavaExecutablePath) ? null : JavaExecutablePath,
         PlayerName = PlayerName,
-        MinMemoryMb = ToMemoryInt(MinMemoryMb),
-        MaxMemoryMb = ToMemoryInt(MaxMemoryMb),
+        MinMemoryMb = ToInt(MinMemoryMb),
+        MaxMemoryMb = ToInt(MaxMemoryMb),
         VersionIsolationMode = SelectedVersionIsolation.Mode,
-        DownloadSource = SelectedDownloadSource.Mode
+        DownloadSource = SelectedDownloadSource.Mode,
+        WindowWidth = ToInt(WindowWidth),
+        WindowHeight = ToInt(WindowHeight),
+        GcMode = SelectedGcMode.Mode,
+        AdditionalJvmArguments = AdditionalJvmArguments ?? string.Empty
     };
 
-    private static int ToMemoryInt(decimal value)
+    private static int ToInt(decimal value)
     {
         if (value <= 0)
             return 0;

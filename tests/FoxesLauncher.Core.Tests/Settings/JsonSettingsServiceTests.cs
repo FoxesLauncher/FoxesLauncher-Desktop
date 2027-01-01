@@ -21,6 +21,10 @@ public sealed class JsonSettingsServiceTests
         Assert.Equal(LauncherRules.DefaultMaxMemoryMb, settings.MaxMemoryMb);
         Assert.Null(settings.JavaExecutablePath);
         Assert.Equal(VersionIsolationMode.Auto, settings.VersionIsolationMode);
+        Assert.Equal(GameGcMode.G1, settings.GcMode);
+        Assert.Equal(0, settings.WindowWidth);
+        Assert.Equal(0, settings.WindowHeight);
+        Assert.Equal(string.Empty, settings.AdditionalJvmArguments);
         Assert.False(File.Exists(paths.SettingsFilePath));
         Assert.Same(settings, service.Current);
     }
@@ -40,7 +44,11 @@ public sealed class JsonSettingsServiceTests
             PlayerName = "Alex_01",
             MinMemoryMb = 1024,
             MaxMemoryMb = 6144,
-            VersionIsolationMode = VersionIsolationMode.Always
+            VersionIsolationMode = VersionIsolationMode.Always,
+            WindowWidth = 1280,
+            WindowHeight = 720,
+            GcMode = GameGcMode.Zgc,
+            AdditionalJvmArguments = "-Dfile.encoding=UTF-8 -Xss4M"
         };
 
         using (var service = CreateService(paths))
@@ -54,6 +62,10 @@ public sealed class JsonSettingsServiceTests
         Assert.Contains("\"gameDirectory\"", json);
         Assert.Contains("\"minMemoryMb\"", json);
         Assert.Contains("\"versionIsolationMode\": \"always\"", json);
+        Assert.Contains("\"windowWidth\": 1280", json);
+        Assert.Contains("\"windowHeight\": 720", json);
+        Assert.Contains("\"gcMode\": \"zgc\"", json);
+        Assert.Contains("\"additionalJvmArguments\": \"-Dfile.encoding=UTF-8 -Xss4M\"", json);
 
         using var reloadedService = CreateService(paths);
         var reloaded = await reloadedService.LoadAsync();
@@ -115,6 +127,10 @@ public sealed class JsonSettingsServiceTests
         Assert.Equal("Alex", settings.PlayerName);
         Assert.Equal(LauncherRules.DefaultMinMemoryMb, settings.MinMemoryMb);
         Assert.Equal(2048, settings.MaxMemoryMb);
+        Assert.Equal(GameGcMode.G1, settings.GcMode);
+        Assert.Equal(0, settings.WindowWidth);
+        Assert.Equal(0, settings.WindowHeight);
+        Assert.Equal(string.Empty, settings.AdditionalJvmArguments);
     }
 
     [Fact]

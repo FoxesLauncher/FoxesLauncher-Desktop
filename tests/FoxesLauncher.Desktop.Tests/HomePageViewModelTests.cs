@@ -217,6 +217,31 @@ public sealed class HomePageViewModelTests
     }
 
     [Fact]
+    public async Task LaunchCommand_PassesWindowGcAndJvmOptionsFromSettings()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            WindowWidth = 960,
+            WindowHeight = 540,
+            GcMode = GameGcMode.Zgc,
+            AdditionalJvmArguments = "-Dfile.encoding=UTF-8 -Dfoxes.test=1"
+        };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        await context.ViewModel.OnNavigatedToAsync();
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+
+        var request = context.Launcher.LastRequest;
+        Assert.NotNull(request);
+        Assert.Equal(960, request!.WindowWidth);
+        Assert.Equal(540, request.WindowHeight);
+        Assert.Equal(GameGcMode.Zgc, request.GcMode);
+        Assert.Equal("-Dfile.encoding=UTF-8 -Dfoxes.test=1", request.AdditionalJvmArguments);
+    }
+
+    [Fact]
     public async Task LaunchCommand_WhenBackendFails_ShowsErrorAndAllowsRetry()
     {
         using var context = new HomeContext();

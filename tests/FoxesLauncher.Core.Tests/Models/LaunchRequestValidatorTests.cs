@@ -63,6 +63,72 @@ public sealed class LaunchRequestValidatorTests
         Assert.NotEmpty(errors);
     }
 
+    [Fact]
+    public void Validate_LaunchOptionDefaults_AreSafe()
+    {
+        var request = CreateRequest();
+
+        Assert.Empty(LaunchRequestValidator.Validate(request));
+        Assert.Equal(GameGcMode.G1, request.GcMode);
+        Assert.Equal(0, request.WindowWidth);
+        Assert.Equal(0, request.WindowHeight);
+        Assert.Equal(string.Empty, request.AdditionalJvmArguments);
+    }
+
+    [Theory]
+    [InlineData(960, 0)]
+    [InlineData(0, 540)]
+    [InlineData(639, 360)]
+    [InlineData(7681, 540)]
+    [InlineData(960, 359)]
+    [InlineData(960, 4321)]
+    public void Validate_InvalidWindowResolution_IsRejected(int width, int height)
+    {
+        var errors = LaunchRequestValidator.Validate(CreateRequest() with
+        {
+            WindowWidth = width,
+            WindowHeight = height
+        });
+
+        Assert.Contains(errors, error => error.Contains("窗口", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Validate_UndefinedGcMode_IsRejected()
+    {
+        var errors = LaunchRequestValidator.Validate(CreateRequest() with { GcMode = (GameGcMode)999 });
+
+        Assert.Contains(errors, error => error.Contains("GC 选项无效", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("-Xmx2G")]
+    [InlineData("-Xms512m")]
+    [InlineData("-cp foo.jar")]
+    [InlineData("foo")]
+    [InlineData("-Dname=\"a b\"")]
+    [InlineData("line1\nline2")]
+    public void Validate_InvalidAdditionalJvmArguments_IsRejected(string arguments)
+    {
+        var errors = LaunchRequestValidator.Validate(CreateRequest() with { AdditionalJvmArguments = arguments });
+
+        Assert.NotEmpty(errors);
+    }
+
+    [Fact]
+    public void Validate_ValidLaunchOptions_AreAccepted()
+    {
+        var errors = LaunchRequestValidator.Validate(CreateRequest() with
+        {
+            WindowWidth = 960,
+            WindowHeight = 540,
+            GcMode = GameGcMode.Zgc,
+            AdditionalJvmArguments = "-Dfile.encoding=UTF-8 -Xss4M"
+        });
+
+        Assert.Empty(errors);
+    }
+
     private static LaunchRequest CreateRequest() => new()
     {
         GameDirectory = Path.Combine(Path.GetTempPath(), "foxes-game"),

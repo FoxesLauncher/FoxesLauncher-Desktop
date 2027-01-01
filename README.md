@@ -29,9 +29,10 @@
 - **Fabric 加载器安装**：在「安装版本」页为已安装的原版版本安装 Fabric：从官方 Fabric Meta 读取版本列表（默认最新稳定版）与 profile JSON，保留官方 JVM 参数，写入新版本目录并补全 Fabric 运行库；不会修改原版目录、删除已有实例，也不覆盖同名非 Fabric 版本。目标版本名为 `<Minecraft 版本>-fabric-<加载器版本>`。
 - **Forge 加载器安装**：在「安装版本」页选择已安装的原版与 Forge 版本（从 Forge Maven 元数据读取可用版本，默认最新），由 Forge 官方安装器（`--installClient`）安装；自动选择满足版本要求的 Java（也支持设置中手动指定），缺少 `launcher_profiles.json` 时创建最小有效档案，损坏时拒绝运行并提示修复。安装器负责下载 Forge 库并运行处理器，通常需要几十秒到数分钟；目标版本名为 `<Minecraft 版本>-forge-<Forge 版本>`，不覆盖已有非 Forge 实例。
 - **实例管理**：首页显示选中版本的 mod 数量（`mods` 下的 jar，例如“mods：3 个”），提供「打开实例目录」与「删除版本」。删除需要二次确认，只删除 `versions/<版本名>` 目录（含 mods、saves 与配置），拒绝删除链接形式的目录，不触碰其它版本与 assets；游戏运行中不可删除。
+- **启动选项**：在「设置」页调整游戏窗口宽高（0 为游戏默认，宽高需同时设置）、垃圾回收器（G1 / ZGC / Parallel / Serial / 不指定）与额外 JVM 参数（空格分隔、带长度与危险参数校验）；启动时映射为 `-Xms/-Xmx`、GC 参数、`--width/--height` 与额外 JVM 参数，并在首页日志显示选项摘要。
 - 本机 Java 发现与版本探测（`JAVA_HOME`、`PATH`、常见安装目录、Minecraft 自带运行时），按版本要求自动选择；也支持在设置里手动指定。
 - 设置校验与 JSON 持久化；Serilog 文件日志；启动日志默认隐藏访问令牌等敏感内容。
-- 335 项自动化测试（Core 126 / Platform 35 / Backend 106 / Desktop 68），以及 Windows、Linux、macOS 三平台构建、测试、发布的 GitHub Actions 工作流。
+- 393 项自动化测试（Core 166 / Platform 35 / Backend 120 / Desktop 72），以及 Windows、Linux、macOS 三平台构建、测试、发布的 GitHub Actions 工作流。
 
 已经验证的内容：
 
@@ -42,7 +43,8 @@
 - **安装 Fabric 并加载 mod 的端到端验证（Windows）**：在全新目录中通过安装页（BMCLAPI）依次安装原版 1.21.8 与 Fabric 0.20.1（Fabric 新增 8 个文件、约 4.7 MB，其余 4357 个已有文件被跳过）；版本 JSON 保留了官方 `arguments.jvm`。向 `versions\1.21.8-fabric-0.20.1\mods` 放入 4 个 mod（Fabric API、Sodium、Lithium、FerriteCore）后，首页显示 **Fabric** 与“启动目录：实例隔离（自动）”；游戏日志出现 `Loading Minecraft 1.21.8 with Fabric Loader 0.20.1` 与 `Loading 50 mods:`（Fabric API 的模块也会计入），进入标题画面后优雅关闭，退出码 0；
 - **安装 Forge 的端到端验证（Windows）**：在全新目录安装原版 1.21.8 后，安装页列出 35 个 Forge 版本（默认 58.1.26）；点击「安装 Forge」后自动选用 Java 21 运行官方安装器，安装器日志显示依赖下载并成功写入版本；资源补全阶段新增 0 个文件、跳过 4395 个已有文件。首页选择 `1.21.8-forge-58.1.26`（显示 **Forge**、预检通过），启动 `Minecraft* Forge 1.21.8`：日志显示 ModLauncher 10.2.4 与 `--launchTarget forge_client`，进入标题画面后优雅关闭，退出码 0。夹具已清理；
 - **实例操作端到端验证（Windows）**：在含 2 个版本与 3 个 mod 的临时夹具中，首页显示 `mods：3 个`；「打开实例目录」在资源管理器中打开了该版本目录；删除二次确认可以取消，确认后仅 `versions/TestInstance`（含 mods、saves、配置）被删除，同级版本与 assets 保留，首页自动切换到剩余版本并显示“已删除版本 TestInstance。”。夹具与打开的窗口已清理；
-- **三平台 CI 已通过**：Windows / Linux / macOS 均完成构建、335 项测试、自包含发布与产物上传，最新结果见 [Actions 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)。
+- **启动选项端到端验证（Windows）**：在全新夹具中通过安装页（BMCLAPI）安装原版 1.21.8 后，在设置页把窗口设为 960×540、GC 选择「ZGC（低延迟）」、额外 JVM 参数填入 `-Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options` 并保存；保存前先验证只填宽度并写 `-Xmx2G` 会被拒绝并显示中文错误（不写入文件）。首页启动后进程命令行确认包含 `-Xms1024m -Xmx2048m -XX:+UseZGC -Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options --width 960 --height 540`；游戏窗口外框 962×572（客户区 960×540），进入标题画面并优雅关闭，退出码 0；夹具已清理；
+- **三平台 CI 已通过**：Windows / Linux / macOS 均完成构建、393 项测试、自包含发布与产物上传，最新结果见 [Actions 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)。
 
 **尚未验证**：微软/外置正版账号、Linux/macOS 真机游戏启动、NeoForge / Quilt / OptiFine 加载器安装、旧版原版与整合包，以及后台自动修复。NeoForge 安装器在当前网络下因 `maven.neoforged.net` 不可达而未能验证。已有版本 JSON 自带的 Fabric / Forge 等加载器无需“注入”即可随版本启动（已用 Fabric、Forge 验证）；目前可安装的加载器为 Fabric 与 Forge。详见[路线图](docs/roadmap.md)。
 
@@ -76,8 +78,10 @@
 | Forge 加载器安装（官方安装器、自动 Java 选择、launcher_profiles 保障） | ✅（真实 1.21.8 + Forge 58.1.26 安装并启动到标题画面） |
 | 真实 Minecraft 启动（Windows 本机） | ✅ 已用 Fabric 1.21.8 模组实例、全新安装的原版 1.21.8、自制 Fabric 与 Forge 实例验证；其它加载器安装未实现 |
 | 实例管理（mod 数量、打开实例目录、删除版本二次确认） | ✅（真实夹具验证；删除仅限版本目录，不触碰其它版本与 assets） |
+| 启动选项（窗口分辨率、GC、额外 JVM 参数） | ✅（真实原版 1.21.8 启动：命令行含 `-XX:+UseZGC`、`--width 960 --height 540` 与额外参数；窗口客户区 960×540；非法组合保存被拒绝） |
 | 微软 / 外置登录（Yggdrasil、authlib-injector）与账号库 | 计划中（阶段 1） |
 | Java 自动下载与安装 | 计划中（阶段 1） |
+| 全屏启动、按版本独立的启动设置 | 计划中（当前启动选项为全局设置，未支持 `--fullscreen`） |
 | Quilt / NeoForge / OptiFine 安装 | 计划中（阶段 2；Quilt 可复用 Fabric 管线，NeoForge 需可用的安装器来源） |
 | 资源下载测速、断点续传、后台自动修复与完整校验 | 计划中（阶段 1） |
 | 整合包、Mod、资源包、光影管理 | 计划中（阶段 2） |
@@ -124,11 +128,12 @@ dotnet run --project src/FoxesLauncher.Desktop
 5. 还没有版本或想安装原版？打开「安装版本」页，搜索并选择版本后点击「安装所选版本」。默认下载源为 Mojang 官方源，国内网络建议在「设置」中改为 BMCLAPI 镜像；安装 1.21.8 约需下载 530 MB（4359 个文件）。
 6. 安装原版后，可以在同一页的「安装 Fabric 加载器」区域选择原版版本与 Fabric 版本，点击「安装 Fabric」。加载器库通常只有几 MB；随后把 mod 放进 `versions/<版本名>/mods`，回首页选择 Fabric 版本启动即可（Fabric API 等 mod 自行准备）。
 7. 也可以在同一页的「安装 Forge 加载器」区域选择原版版本与 Forge 版本（例如 1.21.8 的 58.1.26），点击「安装 Forge」。Forge 官方安装器会使用 Java 下载库并运行处理器，通常需要几十秒到数分钟，且需要网络与可用 Java（版本要求来自原版 JSON，例如 1.21.8 需要 Java 21）；安装器会写入版本与库，并更新 `launcher_profiles.json` 与父版本客户端 jar。不要删除仍被其它启动器使用的 `launcher_profiles.json`。
-8. 首页选中版本后会立即显示启动前检查结果：通过即可启动；缺少客户端 jar、运行库/本地库或资源索引时会列出具体缺失项并禁用启动，可点击「补全资源」修复。补全只下载缺失或校验失败的文件，不会改动存档与配置。
+8. 在「设置」页的「启动选项」可以调整游戏窗口宽高（0 表示使用游戏默认窗口；宽高需同时设置，范围 640×360 到 7680×4320）、垃圾回收器（G1 / ZGC / Parallel / Serial / 不指定）与额外 JVM 参数（空格分隔；不支持引号、换行与 `-Xms/-Xmx`，详见下方说明）。保存后下次启动生效，首页启动日志会显示“启动选项：内存…，GC…，窗口…，额外 JVM 参数 N 项”。
+9. 首页选中版本后会立即显示启动前检查结果：通过即可启动；缺少客户端 jar、运行库/本地库或资源索引时会列出具体缺失项并禁用启动，可点击「补全资源」修复。补全只下载缺失或校验失败的文件，不会改动存档与配置。
 
 > 如果默认的 `%APPDATA%\.minecraft` 不存在或其中没有已安装版本，界面仍会正常打开，但会显示“暂无可用版本”，启动按钮不可用。此时请到「设置」把游戏目录改为已有 `.minecraft` 的位置，再回首页点击刷新。
 
-> 版本隔离保存在 `settings.json` 的 `"versionIsolationMode"`（`"auto"` / `"always"` / `"never"`）。旧版本的 `"enableVersionIsolation": true/false` 仅在不存在新字段时迁移：`true` → `"always"`，`false` → `"auto"`（旧默认值是 `false`，因此已有配置会变为自动隔离，实例型版本无需手动切换即可加载自带的 mod 与存档）；两字段同时存在时以新字段为准。下载源保存在 `"downloadSource"`（`"official"` / `"bmclapi"`），缺省为官方源；旧设置文件没有该字段时按官方源处理。
+> 版本隔离保存在 `settings.json` 的 `"versionIsolationMode"`（`"auto"` / `"always"` / `"never"`）。旧版本的 `"enableVersionIsolation": true/false` 仅在不存在新字段时迁移：`true` → `"always"`，`false` → `"auto"`（旧默认值是 `false`，因此已有配置会变为自动隔离，实例型版本无需手动切换即可加载自带的 mod 与存档）；两字段同时存在时以新字段为准。下载源保存在 `"downloadSource"`（`"official"` / `"bmclapi"`），缺省为官方源；旧设置文件没有该字段时按官方源处理。启动选项保存在 `"windowWidth"` / `"windowHeight"`（默认 0/0）、`"gcMode"`（`"g1"` / `"zgc"` / `"parallel"` / `"serial"` / `"jvmDefault"`，默认 `"g1"`）与 `"additionalJvmArguments"`（默认空字符串）；旧设置文件缺少这些字段时使用默认值。
 
 ### 运行后没有看到窗口？
 
@@ -195,10 +200,10 @@ FoxesLauncher-Desktop/
 │  ├─ FoxesLauncher.Backend/       # ProjBobcat 适配器、原版安装/资源补全、Fabric/Forge 安装、实例管理、下载源与镜像、启动前检查
 │  └─ FoxesLauncher.Desktop/       # Avalonia 应用：组合根、视图、ViewModel、主题、图标
 ├─ tests/
-│  ├─ FoxesLauncher.Core.Tests/    # 设置（含旧字段迁移与隔离策略）、启动/安装/加载器请求校验、Java 选择、版本排序、脱敏：126 项
+│  ├─ FoxesLauncher.Core.Tests/    # 设置（含旧字段迁移与隔离策略）、启动/安装/加载器请求校验（含窗口、GC、JVM 参数）、LauncherRules、Java 选择、版本排序、脱敏：166 项
 │  ├─ FoxesLauncher.Platform.Tests/# 路径布局、Java 输出解析：35 项
-│  ├─ FoxesLauncher.Backend.Tests/ # 版本映射/加载器识别、版本发现、启动前自检、原版安装与资源补全、Fabric/Forge 安装（HTTP 桩与假安装器）、实例统计与安全删除、日志脱敏与进程失败路径：106 项
-│  └─ FoxesLauncher.Desktop.Tests/ # 页面 ViewModel、导航、首页预检/补全/实例操作、安装页（原版 + Fabric + Forge）、隔离与下载源设置、启动状态与日志：68 项
+│  ├─ FoxesLauncher.Backend.Tests/ # 版本映射/加载器识别、版本发现、启动前自检、原版安装与资源补全、Fabric/Forge 安装（HTTP 桩与假安装器）、GameArguments 映射（GC/分辨率/额外参数）、实例统计与安全删除、日志脱敏与进程失败路径：120 项
+│  └─ FoxesLauncher.Desktop.Tests/ # 页面 ViewModel、导航、首页预检/补全/实例操作与启动选项传递、安装页（原版 + Fabric + Forge）、隔离/下载源/启动选项设置、启动状态与日志：72 项
 ├─ docs/
 │  ├─ architecture.md              # 架构、数据流、ProjBobcat 集成要点、扩展指南
 │  ├─ roadmap.md                   # 阶段规划与当前进度
@@ -257,7 +262,7 @@ flowchart LR
        └─ 「补全资源」：IGameInstallService.CompleteResourcesAsync
             └─ 校验已有文件 SHA1，只下载缺失或校验失败的客户端 jar、运行库/本地库、资源索引与资源
 
-设置页 → 校验（目录、玩家名、内存、Java 路径等）→ settings.json（临时文件 + 原子替换）
+设置页 → 校验（目录、玩家名、内存、Java 路径、窗口分辨率、GC、额外 JVM 参数等）→ settings.json（临时文件 + 原子替换）
 
 点击「启动游戏」→ 校验启动请求 → 检查版本目录
   └─ 解决 Java：手动探测，或发现后按版本要求选择
@@ -265,6 +270,7 @@ flowchart LR
             └─ 启动前检查：解析后的 Libraries/Natives、客户端 jar、资源索引、隔离提示
                  ├─ 有阻断错误 → 不启动，界面与日志列出缺失项
                  └─ 通过 → 构造 DefaultGameCore + LaunchSettings + OfflineAuthenticator
+                      └─ GameLaunchOptionMapper：内存 → -Xms/-Xmx；GC → GcType；窗口 → --width/--height；额外 JVM 参数 → AdditionalJvmArguments
                       └─ LaunchTaskAsync → 启动进度 / 游戏 stdout+stderr / 退出事件
                            └─ IProgress<LaunchLogEntry> → 首页日志面板与状态
 ```
@@ -289,6 +295,7 @@ flowchart LR
 - **Java 选择是启发式的**：自动模式按版本 JSON 的 `javaVersion.majorVersion` 选择主版本一致或更高的 Java；未匹配到足够新的 Java 时会明确拒绝自动启动并提示。不会自动下载 Java，也没有覆盖全部发行版安装位置；找不到时请在设置中手动指定。
 - **加载器与真实启动验证范围**：Windows 上已用真实 Fabric 1.21.8 模组实例验证自动隔离、加载器识别与启动（148 个 mod、退出码 0），用全新安装的原版 1.21.8 验证了安装、预检、补全与启动，在启动器内安装 Fabric 0.20.1 后加载 4 个 mod（共 50 个 mod 条目）正常启动，并通过 Forge 官方安装器安装 Forge 58.1.26 启动到 `Minecraft* Forge 1.21.8` 标题画面（退出码 0）。加载器来自版本 JSON / 安装器生成的 `mainClass` 与库，启动器**不需要也不执行“注入”**；目前**可以安装 Fabric 与 Forge**：Quilt、NeoForge、OptiFine 等安装尚未实现（NeoForge 安装器在当前网络下因 `maven.neoforged.net` 不可达未能验证）。Linux/macOS 只在 CI 中验证了构建、测试与发布，尚未做真机游戏启动验证；微软/外置正版账号、旧版原版/整合包与后台自动修复也未验证。
 - **实例管理的边界**：可以打开版本目录、显示 mod 数量、删除版本；删除不可恢复（含 mods、saves 与配置），不会备份，也不会清理 `launcher_profiles.json` 中残留的档案条目。版本重命名、备份/恢复与批量管理尚未实现。删除仅在本启动器认为“游戏未运行”时允许；如果游戏由其它进程启动，删除可能因文件占用而失败并给出提示。不要用「始终共享」模式下删除版本来清理共享目录的存档——共享模式下存档在 `.minecraft/saves`，不属于版本目录，不会被删除。
+- **启动选项的边界**：窗口分辨率只支持宽高，未支持全屏（`--fullscreen`）；启动选项是全局设置，不按版本保存。额外 JVM 参数按空白拆分为令牌，不支持引号与换行，最多 32 项、512 个字符；必须以 `-` 开头，禁止 `-Xms/-Xmx`（请使用内存设置）与 `-cp/-classpath/-jar`。GC 选项与 Java 版本不做兼容性检测：ZGC 需要 JDK 17+（Java 21 可用），不兼容时由 JVM 启动失败并在首页日志显示错误。额外参数会原样传给 Java 进程（系统进程列表中可见），但启动器日志只记录参数数量而不打印内容；不要在其中填写访问令牌等敏感信息。
 - **Fabric 安装的边界**：元数据（加载器列表与 profile JSON）来自官方 `meta.fabricmc.net`，没有镜像回退；Fabric 库在 BMCLAPI 下载源下可走镜像并回退官方。版本名固定为 `<Minecraft 版本>-fabric-<加载器版本>`，安装页不提供自定义名称；若同名目录已存在且不是对应的 Fabric 实例，会拒绝覆盖以避免破坏已有实例（可用「游戏版本」页确认目录状态）。需要先安装对应的原版版本；原版目录、存档与 mods 不会被修改。
 - **Forge 安装的边界**：通过 **Forge 官方安装器**（`java -jar forge-installer.jar --installClient <游戏目录>`）安装，需要已安装原版版本、可用 Java（按原版 JSON 的 `javaVersion.majorVersion` 自动选择或使用设置中指定的 Java）以及访问 `maven.minecraftforge.net`、`maven.creeperhost.net` 等下载源的网络；安装耗时通常几十秒到数分钟，期间界面显示安装器输出的关键行。版本列表来自 Forge Maven 元数据（官方失败时回退 BMCLAPI），默认选择最新 Forge 版本；版本名固定为 `<Minecraft 版本>-forge-<Forge 版本>`，目标目录已存在且不是该 Forge 实例时会拒绝覆盖，已是该 Forge 实例时会跳过安装器只做资源补全。Forge 安装器会更新 `launcher_profiles.json`（缺失时由启动器创建最小有效档案；文件损坏时拒绝运行并提示修复/备份后删除）并可能创建/更新 `versions/<原版>/<原版>.jar`，不会删除存档或 mods。NeoForge 安装器因当前网络限制未验证，也尚未实现 Quilt/OptiFine 安装。
 - **界面语言为简体中文**；暂未做多语言、深色主题与高对比度主题。当前固定浅色暖色主题。

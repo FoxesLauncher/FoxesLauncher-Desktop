@@ -838,7 +838,11 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             PlayerName = _settings.PlayerName,
             MinMemoryMb = _settings.MinMemoryMb,
             MaxMemoryMb = _settings.MaxMemoryMb,
-            VersionIsolationMode = _settings.VersionIsolationMode
+            VersionIsolationMode = _settings.VersionIsolationMode,
+            WindowWidth = _settings.WindowWidth,
+            WindowHeight = _settings.WindowHeight,
+            GcMode = _settings.GcMode,
+            AdditionalJvmArguments = _settings.AdditionalJvmArguments
         };
 
         var progress = new Progress<LaunchLogEntry>(entry => OnLaunchLog(sessionId, entry));

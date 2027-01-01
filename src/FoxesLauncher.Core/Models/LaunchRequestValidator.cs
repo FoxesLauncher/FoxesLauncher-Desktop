@@ -32,6 +32,18 @@ public static class LaunchRequestValidator
         if (request.MinMemoryMb > request.MaxMemoryMb)
             errors.Add("最小内存不能大于最大内存。");
 
+        var resolutionError = LauncherRules.ValidateResolution(request.WindowWidth, request.WindowHeight);
+        if (resolutionError is not null)
+            errors.Add(resolutionError);
+
+        var gcError = LauncherRules.ValidateGcMode(request.GcMode);
+        if (gcError is not null)
+            errors.Add(gcError);
+
+        var jvmArgumentsError = LauncherRules.ValidateAdditionalJvmArguments(request.AdditionalJvmArguments);
+        if (jvmArgumentsError is not null)
+            errors.Add(jvmArgumentsError);
+
         return errors;
     }
 }

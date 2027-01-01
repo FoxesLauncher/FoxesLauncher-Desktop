@@ -61,15 +61,15 @@ FoxesLauncher Desktop 是一个全新的 Minecraft 启动器，不基于 PCL2 �
 
 ### 4.2 设置模型与持久化
 
-- 模型：`Core/Settings/LauncherSettings.cs`，不可变 `record`：`GameDirectory`、`JavaExecutablePath`、`PlayerName`、`MinMemoryMb`、`MaxMemoryMb`、`VersionIsolationMode`（`Auto` / `Always` / `Never`，默认 `Auto`；JSON 中为 `"versionIsolationMode": "auto" | "always" | "never"`）。
+- 模型：`Core/Settings/LauncherSettings.cs`，不可变 `record`：`GameDirectory`、`JavaExecutablePath`、`PlayerName`、`MinMemoryMb`、`MaxMemoryMb`、`VersionIsolationMode`（`Auto` / `Always` / `Never`，默认 `Auto`；JSON 中为 `"versionIsolationMode": "auto" | "always" | "never"`）、`WindowWidth` / `WindowHeight`（默认 0/0，即游戏默认窗口）、`GcMode`（`G1` / `Zgc` / `Parallel` / `Serial` / `JvmDefault`，默认 `G1`；JSON 为 `"gcMode": "g1" | "zgc" | "parallel" | "serial" | "jvmDefault"`）、`AdditionalJvmArguments`（空格分隔字符串，默认空）。
 - 旧设置迁移：`JsonSettingsService` 仅在 JSON 不存在 `versionIsolationMode` 时读取旧布尔字段 `enableVersionIsolation`：`true` → `Always`，`false` → `Auto`（旧默认值）；新字段优先，不覆盖已保存的三态设置。迁移只发生在读取时，用户下次保存设置才会以新格式写回。
 - 隔离策略：`Core/Services/VersionIsolationPolicy.cs` 的 `ShouldIsolate(mode, versionDirectory)` 是唯一判定入口，界面（首页启动目录说明）与后端启动共用。`Always` / `Never` 直接返回；`Auto` 检查版本目录下是否存在实例数据标记（`mods`、`config`、`saves`、`resourcepacks`、`shaderpacks`、`options.txt`、`servers.dat`、`.fabric`、`.mixin.out`）。
-- 下载源：`LauncherSettings.DownloadSource`（`Official` / `Bmclapi`，默认 `Official`；JSON 中为 `"downloadSource": "official" | "bmclapi"`）。安装与补全使用该设置；BMCLAPI 不可用时回退官方源。所有枚举（`versionIsolationMode`、`downloadSource`）以 camelCase 字符串写入 JSON。
-- 校验：`LauncherSettingsValidator` 与 `LauncherRules` 共享同一套规则，界面与写入层使用同一校验器。允许环境变量（例如 `%APPDATA%\.minecraft`），规范化后展开并去除末尾分隔符。
+- 下载源：`LauncherSettings.DownloadSource`（`Official` / `Bmclapi`，默认 `Official`；JSON 中为 `"downloadSource": "official" | "bmclapi"`）。安装与补全使用该设置；BMCLAPI 不可用时回退官方源。所有枚举（`versionIsolationMode`、`downloadSource`、`gcMode`）以 camelCase 字符串写入 JSON。
+- 校验：`LauncherSettingsValidator` 与 `LauncherRules` 共享同一套规则，界面与写入层使用同一校验器。允许环境变量（例如 `%APPDATA%\.minecraft`），规范化后展开并去除末尾分隔符。窗口分辨率、GC 与额外 JVM 参数同样走 `LauncherRules`（见 7.11）。
 - 持久化：`JsonSettingsService` 使用 camelCase、UTF-8 无 BOM、缩进输出；写入时先写同目录临时文件，再 `File.Move(..., overwrite: true)`，避免半写文件。
 - 损坏处理：JSON 解析失败或读取失败时记录警告并回退默认设置，不静默删除原文件；首次运行的文件缺失只返回默认值，不强行创建文件。
 - 并发：服务内部用 `SemaphoreSlim` 串行化加载/保存；`LoadAsync` 缓存当前快照，`SaveAsync` 校验失败抛出 `SettingsValidationException`，不写文件。
-- UI 侧：设置页编辑可变的表单字段，只有点击「保存设置」才会构造不可变快照并保存；切换页面丢弃未保存修改（有「还原修改」按钮）。首页/版本页每次激活都从 `ISettingsService` 读取最新值。
+- UI 侧：设置页编辑可变的表单字段（包括窗口分辨率、GC 与额外 JVM 参数），只有点击「保存设置」才会构造不可变快照并保存；切换页面丢弃未保存修改（有「还原修改」按钮）。首页/版本页每次激活都从 `ISettingsService` 读取最新值。
 
 ### 4.3 时间与路径注意点
 
@@ -154,7 +154,7 @@ gameDirectory
 
 `ProjBobcatGameLauncher.LaunchAsync` 的顺序：
 
-1. 校验 `LaunchRequest`（`LaunchRequestValidator`：版本 ID 不允许路径字符、目录为绝对路径、玩家名规则、内存范围、最小 ≤ 最大）。
+1. 校验 `LaunchRequest`（`LaunchRequestValidator`：版本 ID 不允许路径字符、目录为绝对路径、玩家名规则、内存范围、最小 ≤ 最大、窗口分辨率、GC 与额外 JVM 参数，规则见 7.11）。
 2. 检查 `versions/<versionId>` 是否存在；否则返回“未找到版本…”。
 3. 在 `Task.Run` 中创建 `DefaultVersionLocator`（绑定内存账号解析器，`ClientToken` 为稳定的启动器常量）并调用 `GetGame(versionId)` 解析版本与档案；locator 构造会读写 `launcher_profiles.json`，因此不能放在 UI 线程。
 4. 解决 Java（见第 6 节）。
@@ -168,7 +168,7 @@ gameDirectory
    - `GamePath` 为隔离目录（如启用）或游戏根；`GameResourcePath = root`（2.1.2 中两者仅出现在启动参数日志里，不参与路径计算；因是 `required` 仍按语义填写）；
    - `UseShellExecute = false` 以捕获 stdout/stderr；
    - `NativeReplacementPolicy = Disabled`（骨架阶段最安全，不替换本地原生库）；
-   - `GameArguments`：`Java = JavaRuntimeInfo(path, OSPlatform, Architecture, false, false)`、内存、`GcType.G1Gc`、无自定义分辨率/JVM 参数；
+   - `GameArguments`：`Java = JavaRuntimeInfo(path, OSPlatform, Architecture, false, false)`；内存、GC、窗口分辨率与额外 JVM 参数来自 `GameLaunchOptionMapper.Map(request)`（见 7.11）；`ServerSettings` / `JoinWorldName` / `AdvanceArguments` 为 null；
    - `Authenticator = OfflineAuthenticator { Username = PlayerName, LauncherAccountParser = locator.LauncherAccountParser }`；
    - `GameEnvironmentVariables = []`、`UseV4NetworkingStack = false`、`PreferUtf8Encoding = true`、`AutoApplyFixForOldMultiPlayerGame = false`、`OldGameTrustStorePath = null`。
 9. 在 `Task.Run` 中调用 `core.LaunchTaskAsync(settings)`（避免阻塞 UI 线程，也避免在 Avalonia 同步上下文上死锁）。
@@ -293,6 +293,23 @@ Core：`IGameInstanceService`（`CountModsAsync`、`DeleteVersionAsync`）、`In
 - **限制**：运行状态只来自本启动器当前会话，无法检测外部进程启动的游戏（删除可能因占用失败并提示）；不提供重命名、备份/回收站；不清理残留的 profile 条目；共享模式（`Never`）下存档位于根 `.minecraft/saves`，删除版本目录不会删除它们。
 
 
+### 7.11 启动选项（`Backend/GameLaunchOptionMapper.cs`、`Core/Models/LauncherRules.cs`）
+
+启动选项是全局设置（不按版本保存），在设置页编辑、保存在 `settings.json`，通过 `LaunchRequest` 传到后端：
+
+1. **模型与默认值**：`LauncherSettings` / `LaunchRequest` 新增 `WindowWidth`、`WindowHeight`（默认 0/0，表示使用游戏默认窗口）、`GcMode`（`GameGcMode`：`G1` / `Zgc` / `Parallel` / `Serial` / `JvmDefault`，默认 `G1`，保持此前的固定行为）、`AdditionalJvmArguments`（默认空字符串）。JSON 字段为 `windowWidth`、`windowHeight`、`gcMode`、`additionalJvmArguments`（`gcMode` 用 camelCase 字符串）。旧设置文件缺少字段时使用默认值。
+2. **校验**：`LauncherRules` 提供共享规则，`LauncherSettingsValidator` 与 `LaunchRequestValidator` 都调用，设置页保存前与启动后端使用同一套判断：
+   - 分辨率：`0×0` 表示自动；宽高要么同时为 0，要么同时设置，宽 640–7680、高 360–4320；只填一边或越界给出中文错误。
+   - GC：必须为已定义的枚举值（防止手改 JSON 为未知整数）。
+   - 额外 JVM 参数：最多 512 字符、32 项，单项最多 160 字符；不能含换行/控制字符或引号（按空白拆分，不支持引号）；每项必须以 `-` 开头；禁止 `-Xms`/`-Xmx`（请用内存设置）与 `-cp`/`-classpath`/`-jar`。`LauncherRules.ParseAdditionalJvmArguments` 返回拆分后的令牌列表。
+3. **界面**：`SettingsPageViewModel` 暴露 `WindowWidth` / `WindowHeight`（`NumericUpDown`，0–7680 / 0–4320）、`GcModeOptions`（5 个带说明的选项，默认 G1）、`SelectedGcMode` 与 `AdditionalJvmArguments`（`TextBox`，MaxLength 512）；`Apply` 从设置回填、`BuildDraft` 写回。`HomePageViewModel` 启动时把四项写入 `LaunchRequest`。
+4. **映射**：`GameLaunchOptionMapper.Map(request)` 返回 `GameLaunchOptionValues`（内存、`GcType`、`ResolutionModel?`、额外参数列表），`ProjBobcatGameLauncher` 再构造 `GameArguments`（`Java` 仍由启动器填入）。映射为 `G1 → G1Gc`、`Zgc → ZGc`、`Parallel → ParallelGc`、`Serial → SerialGc`、`JvmDefault → Disable`（ProjBobcat 不输出 GC 参数）；`0×0 → Resolution = null`，否则 `ResolutionModel { Width, Height, FullScreen = false }`；额外参数按空白拆分。映射独立可单测，不启动 JVM。
+5. **ProjBobcat 2.1.2 的实际拼接**（见第 11 节）：`AdditionalJvmArguments` 先于 `-Xms/-Xmx` 与 GC 参数输出；`Resolution` 只有在版本 `arguments.game` 包含 `has_custom_resolution` 且非默认时才追加 `--width/--height`；`ResolutionModel.FullScreen` 未被使用，因此本项目不提供全屏启动。
+6. **日志**：启动时只记录摘要（如“启动选项：内存 1024–2048 MB，GC ZGC，窗口 960×540，额外 JVM 参数 2 项。”），不打印额外参数内容；真实 JVM 命令行仍会被 ProjBobcat 的 `LaunchLogEventDelegate` 发出，由既有日志脱敏规则处理。
+7. **真实 E2E（2027-01-02，Windows）**：全新夹具安装原版 1.21.8 后，在设置页把窗口设为 960×540、GC 选「ZGC（低延迟）」、额外参数填 `-Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options` 并保存；先验证只填宽度并写 `-Xmx2G` 时保存被拒绝并显示“窗口宽度和高度需要同时设置…”与“内存请在内存设置中调整…”，且未写文件。保存后 `settings.json` 写入 `"windowWidth": 960`、`"windowHeight": 540`、`"gcMode": "zgc"`、`"additionalJvmArguments": "-Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options"`。首页启动后进程命令行确认含 `-Xms1024m -Xmx2048m -XX:+UseZGC -Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options --width 960 --height 540`；游戏窗口外框 962×572（客户区 960×540），进入标题画面，优雅关闭退出码 0；夹具与临时文件已清理。
+
+**边界**：启动选项为全局设置、不按版本保存；不支持全屏（`FullScreen` 在 ProjBobcat 2.1.2 中未被消费）；不检测 GC 与 Java 版本是否兼容（ZGC 需要 JDK 17+，不兼容时由 JVM 启动失败并显示日志）；额外 JVM 参数不支持引号与换行、不能含空格分隔的参数值；额外参数会原样出现在系统进程列表中（启动器日志只记录数量）。
+
 ## 8. 线程模型
 
 | 场景 | 线程 | 说明 |
@@ -305,6 +322,7 @@ Core：`IGameInstanceService`（`CountModsAsync`、`DeleteVersionAsync`）、`In
 | 启动调用 | 线程池 | `Task.Run(() => core.LaunchTaskAsync(...))` |
 | ProjBobcat 日志/退出事件 | 线程池 / 进程输出线程 | 转换为 `IProgress<LaunchLogEntry>`；UI 的 `Progress<T>` 会 post 回 UI 线程 |
 | 设置保存 | 异步 + 信号量 | 临时文件 + 原子移动，不阻塞 UI |
+| 启动选项校验与映射 | UI 线程（保存与构造请求）及启动准备线程（映射） | 纯计算，不访问网络或磁盘；日志只记录选项摘要，不打印额外参数内容 |
 | 版本安装 / 补全资源 | UI 线程发起，HTTP 与文件 I/O 异步 | 8 路并发下载；进度经 `Progress<T>` 回 UI；预检/补全期间禁用冲突操作 |
 | Forge 安装器进程 | 后台进程 + 线程池 | stdout/stderr 逐行回调，仅关键行转为进度；整体 600 秒超时；取消/超时结束进程树；失败保留输出尾部 |
 | 退出清理 | UI 线程触发 Host 停止；会话释放可在线程池 | 见第 3、7 节 |
@@ -317,6 +335,7 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 - **安装版本页**：搜索 + “显示快照与旧版本”筛选远程版本；`ListBox` 虚拟化显示（默认只显示正式版）；选中版本后安装，显示进度条、状态与“已安装”标记；游戏目录与下载源取自设置。同一页的「安装 Fabric 加载器」区域列出已安装的原版版本（仅 Vanilla、非损坏）与 Fabric 版本（默认最新稳定版）；原版安装成功后会刷新并选中新版本，便于紧接着安装 Fabric。同页的「安装 Forge 加载器」区域同样列出已安装的原版与 Forge 版本（默认最新），显示将创建的版本名与“由 Forge 官方安装器创建”；缺少原版时提示先安装原版；安装期间显示安装器关键输出行。进度与结果在底部统一显示；安装期间禁用按钮，避免并发安装。
 - **首页预检**：选中版本后异步调用 `CheckPreflightAsync`；通过/警告/错误分别展示，缺失可修复文件时显示「补全资源」；修复进度使用同一 `InstallProgress`。预检结果不阻塞版本切换；过期结果用请求编号丢弃。
 - **首页实例操作**：快捷启动卡显示 mod 数量，并提供「打开实例目录」「删除版本」；删除使用内联二次确认，失败原因显示在状态与日志中。
+- **设置页**：游戏目录、Java、玩家名、版本隔离、下载源、内存与「启动选项」（窗口宽度/高度、GC、额外 JVM 参数）分区展示；保存前统一校验，错误以中文列在保存按钮下方；「还原修改」重新读取上次保存值。GC 与启动选项下拉框的选项 `ToString()` 返回中文标签以便无障碍读取。
 - **MVVM**：CommunityToolkit.Mvvm 的 partial 属性与 `[RelayCommand]`；页面 VM 通过构造函数注入接口。项目启用 Avalonia 12 的编译绑定，每个 View / DataTemplate 都声明 `x:DataType`。
 - **图标**：界面内联图标是 `Styles/Icons.axaml` 的 `StreamGeometry`；侧边栏图标以 SVG 路径字符串放在 VM 中，由视图层 `GeometryConverter` 解析，使 VM 单元测试不依赖 Avalonia 平台初始化。
 - **主题**：`Styles/Palette.axaml` 定义暖纸色 + 深咖 + 狐狸橙的色板，并覆盖 Fluent 2 的 `SystemAccentColor`；按钮与侧边栏导航使用自定义 `ControlTheme`（不依赖 Fluent 2 内部模板），普通输入控件复用 Fluent 2 并调整密度与圆角。
@@ -329,10 +348,10 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 
 | 测试项目 | 覆盖重点 | 数量 |
 | --- | --- | --- |
-| `FoxesLauncher.Core.Tests` | 设置读写/损坏回退/校验/规范化、旧布尔字段迁移、版本隔离策略、启动/安装/Fabric/Forge 加载器请求校验、Java 选择策略、版本自然排序、凭据脱敏 | 126 |
+| `FoxesLauncher.Core.Tests` | 设置读写/损坏回退/校验/规范化、旧布尔字段迁移、版本隔离策略、启动/安装/Fabric/Forge 加载器请求校验、窗口分辨率/GC/额外 JVM 参数校验与解析、Java 选择策略、版本自然排序、凭据脱敏 | 166 |
 | `FoxesLauncher.Platform.Tests` | 便携与默认路径布局、Java 输出解析、版本号/架构映射、探测健壮性 | 35 |
-| `FoxesLauncher.Backend.Tests` | 加载器/损坏原因映射（含自包含实例的 `mainClass`/`libraries` 识别）、真实 ProjBobcat 版本扫描与数字排序、启动前自检与可修复标记、原版安装/资源补全（版本清单、客户端/运行库/索引/资源下载、SHA1 校验、可重入、镜像优先与回退、429 回退、路径防护）、Fabric 安装（Meta 列表与 profile 保真、版本目录保护、幂等、镜像库、集成预检）、Forge 安装（元数据排序与镜像回退、Java 选择、launcher_profiles 创建/损坏、安装器 SHA1、假安装器成功/失败/缺 JSON、镜像、幂等、目录保护、集成预检）、实例统计与安全删除（顶层 jar、仅删目标版本、链接拒绝、非法 ID）、显式 Java 探测、进程启动失败路径、启动/错误/退出日志脱敏 | 106 |
-| `FoxesLauncher.Desktop.Tests` | 首页环境加载/状态机/启动日志/错误重试/快速退出竞态、首页启动目录与 mod 数量显示、首页预检/补全、打开实例目录、删除二次确认/取消/失败/运行中禁用、安装页（原版列表/筛选/安装进度/错误 + Fabric/Forge 版本选择、安装、错误与列表失败）、设置（隔离三态与下载源保存还原）、版本页状态、导航 | 68 |
+| `FoxesLauncher.Backend.Tests` | 加载器/损坏原因映射（含自包含实例的 `mainClass`/`libraries` 识别）、真实 ProjBobcat 版本扫描与数字排序、启动前自检与可修复标记、原版安装/资源补全（版本清单、客户端/运行库/索引/资源下载、SHA1 校验、可重入、镜像优先与回退、429 回退、路径防护）、Fabric 安装（Meta 列表与 profile 保真、版本目录保护、幂等、镜像库、集成预检）、Forge 安装（元数据排序与镜像回退、Java 选择、launcher_profiles 创建/损坏、安装器 SHA1、假安装器成功/失败/缺 JSON、镜像、幂等、目录保护、集成预检）、启动选项映射（内存、GC 模式、窗口分辨率、额外 JVM 参数、未定义枚举）、实例统计与安全删除（顶层 jar、仅删目标版本、链接拒绝、非法 ID）、显式 Java 探测、进程启动失败路径、启动/错误/退出日志脱敏 | 120 |
+| `FoxesLauncher.Desktop.Tests` | 首页环境加载/状态机/启动日志/错误重试/快速退出竞态、首页启动目录与 mod 数量显示、首页预检/补全、打开实例目录、删除二次确认/取消/失败/运行中禁用、安装页（原版列表/筛选/安装进度/错误 + Fabric/Forge 版本选择、安装、错误与列表失败）、设置（隔离三态/下载源/启动选项保存还原与非法输入拒绝）、首页启动选项传入请求、版本页状态、导航 | 72 |
 
 测试项目统一使用 **xunit.v3 3.2.2**。`.editorconfig` 对 `tests/**/*.cs` 关闭了 `xUnit1051`（测试中的临时文件调用无需逐一传取消令牌）；生产代码仍启用 `TreatWarningsAsErrors`。
 
@@ -342,9 +361,9 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 restore → build (Release) → test (Release, --no-build) → publish self-contained (win-x64 / linux-x64 / osx-arm64) → upload artifact (7 天)
 ```
 
-2027-01-02 的 `main` 运行（见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)）中，三个平台任务全部通过（构建、335 项测试、自包含发布、artifact 上传），产物为 `FoxesLauncher-win-x64`、`FoxesLauncher-linux-x64`、`FoxesLauncher-osx-arm64`。macOS 在 `macos-15-intel`（x64）runner 上构建与测试，并交叉发布 `osx-arm64` 自包含产物（arm64 池在本仓库多次长时间排队并被取消；测试与架构无关）；产物仍为 `FoxesLauncher-osx-arm64`。
+2027-01-02 的 `main` 运行（见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)）中，三个平台任务全部通过（构建、393 项测试、自包含发布、artifact 上传），产物为 `FoxesLauncher-win-x64`、`FoxesLauncher-linux-x64`、`FoxesLauncher-osx-arm64`。macOS 在 `macos-15-intel`（x64）runner 上构建与测试，并交叉发布 `osx-arm64` 自包含产物（arm64 池在本仓库多次长时间排队并被取消；测试与架构无关）；产物仍为 `FoxesLauncher-osx-arm64`。
 
-**验证边界**：应用窗口、设置、真实游戏安装/预检/补全/启动由维护者在 Windows 本机验证（2027-01-02：在全新目录通过安装页以 BMCLAPI 安装原版 1.21.8，4359 个文件、约 530 MB；删除一个运行库后预检阻断并只补全该文件；启动到标题画面、退出码 0。随后在同一页安装 Fabric 0.20.1（8 个文件、约 4.7 MB；4357 个已有文件跳过），放入 4 个 mod 后在自动隔离实例中启动，日志显示 Fabric Loader 0.20.1 与 `Loading 50 mods:`，退出码 0。另用 `EndlessMC` 临时副本验证自动隔离下加载 148 个 mod、退出码 0；真实 `D:\PCL2\.minecraft` 未被写入。同一全新目录随后通过安装页安装 Forge 58.1.26：自动选择 Java 21，官方安装器成功写入版本，补全新增 0 个文件、跳过 4395 个已有文件；首页显示 Forge 并预检通过，启动 `Minecraft* Forge 1.21.8` 到标题画面（ModLauncher 10.2.4、`--launchTarget forge_client`），退出码 0。三态版本隔离、旧设置迁移、加载器识别、启动前检查、原版安装/补全、Fabric 安装（Meta、profile 保真、目录保护、幂等、镜像回退）、Forge 安装（元数据、Java 选择、`launcher_profiles.json`、安装器 SHA1、假安装器与失败路径、幂等、目录保护）、SHA1 校验与路径防护由单元测试覆盖（网络用本地 HTTP 桩离线测试；Forge 真实安装器仅用于手工 E2E）；真实网络只验证了 BMCLAPI 路径，Fabric Meta 与 Forge Maven 为官方源。Linux/macOS 已由 CI 验证构建、测试与自包含发布，但尚未做真机游戏启动验证；微软/外置正版账号、Quilt/NeoForge/OptiFine 安装、旧版原版与整合包未验证。Backend 的启动成功路径没有自动化测试（需要真实 Minecraft 或可控制的模拟 JVM）；真实进程的手工 E2E 已覆盖原版、Fabric 与 Forge 实例。另用含 2 个版本与 3 个 mod 的临时夹具验证实例操作：首页显示“mods：3 个”、资源管理器打开版本目录、删除可取消、确认后仅目标版本目录被删除且同级版本与 assets 保留。
+**验证边界**：应用窗口、设置、真实游戏安装/预检/补全/启动由维护者在 Windows 本机验证（2027-01-02：在全新目录通过安装页以 BMCLAPI 安装原版 1.21.8，4359 个文件、约 530 MB；删除一个运行库后预检阻断并只补全该文件；启动到标题画面、退出码 0。随后在同一页安装 Fabric 0.20.1（8 个文件、约 4.7 MB；4357 个已有文件跳过），放入 4 个 mod 后在自动隔离实例中启动，日志显示 Fabric Loader 0.20.1 与 `Loading 50 mods:`，退出码 0。另用 `EndlessMC` 临时副本验证自动隔离下加载 148 个 mod、退出码 0；真实 `D:\PCL2\.minecraft` 未被写入。同一全新目录随后通过安装页安装 Forge 58.1.26：自动选择 Java 21，官方安装器成功写入版本，补全新增 0 个文件、跳过 4395 个已有文件；首页显示 Forge 并预检通过，启动 `Minecraft* Forge 1.21.8` 到标题画面（ModLauncher 10.2.4、`--launchTarget forge_client`），退出码 0。另在全新夹具安装原版 1.21.8 后，通过设置页把窗口设为 960×540、GC 选 ZGC、额外 JVM 参数填 `-Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options` 并保存（此前只填宽度与 `-Xmx2G` 的保存被拒绝并显示中文错误、未写文件）；启动后进程命令行确认含 `-Xms1024m -Xmx2048m -XX:+UseZGC -Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options --width 960 --height 540`，游戏窗口外框 962×572（客户区 960×540）并进入标题画面，退出码 0。三态版本隔离、旧设置迁移、加载器识别、启动前检查、原版安装/补全、Fabric 安装（Meta、profile 保真、目录保护、幂等、镜像回退）、Forge 安装（元数据、Java 选择、`launcher_profiles.json`、安装器 SHA1、假安装器与失败路径、幂等、目录保护）、启动选项（窗口/GC/额外 JVM 参数的校验、默认值与 GameArguments 映射）、SHA1 校验与路径防护由单元测试覆盖（网络用本地 HTTP 桩离线测试；Forge 真实安装器仅用于手工 E2E）；真实网络只验证了 BMCLAPI 路径，Fabric Meta 与 Forge Maven 为官方源。Linux/macOS 已由 CI 验证构建、测试与自包含发布，但尚未做真机游戏启动验证；微软/外置正版账号、Quilt/NeoForge/OptiFine 安装、全屏与按版本启动设置、旧版原版与整合包未验证。Backend 的启动成功路径没有自动化测试（需要真实 Minecraft 或可控制的模拟 JVM）；GameArguments 映射由单元测试覆盖，参数是否真正传给 JVM 与窗口尺寸由真实进程 E2E 验证（原版、Fabric 与 Forge 实例，及自定义 960×540/ZGC/额外参数）。另用含 2 个版本与 3 个 mod 的临时夹具验证实例操作：首页显示“mods：3 个”、资源管理器打开版本目录、删除可取消、确认后仅目标版本目录被删除且同级版本与 assets 保留。
 
 ## 11. ProjBobcat 2.1.2 集成备忘
 
@@ -363,6 +382,7 @@ restore → build (Release) → test (Release, --no-build) → publish self-cont
 11. **版本隔离与 `GamePath`**：`LaunchSettings.VersionInsulation` 是 2.1.2 中决定游戏目录的字段：`DefaultLaunchArgumentParser` 据此选择 `--gameDir`（`versions/<Version>` 或根目录），`DefaultGameCore` 据此选择进程工作目录；`libraries` / `assets` / `natives` 仍在根目录解析。自包含的 Fabric / Forge 版本不需要额外参数，`VersionInsulation=true` 即可加载版本目录下的 `mods` / `config` / `saves`。`GamePath` / `GameResourcePath` 在 2.1.2 中只被打印到启动参数日志，不参与路径计算；只改它们不会切换游戏目录。升级 ProjBobcat 时需重新核对该行为。
 12. **没有原版安装器**：ProjBobcat 2.1.2 不提供原版/完整版本安装器（只有加载器与整合包安装器），原版安装与资源补全由 `GameInstallService` 自行下载，`ResolveGame` 提供权威的运行库列表。`DefaultResourceCompleter` 可用作修复引擎但有两个坑：镜像 404 不会轮换到下一个来源；资源索引损坏时会静默跳过全部资源并返回成功，需要外部校验/重试包装。进度事件也不适合直接映射为单一进度条。升级 ProjBobcat 时若引入原版安装器，应重新评估。
 13. **加载器安装器的坑（已由 Fabric 与 Forge 实现规避）**：`FabricInstaller` 只写版本 JSON（不下载库，且丢弃 profile 的 `arguments.jvm`），并在目标版本目录已存在时清空该目录（可能删掉 `mods/saves`）；`QuiltInstaller` 会额外改写 `org.quiltmc:hashed` 库；`HighVersionForgeInstaller` 依赖 Java 运行安装处理器、不检查处理器退出码，且 `ForgeInstallerFactory` 对快照/预发布版本不可靠；NeoForge 没有安装器。本项目的 Fabric 安装已改为自行获取官方 profile JSON（保留原始字段与 `arguments.jvm`）、写入新的版本目录并复用下载/补全流程；后续加载器安装继续采用该方式，不要使用会清空实例目录的安装器。Forge 官方安装器要求游戏目录已有 `launcher_profiles.json`（否则输出 `There is no Minecraft launcher profile in "...", you need to run the launcher first!` 并以 1 退出），并会创建/更新 `versions/<mc>/<mc>.jar` 与档案；本项目在运行前检查/补建最小档案，运行后校验退出码与版本 JSON，而不是依赖 `HighVersionForgeInstaller`。
+14. **启动选项的拼接顺序**：`DefaultLaunchArgumentParser.ParseJvmHeadArguments` 先输出 `AdditionalJvmArguments`，再输出 `-Xms/-Xmx` 与 GC 参数（`GcType.Disable` 不输出），之后才是版本自带的 JVM 参数；`Resolution` 只有在版本 `arguments.game` 含 `has_custom_resolution` 且非默认时才追加 `--width/--height`；`ResolutionModel.FullScreen` 在 2.1.2 中未被使用，因此本项目不支持全屏启动。额外参数里的 `-Xms/-Xmx` 会被后面的内存设置覆盖（设置页与请求校验直接拒绝）。
 
 ## 12. 如何扩展
 
@@ -399,7 +419,7 @@ Core 的 `IGameLauncher` 是唯一入口。新增 Backend 实现（如 CmlLib �
 
 ## 13. 已知技术债与后续优先级
 
-1. **更多加载器安装**（优先）：原版安装、按需补全、Fabric 与 Forge 安装已完成并有真实 E2E；下一步评估 Quilt（复用 Fabric 管线）与 OptiFine，NeoForge 需先有可用的安装器来源（当前网络可达性不足）后再验证；Linux/macOS 真机游戏启动仍待验证。
+1. **更多加载器安装**（优先）：原版安装、按需补全、Fabric 与 Forge 安装、实例管理与启动选项（窗口/GC/额外 JVM 参数）已完成并有真实 E2E；下一步评估 Quilt（复用 Fabric 管线）与 OptiFine，NeoForge 需先有可用的安装器来源（当前网络可达性不足）后再验证；全屏/按版本启动设置、Java 自动下载、账号与 Linux/macOS 真机游戏启动仍待后续。
 2. **预检/补全的深化**：预检已能提前展示并支持一键补全缺失/损坏的运行文件；后续把错误结构化（错误码与参数）、增加启动时自动修复、后台资源校验与下载测速/断点续传，以及更细的诊断（内存不足、原生库与平台不匹配、旧版 virtual assets、logging 配置）。
 3. **账号持久化与安全**：当前只支持离线；引入真实账号时使用系统凭据库。
 4. **UI 自动化与无障碍**：已补侧边栏可读名称与图标按钮名称、主要文字对比度；仍需表单标签关联、live region、日志复制、键盘导航测试与 headless 渲染测试。当前 UI 验证依赖手工操作。
@@ -413,5 +433,6 @@ Core 的 `IGameLauncher` 是唯一入口。新增 Backend 实现（如 CmlLib �
 12. **会话边界与错误结构化**：把内部 `LaunchSession` 提升为 Core 的 `IGameSession`（Exited/Kill/状态）以根治快速退出竞态与重复启动问题；错误码与参数化文案替代 Core/Backend 直接产出中文文本。为下载、账号、实例模块预留 `IResourceInstaller`、`IAccountService`、`IInstanceStore`、`IJavaManager`。
 13. **实例管理范围**：已支持打开实例目录、mod 数量统计与带确认的删除；重命名、备份/恢复、回收站、批量操作、跨进程运行检测与删除后清理 profile 条目尚未实现。删除版本目录不会删除共享根 `.minecraft/saves`（共享模式）或整合包外部的存档；用户需理解删除的只是版本目录。
 14. **Forge / NeoForge 安装边界**：Forge 通过官方安装器（Java 进程）安装，整体 600 秒超时，没有百分比进度、只转发关键输出行，失败保留输出尾部；安装器会更新 `launcher_profiles.json` 并可能创建/更新 `versions/<mc>/<mc>.jar`；安装失败没有回滚/备份；NeoForge 因 `maven.neoforged.net` 在当前网络不可达而未实现/验证（`neoforged.forgecdn.net` 可访问，安装器能启动但依赖下载失败）。
+15. **启动选项范围**：窗口分辨率与 GC/额外 JVM 参数是全局设置，不按版本保存，不支持全屏；未检测 GC 与 Java 版本兼容性；额外 JVM 参数不支持引号/换行、禁止 `-Xms/-Xmx/-cp` 等；参数会出现在系统进程命令行中；后续可补全屏（通过游戏参数 `--fullscreen`）、按版本覆盖与参数预设。
 
 以上内容在 [roadmap.md](roadmap.md) 中按阶段展开。

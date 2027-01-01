@@ -22,7 +22,8 @@ public static class LauncherSettingsValidator
         {
             GameDirectory = NormalizePath(settings.GameDirectory),
             JavaExecutablePath = javaPath,
-            PlayerName = settings.PlayerName.Trim()
+            PlayerName = settings.PlayerName.Trim(),
+            AdditionalJvmArguments = (settings.AdditionalJvmArguments ?? string.Empty).Trim()
         };
     }
 
@@ -70,6 +71,18 @@ public static class LauncherSettingsValidator
             else if (!File.Exists(normalized.JavaExecutablePath))
                 errors.Add($"指定的 Java 可执行文件不存在：{normalized.JavaExecutablePath}");
         }
+
+        var resolutionError = LauncherRules.ValidateResolution(normalized.WindowWidth, normalized.WindowHeight);
+        if (resolutionError is not null)
+            errors.Add(resolutionError);
+
+        var gcError = LauncherRules.ValidateGcMode(normalized.GcMode);
+        if (gcError is not null)
+            errors.Add(gcError);
+
+        var jvmArgumentsError = LauncherRules.ValidateAdditionalJvmArguments(normalized.AdditionalJvmArguments);
+        if (jvmArgumentsError is not null)
+            errors.Add(jvmArgumentsError);
 
         return errors;
     }

@@ -22,4 +22,16 @@ public sealed record LaunchRequest
 
     /// <summary>版本隔离策略。决定使用版本目录还是共享 .minecraft 根目录作为游戏目录。</summary>
     public VersionIsolationMode VersionIsolationMode { get; init; } = FoxesLauncher.Core.Models.VersionIsolationMode.Auto;
+
+    /// <summary>游戏窗口宽度；0 且高度为 0 时使用游戏默认窗口尺寸。</summary>
+    public int WindowWidth { get; init; }
+
+    /// <summary>游戏窗口高度；0 且宽度为 0 时使用游戏默认窗口尺寸。</summary>
+    public int WindowHeight { get; init; }
+
+    /// <summary>垃圾回收器偏好，默认 G1。</summary>
+    public GameGcMode GcMode { get; init; } = GameGcMode.G1;
+
+    /// <summary>额外 JVM 参数（空格分隔）；默认空。</summary>
+    public string AdditionalJvmArguments { get; init; } = string.Empty;
 }

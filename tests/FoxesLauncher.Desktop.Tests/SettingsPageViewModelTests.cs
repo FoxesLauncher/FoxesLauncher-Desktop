@@ -19,7 +19,11 @@ public sealed class SettingsPageViewModelTests
             MinMemoryMb = 1024,
             MaxMemoryMb = 6144,
             VersionIsolationMode = VersionIsolationMode.Always,
-            DownloadSource = DownloadSource.Bmclapi
+            DownloadSource = DownloadSource.Bmclapi,
+            WindowWidth = 1280,
+            WindowHeight = 720,
+            GcMode = GameGcMode.Zgc,
+            AdditionalJvmArguments = "-Dfile.encoding=UTF-8"
         };
         context.Settings.Settings = settings;
 
@@ -31,6 +35,10 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal(6144m, context.ViewModel.MaxMemoryMb);
         Assert.Equal(VersionIsolationMode.Always, context.ViewModel.SelectedVersionIsolation.Mode);
         Assert.Equal(DownloadSource.Bmclapi, context.ViewModel.SelectedDownloadSource.Mode);
+        Assert.Equal(1280m, context.ViewModel.WindowWidth);
+        Assert.Equal(720m, context.ViewModel.WindowHeight);
+        Assert.Equal(GameGcMode.Zgc, context.ViewModel.SelectedGcMode.Mode);
+        Assert.Equal("-Dfile.encoding=UTF-8", context.ViewModel.AdditionalJvmArguments);
         Assert.Equal(string.Empty, context.ViewModel.JavaExecutablePath);
         Assert.Contains("已检测到 2 个 Java 运行时", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
         Assert.Equal(context.Paths.SettingsFilePath, context.ViewModel.SettingsFilePath);
@@ -51,6 +59,10 @@ public sealed class SettingsPageViewModelTests
         context.ViewModel.MaxMemoryMb = 8192m;
         context.ViewModel.SelectedVersionIsolation = context.ViewModel.VersionIsolationOptions.Single(option => option.Mode == VersionIsolationMode.Always);
         context.ViewModel.SelectedDownloadSource = context.ViewModel.DownloadSourceOptions.Single(option => option.Mode == DownloadSource.Bmclapi);
+        context.ViewModel.WindowWidth = 960m;
+        context.ViewModel.WindowHeight = 540m;
+        context.ViewModel.SelectedGcMode = context.ViewModel.GcModeOptions.Single(option => option.Mode == GameGcMode.Zgc);
+        context.ViewModel.AdditionalJvmArguments = "  -Dfile.encoding=UTF-8  -Xss4M  ";
 
         await context.ViewModel.SaveCommand.ExecuteAsync(null);
 
@@ -62,6 +74,11 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal(8192, context.Settings.LastSaved.MaxMemoryMb);
         Assert.Equal(VersionIsolationMode.Always, context.Settings.LastSaved.VersionIsolationMode);
         Assert.Equal(DownloadSource.Bmclapi, context.Settings.LastSaved.DownloadSource);
+        Assert.Equal(960, context.Settings.LastSaved.WindowWidth);
+        Assert.Equal(540, context.Settings.LastSaved.WindowHeight);
+        Assert.Equal(GameGcMode.Zgc, context.Settings.LastSaved.GcMode);
+        Assert.Equal("-Dfile.encoding=UTF-8  -Xss4M", context.Settings.LastSaved.AdditionalJvmArguments);
+        Assert.Equal("-Dfile.encoding=UTF-8  -Xss4M", context.ViewModel.AdditionalJvmArguments);
         Assert.Null(context.Settings.LastSaved.JavaExecutablePath);
         Assert.True(context.ViewModel.HasSaveStatus);
         Assert.True(context.ViewModel.SaveStatusIsSuccess);
@@ -161,6 +178,59 @@ public sealed class SettingsPageViewModelTests
         await context.ViewModel.OnNavigatedToAsync();
         Assert.Equal(DownloadSource.Official, context.ViewModel.SelectedDownloadSource.Mode);
         Assert.Equal(0, context.Settings.SaveCount);
+    }
+
+    [Fact]
+    public void GcModeOptions_DefaultToG1AndExposeDescriptions()
+    {
+        using var context = new SettingsContext();
+
+        Assert.Equal(5, context.ViewModel.GcModeOptions.Count);
+        Assert.Equal(GameGcMode.G1, context.ViewModel.SelectedGcMode.Mode);
+        Assert.All(context.ViewModel.GcModeOptions, option =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(option.Label));
+            Assert.False(string.IsNullOrWhiteSpace(option.Description));
+            Assert.Equal(option.Label, option.ToString());
+        });
+    }
+
+    [Fact]
+    public async Task SaveCommand_InvalidLaunchOptions_ShowsErrorsAndDoesNotPersist()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+
+        context.ViewModel.WindowWidth = 960m;
+        context.ViewModel.WindowHeight = 0m;
+        context.ViewModel.AdditionalJvmArguments = "-Xmx2G";
+
+        await context.ViewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.Settings.SaveCount);
+        Assert.True(context.ViewModel.SaveStatusIsError);
+        Assert.Contains("窗口宽度和高度需要同时设置", context.ViewModel.SaveStatusMessage, StringComparison.Ordinal);
+        Assert.Contains("内存请在内存设置中调整", context.ViewModel.SaveStatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SaveCommand_InvalidLaunchOptions_DoesNotChangePreviouslySavedValues()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.WindowWidth = 1280m;
+        context.ViewModel.WindowHeight = 720m;
+        context.ViewModel.AdditionalJvmArguments = "-Dfile.encoding=UTF-8";
+        await context.ViewModel.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(1, context.Settings.SaveCount);
+
+        context.ViewModel.AdditionalJvmArguments = "-Xmx2G";
+        await context.ViewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.Settings.SaveCount);
+        Assert.True(context.ViewModel.SaveStatusIsError);
+        Assert.Equal(1280, context.Settings.LastSaved!.WindowWidth);
+        Assert.Equal("-Dfile.encoding=UTF-8", context.Settings.LastSaved.AdditionalJvmArguments);
     }
 
     [Fact]

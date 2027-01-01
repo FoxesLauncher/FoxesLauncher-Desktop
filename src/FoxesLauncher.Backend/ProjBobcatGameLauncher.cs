@@ -296,8 +296,14 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
 
             Report(progress, LaunchLogKind.Launcher, $"正在启动 {versionInfo.Name}（{versionId}）…");
             Report(progress, LaunchLogKind.Launcher, $"使用 Java {java.MajorVersion}：{java.ExecutablePath}");
+            Report(
+                progress,
+                LaunchLogKind.Launcher,
+                $"启动选项：内存 {request.MinMemoryMb}–{request.MaxMemoryMb} MB，GC {GameLaunchOptionMapper.DescribeGc(request.GcMode)}，窗口 {(request.WindowWidth > 0 && request.WindowHeight > 0 ? $"{request.WindowWidth}×{request.WindowHeight}" : "游戏默认")}，额外 JVM 参数 {LauncherRules.ParseAdditionalJvmArguments(request.AdditionalJvmArguments).Count} 项。");
 
             var gamePath = useVersionIsolation ? versionDirectory : root;
+
+            var gameOptions = GameLaunchOptionMapper.Map(request);
 
             var launchSettings = new LaunchSettings
             {
@@ -323,11 +329,11 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
                 GameArguments = new GameArguments
                 {
                     Java = javaInfo,
-                    MinMemory = (uint)request.MinMemoryMb,
-                    MaxMemory = (uint)request.MaxMemoryMb,
-                    GcType = GcType.G1Gc,
-                    Resolution = null,
-                    AdditionalJvmArguments = [],
+                    MinMemory = gameOptions.MinMemoryMb,
+                    MaxMemory = gameOptions.MaxMemoryMb,
+                    GcType = gameOptions.GcType,
+                    Resolution = gameOptions.Resolution,
+                    AdditionalJvmArguments = gameOptions.AdditionalJvmArguments,
                     ServerSettings = null,
                     JoinWorldName = null,
                     AdvanceArguments = null

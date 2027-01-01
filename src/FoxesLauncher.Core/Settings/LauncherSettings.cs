@@ -26,6 +26,18 @@ public sealed record LauncherSettings
     /// <summary>安装版本与补全资源时使用的下载源，默认 Mojang 官方源。</summary>
     public DownloadSource DownloadSource { get; init; } = DownloadSource.Official;
 
+    /// <summary>游戏窗口宽度；0 且高度为 0 时使用游戏默认窗口尺寸。</summary>
+    public int WindowWidth { get; init; }
+
+    /// <summary>游戏窗口高度；0 且宽度为 0 时使用游戏默认窗口尺寸。</summary>
+    public int WindowHeight { get; init; }
+
+    /// <summary>垃圾回收器偏好，默认 G1（保持既有行为）。</summary>
+    public GameGcMode GcMode { get; init; } = GameGcMode.G1;
+
+    /// <summary>额外 JVM 参数（空格分隔），默认空。</summary>
+    public string AdditionalJvmArguments { get; init; } = string.Empty;
+
     public static LauncherSettings CreateDefault(string gameDirectory) => new()
     {
         GameDirectory = gameDirectory

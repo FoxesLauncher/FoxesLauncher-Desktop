@@ -13,7 +13,7 @@
         <TextBlock Classes="eyebrow" Text="PREFERENCES" />
         <TextBlock Classes="page-title" Text="设置" />
         <TextBlock Classes="page-subtitle" MaxWidth="620"
-                   Text="调整游戏目录、Java、离线玩家名、版本隔离、下载源与内存。保存后，返回首页、版本页或安装页时会按新设置重新检测。" />
+                   Text="调整游戏目录、Java、离线玩家名、版本隔离、下载源、内存与启动选项（窗口大小、GC、额外 JVM 参数）。保存后，返回首页、版本页或安装页时会按新设置重新检测。" />
       </StackPanel>
 
       <!-- 可编辑设置 -->
@@ -131,6 +131,55 @@
 
           <Border Height="1" Background="{DynamicResource DividerBrush}" />
 
+          <!-- 窗口与 JVM 启动选项 -->
+          <StackPanel Spacing="12">
+            <StackPanel Spacing="3">
+              <TextBlock Classes="field-label" Text="启动选项" />
+              <TextBlock Classes="helper" Text="控制游戏窗口大小、垃圾回收器与额外 JVM 参数；保存后下次启动时生效。" />
+            </StackPanel>
+
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+              <StackPanel Spacing="5">
+                <TextBlock Text="窗口宽度" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" />
+                <NumericUpDown Value="{Binding WindowWidth, Mode=TwoWay}"
+                               Minimum="0" Maximum="7680" Increment="10" FormatString="0" />
+                <TextBlock Classes="helper" Text="像素；0 表示使用游戏默认窗口。" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="5">
+                <TextBlock Text="窗口高度" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" />
+                <NumericUpDown Value="{Binding WindowHeight, Mode=TwoWay}"
+                               Minimum="0" Maximum="4320" Increment="10" FormatString="0" />
+                <TextBlock Classes="helper" Text="宽高需同时设置，范围 640×360 到 7680×4320。" />
+              </StackPanel>
+            </Grid>
+
+            <StackPanel Spacing="6">
+              <TextBlock Classes="field-label" Text="垃圾回收器（GC）" />
+              <ComboBox ItemsSource="{Binding GcModeOptions}"
+                        SelectedItem="{Binding SelectedGcMode, Mode=TwoWay}"
+                        Width="320" HorizontalAlignment="Left">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:GcModeOption">
+                    <TextBlock Text="{Binding Label}" FontSize="14"
+                               Foreground="{DynamicResource InkBrush}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <TextBlock Classes="helper" Text="{Binding SelectedGcMode.Description}" />
+            </StackPanel>
+
+            <StackPanel Spacing="6">
+              <TextBlock Classes="field-label" Text="额外 JVM 参数（可选）" />
+              <TextBox Text="{Binding AdditionalJvmArguments, Mode=TwoWay}"
+                       MaxLength="512"
+                       PlaceholderText="例如 -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true" />
+              <TextBlock Classes="helper"
+                         Text="按空格分隔为多个参数；不支持引号、换行与 -Xms/-Xmx（内存请在上方调整），也不要填写 -cp/-classpath/-jar。" />
+            </StackPanel>
+          </StackPanel>
+
+          <Border Height="1" Background="{DynamicResource DividerBrush}" />
+
           <!-- 操作区 -->
           <StackPanel Spacing="10">
             <StackPanel Orientation="Horizontal" Spacing="8">
@@ -177,7 +226,7 @@
                          Foreground="{DynamicResource InkBrush}" />
               <TextBlock FontSize="12.5" LineHeight="19" Foreground="{DynamicResource InkSecondaryBrush}"
                          TextWrapping="Wrap"
-                         Text="跨平台 Minecraft 启动器。已接入 ProjBobcat，可读取本地版本、自动隔离实例、离线启动，安装原版、Fabric 与 Forge 并补全资源；正版登录、其它加载器、整合包与联机等功能仍在规划中。" />
+                         Text="跨平台 Minecraft 启动器。已接入 ProjBobcat，可读取本地版本、自动隔离实例、离线启动，安装原版、Fabric 与 Forge 并补全资源，支持内存、窗口分辨率、GC 与额外 JVM 参数；正版登录、其它加载器、整合包与联机等功能仍在规划中。" />
             </StackPanel>
           </Grid>
 
