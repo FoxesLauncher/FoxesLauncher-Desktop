@@ -54,3 +54,11 @@ jobs:
 
       - name: Publish self-contained desktop build
         run: dotnet publish src/FoxesLauncher.Desktop/FoxesLauncher.Desktop.csproj -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishReadyToRun=false -o artifacts/${{ matrix.rid }}
+
+      - name: Upload self-contained build
+        uses: actions/upload-artifact@v7
+        with:
+          name: FoxesLauncher-${{ matrix.rid }}
+          path: artifacts/${{ matrix.rid }}
+          if-no-files-found: error
+          retention-days: 7

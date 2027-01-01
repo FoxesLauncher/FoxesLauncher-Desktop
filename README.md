@@ -10,6 +10,7 @@
 [![.NET](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
 [![Avalonia](https://img.shields.io/badge/Avalonia-12.2.2-8B5CF6.svg)](https://avaloniaui.net/)
 [![ProjBobcat](https://img.shields.io/badge/ProjBobcat-2.1.2-F47B2A.svg)](https://github.com/Corona-Studio/ProjBobcat)
+[![CI](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)
 
 </div>
 
