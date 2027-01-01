@@ -19,6 +19,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         "M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12 " +
         "M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17";
 
+    private static readonly string DownloadIconPath =
+        "M12 15V3 M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4 M7 10l5 5 5-5";
+
     private static readonly string SettingsIconPath =
         "M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z " +
         "M9 12a3 3 0 1 0 6 0 3 3 0 1 0-6 0";
@@ -30,6 +33,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
     public MainWindowViewModel(
         HomePageViewModel homePage,
         VersionsPageViewModel versionsPage,
+        InstallPageViewModel installPage,
         SettingsPageViewModel settingsPage,
         INavigationService navigationService,
         ILogger<MainWindowViewModel> logger)
@@ -41,6 +45,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
         [
             new NavigationItemViewModel("首页", HomeIconPath, homePage),
             new NavigationItemViewModel("游戏版本", LayersIconPath, versionsPage),
+            new NavigationItemViewModel("安装版本", DownloadIconPath, installPage),
             new NavigationItemViewModel("设置", SettingsIconPath, settingsPage)
         ];
 

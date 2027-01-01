@@ -49,6 +49,19 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
                 "所有版本共用 .minecraft 根目录下的 mods、saves 与配置。")
         ];
         SelectedVersionIsolation = VersionIsolationOptions[0];
+
+        DownloadSourceOptions =
+        [
+            new(
+                DownloadSource.Official,
+                "Mojang 官方源",
+                "直接从 Mojang 下载版本与资源；网络通畅时使用。"),
+            new(
+                DownloadSource.Bmclapi,
+                "BMCLAPI 镜像（国内推荐）",
+                "优先从 BMCLAPI 镜像下载版本、运行库与资源，失败时自动回退官方源。")
+        ];
+        SelectedDownloadSource = DownloadSourceOptions[0];
     }
 
     [ObservableProperty]
@@ -70,6 +83,11 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
 
     [ObservableProperty]
     public partial VersionIsolationOption SelectedVersionIsolation { get; set; } = null!;
+
+    public IReadOnlyList<DownloadSourceOption> DownloadSourceOptions { get; }
+
+    [ObservableProperty]
+    public partial DownloadSourceOption SelectedDownloadSource { get; set; } = null!;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
@@ -243,6 +261,8 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         MaxMemoryMb = settings.MaxMemoryMb;
         SelectedVersionIsolation = VersionIsolationOptions.FirstOrDefault(option => option.Mode == settings.VersionIsolationMode)
                                    ?? VersionIsolationOptions[0];
+        SelectedDownloadSource = DownloadSourceOptions.FirstOrDefault(option => option.Mode == settings.DownloadSource)
+                                 ?? DownloadSourceOptions[0];
     }
 
     private LauncherSettings BuildDraft() => new()
@@ -252,7 +272,8 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         PlayerName = PlayerName,
         MinMemoryMb = ToMemoryInt(MinMemoryMb),
         MaxMemoryMb = ToMemoryInt(MaxMemoryMb),
-        VersionIsolationMode = SelectedVersionIsolation.Mode
+        VersionIsolationMode = SelectedVersionIsolation.Mode,
+        DownloadSource = SelectedDownloadSource.Mode
     };
 
     private static int ToMemoryInt(decimal value)

@@ -1,0 +1,88 @@
+using FoxesLauncher.Core.Models;
+
+namespace FoxesLauncher.Core.Tests.Models;
+
+public sealed class InstallRequestValidatorTests
+{
+    [Theory]
+    [InlineData("1.21.8")]
+    [InlineData("26w01a")]
+    [InlineData("1.14.3 - Combat Test")]
+    [InlineData("1.20.1-forge-47.2.0")]
+    [InlineData("1.20.1_fabric")]
+    public void IsSafeVersionId_AllowsCommonManifestIds(string versionId) =>
+        Assert.True(InstallRequestValidator.IsSafeVersionId(versionId));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData("../outside")]
+    [InlineData("a/b")]
+    [InlineData("a\\b")]
+    [InlineData("a:b")]
+    [InlineData("a*b")]
+    [InlineData(" leading")]
+    [InlineData("trailing ")]
+    [InlineData("tab\tinside")]
+    public void IsSafeVersionId_RejectsUnsafeIds(string? versionId) =>
+        Assert.False(InstallRequestValidator.IsSafeVersionId(versionId));
+
+    [Fact]
+    public void ValidateInstall_WithAbsoluteDirectoryAndSafeId_HasNoErrors()
+    {
+        var request = new InstallVersionRequest
+        {
+            GameDirectory = Path.Combine(Path.GetTempPath(), ".minecraft"),
+            VersionId = "1.21.8",
+            DownloadSource = DownloadSource.Bmclapi
+        };
+
+        Assert.Empty(InstallRequestValidator.Validate(request));
+    }
+
+    [Fact]
+    public void ValidateInstall_WithRelativeDirectory_ReturnsError()
+    {
+        var request = new InstallVersionRequest
+        {
+            GameDirectory = "relative/game",
+            VersionId = "1.21.8"
+        };
+
+        var errors = InstallRequestValidator.Validate(request);
+
+        Assert.Contains(errors, error => error.Contains("绝对路径", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ValidateComplete_WithUnsafeId_ReturnsError()
+    {
+        var request = new CompleteResourcesRequest
+        {
+            GameDirectory = Path.Combine(Path.GetTempPath(), ".minecraft"),
+            VersionId = "../outside"
+        };
+
+        var errors = InstallRequestValidator.Validate(request);
+
+        Assert.Contains(errors, error => error.Contains("版本 ID", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ValidateComplete_WithUndefinedSource_ReturnsError()
+    {
+        var request = new CompleteResourcesRequest
+        {
+            GameDirectory = Path.Combine(Path.GetTempPath(), ".minecraft"),
+            VersionId = "1.21.8",
+            DownloadSource = (DownloadSource)99
+        };
+
+        var errors = InstallRequestValidator.Validate(request);
+
+        Assert.Contains(errors, error => error.Contains("下载源", StringComparison.Ordinal));
+    }
+}

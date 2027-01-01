@@ -106,6 +106,36 @@
                            Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis"
                            ToolTip.Tip="{Binding SelectedVersionStorageLabel}" />
 
+                <!-- 启动前检查：缺文件时可补全，避免启动后才发现 -->
+                <Border IsVisible="{Binding HasPreflightInfo}"
+                        Background="{DynamicResource SurfaceMutedBrush}"
+                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                        CornerRadius="10" Padding="10,8">
+                  <StackPanel Spacing="5">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                      <Path Data="{StaticResource IconInfo}" Width="14" Height="14" Stretch="Uniform"
+                            Stroke="{DynamicResource InkSecondaryBrush}" StrokeThickness="1.8"
+                            StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+                      <TextBlock Grid.Column="1" Text="{Binding PreflightHeadline}" FontSize="11.5"
+                                 FontWeight="SemiBold" Foreground="{DynamicResource InkBrush}"
+                                 TextWrapping="Wrap" VerticalAlignment="Center" />
+                      <Button Grid.Column="2" Theme="{StaticResource GhostButtonTheme}"
+                              Command="{Binding RepairResourcesCommand}"
+                              IsVisible="{Binding PreflightCanRepair}"
+                              Padding="8,4"
+                              ToolTip.Tip="下载缺失或损坏的客户端 jar、运行库与资源">
+                        <TextBlock Text="补全资源" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource AccentTextBrush}" VerticalAlignment="Center" />
+                      </Button>
+                    </Grid>
+                    <TextBlock Text="{Binding PreflightDetail}" FontSize="11" LineHeight="16"
+                               Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                    <ProgressBar IsVisible="{Binding IsRepairing}"
+                                 Value="{Binding RepairProgressPercent}" Maximum="100" Height="3"
+                                 Foreground="{DynamicResource AccentBrush}" />
+                  </StackPanel>
+                </Border>
+
                 <Button Theme="{StaticResource PrimaryButtonTheme}"
                         Command="{Binding LaunchCommand}"
                         HorizontalAlignment="Stretch" Height="48" CornerRadius="14" FontSize="15" Padding="18,0"

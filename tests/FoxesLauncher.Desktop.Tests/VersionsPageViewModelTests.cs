@@ -110,6 +110,25 @@ public sealed class VersionsPageViewModelTests
     }
 
     [Fact]
+    public void OpenInstallCommand_RequestsInstallPage()
+    {
+        using var temp = new TempDirectory();
+        var settings = new FakeSettingsService(LauncherSettings.CreateDefault(Path.Combine(temp.Path, "game")));
+        var navigation = new NavigationService();
+        string? requested = null;
+        navigation.NavigationRequested += (_, key) => requested = key;
+        var viewModel = new VersionsPageViewModel(
+            new FakeGameLauncher(),
+            settings,
+            navigation,
+            NullLogger<VersionsPageViewModel>.Instance);
+
+        viewModel.OpenInstallCommand.Execute(null);
+
+        Assert.Equal(PageKeys.Install, requested);
+    }
+
+    [Fact]
     public void OpenSettingsCommand_RequestsSettingsPage()
     {
         using var temp = new TempDirectory();

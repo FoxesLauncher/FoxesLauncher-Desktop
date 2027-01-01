@@ -1,3 +1,4 @@
+using FoxesLauncher.Core.Models;
 using FoxesLauncher.Core.Security;
 using FoxesLauncher.Core.Services;
 using ProjBobcat.Class.Model;
@@ -8,7 +9,7 @@ namespace FoxesLauncher.Backend;
 /// <summary>
 /// 启动前检查结果。Errors 会阻断启动，Warnings 会作为启动日志提示但允许继续。
 /// </summary>
-internal sealed record PreflightReport(IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings)
+internal sealed record PreflightReport(IReadOnlyList<string> Errors, IReadOnlyList<string> Warnings, bool CanRepair)
 {
     public bool CanLaunch => Errors.Count == 0;
 }
@@ -30,6 +31,7 @@ internal static class LaunchPreflight
     {
         var errors = new List<string>();
         var warnings = new List<string>();
+        var canRepair = false;
         var duplicates = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
         ResolvedGameVersion? resolved;
@@ -40,20 +42,29 @@ internal static class LaunchPreflight
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or IOException or System.Text.Json.JsonException or NotSupportedException)
         {
             errors.Add("无法解析版本运行库：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300));
-            return new PreflightReport(errors, warnings);
+            return new PreflightReport(errors, warnings, canRepair);
         }
 
         if (resolved is null)
         {
             errors.Add("无法解析版本运行库：版本信息不完整或继承链损坏。");
-            return new PreflightReport(errors, warnings);
+            return new PreflightReport(errors, warnings, canRepair);
         }
 
         // 客户端 jar 始终在根版本目录下（继承版本的子版本没有独立 jar）。
         var rootVersionId = string.IsNullOrWhiteSpace(resolved.RootVersion) ? resolved.DirName : resolved.RootVersion;
+        if (!InstallRequestValidator.IsSafeVersionId(rootVersionId))
+        {
+            errors.Add("版本继承来源包含无效字符，无法启动。");
+            return new PreflightReport(errors, warnings, canRepair);
+        }
+
         var jarRelativePath = Path.Combine("versions", rootVersionId, rootVersionId + ".jar");
         if (!File.Exists(Path.Combine(root, jarRelativePath)))
+        {
             errors.Add($"缺少客户端 jar：{jarRelativePath}");
+            canRepair = true;
+        }
 
         var libraryRoot = Path.Combine(root, "libraries");
         var missingFiles = new List<string>();
@@ -66,7 +77,7 @@ internal static class LaunchPreflight
                 continue;
             }
 
-            var fullPath = ResolveUnder(libraryRoot, library.Path);
+            var fullPath = SafePath.ResolveUnder(libraryRoot, library.Path);
             if (fullPath is null)
             {
                 errors.Add($"运行库路径无效：{library.Path}");
@@ -86,7 +97,7 @@ internal static class LaunchPreflight
                 continue;
             }
 
-            var fullPath = ResolveUnder(libraryRoot, relativePath);
+            var fullPath = SafePath.ResolveUnder(libraryRoot, relativePath);
             if (fullPath is null)
             {
                 errors.Add($"本地库路径无效：{relativePath}");
@@ -99,6 +110,7 @@ internal static class LaunchPreflight
 
         if (missingFiles.Count > 0)
         {
+            canRepair = true;
             errors.AddRange(missingFiles.Take(MaxReportedMissingFiles).Select(path => $"缺少运行库/本地库：{path}"));
             if (missingFiles.Count > MaxReportedMissingFiles)
                 errors.Add($"另有 {missingFiles.Count - MaxReportedMissingFiles} 个运行库/本地库文件缺失。");
@@ -108,9 +120,19 @@ internal static class LaunchPreflight
         var assetIndexId = resolved.AssetInfo?.Id ?? versionInfo.Assets ?? versionInfo.Id;
         if (!string.IsNullOrWhiteSpace(assetIndexId))
         {
-            var assetIndexRelativePath = Path.Combine("assets", "indexes", assetIndexId + ".json");
-            if (!File.Exists(Path.Combine(root, assetIndexRelativePath)))
-                warnings.Add($"未找到资源索引 {assetIndexRelativePath}，游戏可能缺少贴图/声音等资源。");
+            if (!InstallRequestValidator.IsSafeVersionId(assetIndexId))
+            {
+                warnings.Add("资源索引 ID 包含无效字符，无法检查资源完整性。");
+            }
+            else
+            {
+                var assetIndexRelativePath = Path.Combine("assets", "indexes", assetIndexId + ".json");
+                if (!File.Exists(Path.Combine(root, assetIndexRelativePath)))
+                {
+                    warnings.Add($"未找到资源索引 {assetIndexRelativePath}，游戏可能缺少贴图/声音等资源。");
+                    canRepair = true;
+                }
+            }
         }
 
         var versionDirectory = Path.Combine(root, "versions", versionInfo.DirName);
@@ -127,24 +149,7 @@ internal static class LaunchPreflight
                 "已启用版本隔离，但 mod 位于共享根目录 .minecraft/mods，而版本目录没有 mods；本次启动不会加载根目录的 mod。");
         }
 
-        return new PreflightReport(errors, warnings);
-    }
-
-    private static string? ResolveUnder(string baseDirectory, string relativePath)
-    {
-        try
-        {
-            var root = Path.GetFullPath(baseDirectory);
-            var fullPath = Path.GetFullPath(Path.Combine(root, relativePath));
-            var rootWithSeparator = Path.EndsInDirectorySeparator(root) ? root : root + Path.DirectorySeparatorChar;
-            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-
-            return fullPath.StartsWith(rootWithSeparator, comparison) ? fullPath : null;
-        }
-        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
-        {
-            return null;
-        }
+        return new PreflightReport(errors, warnings, canRepair);
     }
 
     private static bool HasJarFiles(string directory)

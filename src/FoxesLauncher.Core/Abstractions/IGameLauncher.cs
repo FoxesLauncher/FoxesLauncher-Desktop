@@ -22,4 +22,12 @@ public interface IGameLauncher
         LaunchRequest request,
         IProgress<LaunchLogEntry>? progress = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 不实际启动游戏，只检查版本、Java 无关的运行文件与版本隔离设置是否可以启动。
+    /// 结果用于在首页提前提示缺失项，并决定是否提供“补全资源”操作。
+    /// </summary>
+    Task<LaunchPreflightResult> CheckPreflightAsync(
+        LaunchPreflightRequest request,
+        CancellationToken cancellationToken = default);
 }

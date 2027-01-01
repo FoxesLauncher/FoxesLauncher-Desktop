@@ -324,6 +324,176 @@ public sealed class HomePageViewModelTests
         Assert.Equal(PageKeys.Settings, requested);
     }
 
+    [Fact]
+    public async Task OnNavigatedToAsync_WhenPreflightHasRepairableErrors_DisablesLaunchAndOffersRepair()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.Launcher.PreflightHandler = _ => Task.FromResult(new LaunchPreflightResult
+        {
+            Errors = ["缺少客户端 jar：versions/1.20.1/1.20.1.jar"],
+            Warnings = ["未找到资源索引 assets/indexes/5.json，游戏可能缺少贴图/声音等资源。"],
+            CanRepair = true
+        });
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.HasPreflightInfo);
+        Assert.True(context.ViewModel.PreflightHasErrors);
+        Assert.True(context.ViewModel.PreflightHasWarnings);
+        Assert.True(context.ViewModel.PreflightCanRepair);
+        Assert.Contains("可补全资源", context.ViewModel.PreflightHeadline, StringComparison.Ordinal);
+        Assert.Contains("缺少客户端 jar", context.ViewModel.PreflightDetail, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
+        Assert.True(context.ViewModel.RepairResourcesCommand.CanExecute(null));
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("补全资源", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal(1, context.Launcher.PreflightRequestCount);
+        Assert.Equal("1.20.1", context.Launcher.LastPreflightRequest?.VersionId);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WhenPreflightHasOnlyIsolationWarning_LaunchStaysEnabled()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.Launcher.PreflightHandler = _ => Task.FromResult(new LaunchPreflightResult
+        {
+            Warnings = ["版本目录含 mods、config、saves 等实例数据，但当前以共享 .minecraft 目录启动。"],
+            CanRepair = false
+        });
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.PreflightHasWarnings);
+        Assert.False(context.ViewModel.PreflightHasErrors);
+        Assert.False(context.ViewModel.PreflightCanRepair);
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+        Assert.False(context.ViewModel.RepairResourcesCommand.CanExecute(null));
+        Assert.Contains("提示", context.ViewModel.PreflightHeadline, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+    }
+
+    [Fact]
+    public async Task RepairResourcesCommand_CompletesResourcesRechecksPreflightAndEnablesLaunch()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with { DownloadSource = DownloadSource.Bmclapi };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        var preflightCalls = 0;
+        context.Launcher.PreflightHandler = _ =>
+        {
+            preflightCalls++;
+            return Task.FromResult(preflightCalls == 1
+                ? new LaunchPreflightResult { Errors = ["缺少客户端 jar：versions/1.20.1/1.20.1.jar"], CanRepair = true }
+                : LaunchPreflightResult.Clean);
+        };
+        context.InstallService.CompleteHandler = (request, progress) =>
+        {
+            progress?.Report(new InstallProgress
+            {
+                Stage = InstallStage.VersionFiles,
+                Message = "正在补全版本文件（1/2）",
+                Fraction = 0.5
+            });
+            return Task.FromResult(InstallResult.Success(request.VersionId, 1, 3, 2048));
+        };
+
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
+
+        await context.ViewModel.RepairResourcesCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.InstallService.CompleteCount);
+        Assert.Equal("1.20.1", context.InstallService.LastCompleteRequest?.VersionId);
+        Assert.Equal(DownloadSource.Bmclapi, context.InstallService.LastCompleteRequest?.DownloadSource);
+        Assert.Equal(2, context.Launcher.PreflightRequestCount);
+        Assert.False(context.ViewModel.PreflightHasErrors);
+        Assert.False(context.ViewModel.IsRepairing);
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("资源已补全", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("资源补全完成", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RepairResourcesCommand_WhenRepairFails_ShowsErrorAndKeepsLaunchBlocked()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.Launcher.PreflightHandler = _ => Task.FromResult(new LaunchPreflightResult
+        {
+            Errors = ["缺少运行库/本地库：org/example/demo/1.0/demo-1.0.jar"],
+            CanRepair = true
+        });
+        context.InstallService.CompleteHandler = (_, _) => Task.FromResult(InstallResult.Failure("有 1 个文件下载失败：libraries/demo.jar。请检查网络后重试。"));
+
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.RepairResourcesCommand.ExecuteAsync(null);
+
+        Assert.True(context.ViewModel.PreflightHasErrors);
+        Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("补全资源失败", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("补全资源失败", StringComparison.Ordinal));
+        Assert.True(context.ViewModel.RepairResourcesCommand.CanExecute(null));
+        Assert.False(context.ViewModel.IsRepairing);
+    }
+
+    [Fact]
+    public async Task LaunchCommand_WhenBackendPreflightFails_RefreshesPreflightAndShowsError()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        var preflightCalls = 0;
+        context.Launcher.PreflightHandler = _ =>
+        {
+            preflightCalls++;
+            return Task.FromResult(preflightCalls == 1
+                ? LaunchPreflightResult.Clean
+                : new LaunchPreflightResult { Errors = ["缺少运行库/本地库：org/example/demo/1.0/demo-1.0.jar"], CanRepair = true });
+        };
+        context.Launcher.LaunchHandler = (_, _) => Task.FromResult(LaunchResult.Failure("启动前检查未通过：缺少运行库/本地库：org/example/demo/1.0/demo-1.0.jar"));
+
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, context.Launcher.PreflightRequestCount);
+        Assert.True(context.ViewModel.PreflightHasErrors);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("启动前检查未通过", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task SelectingAnotherVersion_RefreshesPreflight()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions =
+        [
+            TestData.Version("1.20.1"),
+            TestData.Version("1.20.1-forge-47.2.0", loader: GameLoaderKind.Forge)
+        ];
+        context.Java.Runtimes.Add(TestData.Java(17));
+
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.Equal("1.20.1", context.Launcher.LastPreflightRequest?.VersionId);
+
+        context.ViewModel.SelectedVersion = context.ViewModel.Versions.Single(version => version.Id == "1.20.1-forge-47.2.0");
+
+        await AsyncTest.WaitUntilAsync(
+            () => context.Launcher.PreflightRequestCount >= 2 && context.Launcher.LastPreflightRequest?.VersionId == "1.20.1-forge-47.2.0",
+            "切换版本后刷新启动前检查");
+        Assert.True(context.ViewModel.PreflightHasErrors == false);
+    }
+
     private sealed class HomeContext : IDisposable
     {
         public HomeContext()
@@ -331,6 +501,7 @@ public sealed class HomePageViewModelTests
             Settings = new FakeSettingsService(LauncherSettings.CreateDefault(Path.Combine(Temp.Path, "game")));
             ViewModel = new HomePageViewModel(
                 Launcher,
+                InstallService,
                 Java,
                 Settings,
                 Navigation,
@@ -340,6 +511,8 @@ public sealed class HomePageViewModelTests
         public TempDirectory Temp { get; } = new();
 
         public FakeGameLauncher Launcher { get; } = new();
+
+        public FakeGameInstallService InstallService { get; } = new();
 
         public FakeJavaRuntimeProvider Java { get; } = new();
 

@@ -22,6 +22,9 @@
     <DataTemplate DataType="{x:Type vm:VersionsPageViewModel}">
       <views:VersionsPageView />
     </DataTemplate>
+    <DataTemplate DataType="{x:Type vm:InstallPageViewModel}">
+      <views:InstallPageView />
+    </DataTemplate>
     <DataTemplate DataType="{x:Type vm:SettingsPageViewModel}">
       <views:SettingsPageView />
     </DataTemplate>

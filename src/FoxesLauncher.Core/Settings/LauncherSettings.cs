@@ -23,6 +23,9 @@ public sealed record LauncherSettings
     /// <summary>版本隔离策略，默认自动：含实例数据的版本目录会被隔离。</summary>
     public VersionIsolationMode VersionIsolationMode { get; init; } = FoxesLauncher.Core.Models.VersionIsolationMode.Auto;
 
+    /// <summary>安装版本与补全资源时使用的下载源，默认 Mojang 官方源。</summary>
+    public DownloadSource DownloadSource { get; init; } = DownloadSource.Official;
+
     public static LauncherSettings CreateDefault(string gameDirectory) => new()
     {
         GameDirectory = gameDirectory

@@ -5,6 +5,7 @@ public static class PageKeys
 {
     public const string Home = "home";
     public const string Versions = "versions";
+    public const string Install = "install";
     public const string Settings = "settings";
 }
 

@@ -80,6 +80,12 @@ internal sealed class FakeGameLauncher : IGameLauncher
 
     public IProgress<LaunchLogEntry>? LastProgress { get; private set; }
 
+    public Func<LaunchPreflightRequest, Task<LaunchPreflightResult>>? PreflightHandler { get; set; }
+
+    public int PreflightRequestCount { get; private set; }
+
+    public LaunchPreflightRequest? LastPreflightRequest { get; private set; }
+
     public Task<IReadOnlyList<GameVersion>> GetInstalledVersionsAsync(
         string gameDirectory,
         CancellationToken cancellationToken = default)
@@ -105,6 +111,75 @@ internal sealed class FakeGameLauncher : IGameLauncher
         return LaunchHandler is null
             ? Task.FromResult(LaunchResult.Failure("测试未配置 LaunchHandler。"))
             : LaunchHandler(request, progress);
+    }
+
+    public Task<LaunchPreflightResult> CheckPreflightAsync(
+        LaunchPreflightRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        PreflightRequestCount++;
+        LastPreflightRequest = request;
+        return PreflightHandler is null
+            ? Task.FromResult(LaunchPreflightResult.Clean)
+            : PreflightHandler(request);
+    }
+}
+
+internal sealed class FakeGameInstallService : IGameInstallService
+{
+    public List<RemoteVersion> AvailableVersions { get; set; } = [];
+
+    public Exception? AvailableVersionsException { get; set; }
+
+    public int AvailableVersionsRequestCount { get; private set; }
+
+    public DownloadSource? LastAvailableSource { get; private set; }
+
+    public Func<InstallVersionRequest, IProgress<InstallProgress>?, Task<InstallResult>>? InstallHandler { get; set; }
+
+    public Func<CompleteResourcesRequest, IProgress<InstallProgress>?, Task<InstallResult>>? CompleteHandler { get; set; }
+
+    public int InstallCount { get; private set; }
+
+    public InstallVersionRequest? LastInstallRequest { get; private set; }
+
+    public int CompleteCount { get; private set; }
+
+    public CompleteResourcesRequest? LastCompleteRequest { get; private set; }
+
+    public Task<IReadOnlyList<RemoteVersion>> GetAvailableVersionsAsync(DownloadSource source, CancellationToken cancellationToken = default)
+    {
+        AvailableVersionsRequestCount++;
+        LastAvailableSource = source;
+
+        if (AvailableVersionsException is not null)
+            throw AvailableVersionsException;
+
+        return Task.FromResult<IReadOnlyList<RemoteVersion>>(AvailableVersions);
+    }
+
+    public Task<InstallResult> InstallVersionAsync(
+        InstallVersionRequest request,
+        IProgress<InstallProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        InstallCount++;
+        LastInstallRequest = request;
+        return InstallHandler is null
+            ? Task.FromResult(InstallResult.Success(request.VersionId, 0, 0, 0))
+            : InstallHandler(request, progress);
+    }
+
+    public Task<InstallResult> CompleteResourcesAsync(
+        CompleteResourcesRequest request,
+        IProgress<InstallProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        CompleteCount++;
+        LastCompleteRequest = request;
+        return CompleteHandler is null
+            ? Task.FromResult(InstallResult.Success(request.VersionId, 0, 0, 0))
+            : CompleteHandler(request, progress);
     }
 }
 

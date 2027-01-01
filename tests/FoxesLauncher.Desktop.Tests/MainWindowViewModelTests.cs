@@ -15,22 +15,37 @@ public sealed class MainWindowViewModelTests
         using var temp = new TempDirectory();
         var settings = new FakeSettingsService(LauncherSettings.CreateDefault(Path.Combine(temp.Path, "game")));
         var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var install = new FakeGameInstallService
+        {
+            AvailableVersions =
+            [
+                new RemoteVersion
+                {
+                    Id = "1.21.8",
+                    Type = "release",
+                    ReleaseTime = new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                    IsLatestRelease = true
+                }
+            ]
+        };
         var java = new FakeJavaRuntimeProvider();
         java.Runtimes.Add(TestData.Java(17));
         var navigation = new NavigationService();
         var paths = AppPaths.CreatePortable(temp.Path);
 
-        var home = new HomePageViewModel(launcher, java, settings, navigation, NullLogger<HomePageViewModel>.Instance);
+        var home = new HomePageViewModel(launcher, install, java, settings, navigation, NullLogger<HomePageViewModel>.Instance);
         var versions = new VersionsPageViewModel(launcher, settings, navigation, NullLogger<VersionsPageViewModel>.Instance);
+        var installPage = new InstallPageViewModel(install, launcher, settings, navigation, NullLogger<InstallPageViewModel>.Instance);
         var settingsPage = new SettingsPageViewModel(settings, java, paths, NullLogger<SettingsPageViewModel>.Instance);
         using var main = new MainWindowViewModel(
             home,
             versions,
+            installPage,
             settingsPage,
             navigation,
             NullLogger<MainWindowViewModel>.Instance);
 
-        Assert.Equal(["首页", "游戏版本", "设置"], main.NavigationItems.Select(item => item.Label));
+        Assert.Equal(["首页", "游戏版本", "安装版本", "设置"], main.NavigationItems.Select(item => item.Label));
         Assert.Same(home, main.CurrentPage);
         Assert.Same(home, main.SelectedNavigationItem?.Page);
 
@@ -50,5 +65,11 @@ public sealed class MainWindowViewModelTests
         Assert.Same(versions, main.CurrentPage);
         await AsyncTest.WaitUntilAsync(() => versions.HasVersions, "版本页加载");
         Assert.Equal("1.20.1", versions.Versions.Single().Id);
+
+        main.SelectedNavigationItem = main.NavigationItems.Single(item => item.Page.PageKey == PageKeys.Install);
+        Assert.Same(installPage, main.CurrentPage);
+        await AsyncTest.WaitUntilAsync(() => installPage.HasVersions, "安装页加载");
+        Assert.Equal("1.21.8", installPage.SelectedVersion?.Id);
+        Assert.Equal(DownloadSource.Official, install.LastAvailableSource);
     }
 }

@@ -16,4 +16,14 @@ public static class VersionPresentation
         GameLoaderKind.LiteLoader => "LiteLoader",
         _ => "未知"
     };
+
+    /// <summary>版本清单中的版本类型文案。</summary>
+    public static string RemoteTypeLabel(string? type) => type?.ToLowerInvariant() switch
+    {
+        "release" => "正式版",
+        "snapshot" => "快照",
+        "old_beta" => "旧测试版",
+        "old_alpha" => "旧 Alpha",
+        _ => string.IsNullOrWhiteSpace(type) ? "未知类型" : type
+    };
 }

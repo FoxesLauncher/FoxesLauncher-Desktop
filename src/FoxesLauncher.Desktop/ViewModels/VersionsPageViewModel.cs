@@ -68,6 +68,12 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         _navigation.NavigateTo(PageKeys.Settings);
     }
 
+    [RelayCommand]
+    private void OpenInstall()
+    {
+        _navigation.NavigateTo(PageKeys.Install);
+    }
+
     private async Task LoadAsync()
     {
         if (IsLoading)

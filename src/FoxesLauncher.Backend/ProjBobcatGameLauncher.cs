@@ -100,6 +100,88 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
         }
     }
 
+    public async Task<LaunchPreflightResult> CheckPreflightAsync(
+        LaunchPreflightRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (!InstallRequestValidator.IsSafeVersionId(request.VersionId))
+            return LaunchPreflightResult.Failure("版本 ID 包含无效字符。");
+
+        if (string.IsNullOrWhiteSpace(request.GameDirectory) || !Path.IsPathFullyQualified(request.GameDirectory))
+            return LaunchPreflightResult.Failure("游戏目录必须是绝对路径。");
+
+        string root;
+        try
+        {
+            root = NormalizeDirectory(request.GameDirectory);
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return LaunchPreflightResult.Failure("游戏目录路径无效：" + exception.Message);
+        }
+
+        var versionDirectory = Path.Combine(root, "versions", request.VersionId);
+        if (!Directory.Exists(versionDirectory))
+        {
+            return LaunchPreflightResult.Failure(
+                $"未找到版本“{request.VersionId}”。请确认游戏目录正确，并在「游戏版本」页刷新。");
+        }
+
+        try
+        {
+            return await Task.Run(
+                () =>
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+
+                    var locator = CreateVersionLocator(root);
+                    var version = locator.GetGame(request.VersionId);
+
+                    if (version is BrokenVersionInfo broken)
+                    {
+                        return LaunchPreflightResult.Failure(
+                            $"版本“{request.VersionId}”无法启动：{ProjBobcatGameVersionMapper.FormatBrokenReason(broken.BrokenReason)}。");
+                    }
+
+                    if (version is not VersionInfo versionInfo)
+                        return LaunchPreflightResult.Failure("ProjBobcat 返回了未知的版本信息类型。");
+
+                    var useVersionIsolation = VersionIsolationPolicy.ShouldIsolate(
+                        request.VersionIsolationMode,
+                        versionDirectory);
+
+                    // 预检只关心文件是否存在与隔离提示，不需要真实 Java 路径；平台与架构决定运行库/本地库的筛选规则。
+                    var report = LaunchPreflight.Inspect(
+                        root,
+                        versionInfo,
+                        locator,
+                        CreatePlatformJavaRuntimeInfo(),
+                        useVersionIsolation);
+
+                    return new LaunchPreflightResult
+                    {
+                        Errors = report.Errors,
+                        Warnings = report.Warnings,
+                        CanRepair = report.CanRepair
+                    };
+                },
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "启动前检查失败：{VersionId}", request.VersionId);
+            return LaunchPreflightResult.Failure(
+                "启动前检查失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300));
+        }
+    }
+
     public async Task<CoreLaunchResult> LaunchAsync(
         LaunchRequest request,
         IProgress<LaunchLogEntry>? progress = null,
@@ -362,7 +444,7 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
             _ = Task.Run(session.Dispose);
     }
 
-    private static DefaultVersionLocator CreateVersionLocator(string root) =>
+    internal static DefaultVersionLocator CreateVersionLocator(string root) =>
         new(root, ClientToken)
         {
             // 2.1.2 的默认账号解析器带 required 成员，无法直接构造；离线启动使用内存实现即可。
@@ -395,7 +477,24 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
             UseSystemOpenAlOnLinux: false);
     }
 
-    private static string NormalizeDirectory(string path) =>
+    /// <summary>仅用于运行库规则筛选（不执行 Java）的平台/架构信息。</summary>
+    internal static JavaRuntimeInfo CreatePlatformJavaRuntimeInfo()
+    {
+        var platform = OperatingSystem.IsWindows()
+            ? OSPlatform.Windows
+            : OperatingSystem.IsMacOS()
+                ? OSPlatform.OSX
+                : OSPlatform.Linux;
+
+        return new JavaRuntimeInfo(
+            string.Empty,
+            platform,
+            RuntimeInformation.ProcessArchitecture,
+            UseSystemGlfwOnLinux: false,
+            UseSystemOpenAlOnLinux: false);
+    }
+
+    internal static string NormalizeDirectory(string path) =>
         Path.TrimEndingDirectorySeparator(Path.GetFullPath(Environment.ExpandEnvironmentVariables(path.Trim())));
 
     private static void Report(IProgress<LaunchLogEntry>? progress, LaunchLogKind kind, string message)

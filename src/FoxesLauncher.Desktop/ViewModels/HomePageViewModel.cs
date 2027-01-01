@@ -19,6 +19,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private const int MaxLogLines = 400;
 
     private readonly IGameLauncher _launcher;
+    private readonly IGameInstallService _installService;
     private readonly IJavaRuntimeProvider _javaRuntimeProvider;
     private readonly ISettingsService _settingsService;
     private readonly INavigationService _navigation;
@@ -29,9 +30,14 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private bool _settingsValid;
     private int _launchSessionId;
     private bool _exitObservedForCurrentLaunch;
+    private readonly object _repairProgressGate = new();
+    private int _preflightRequestId;
+    private bool _preflightWarningShown;
+    private bool _acceptRepairProgress;
 
     public HomePageViewModel(
         IGameLauncher launcher,
+        IGameInstallService installService,
         IJavaRuntimeProvider javaRuntimeProvider,
         ISettingsService settingsService,
         INavigationService navigation,
@@ -39,6 +45,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         : base(PageKeys.Home)
     {
         _launcher = launcher;
+        _installService = installService;
         _javaRuntimeProvider = javaRuntimeProvider;
         _settingsService = settingsService;
         _navigation = navigation;
@@ -51,23 +58,34 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionMeta))]
     public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
     [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
     public partial bool IsLaunching { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
     public partial bool IsGameRunning { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
+    [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
+    [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
+    public partial bool IsRepairing { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionMeta))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionStorageLabel))]
     public partial VersionOptionViewModel? SelectedVersion { get; set; }
@@ -112,13 +130,42 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyPropertyChangedFor(nameof(HasNoLogs))]
     public partial bool HasLogs { get; set; }
 
-    public string LaunchButtonText => IsLaunching
-        ? "正在启动…"
-        : IsGameRunning
-            ? "游戏运行中"
-            : "启动游戏";
+    [ObservableProperty]
+    public partial bool HasPreflightInfo { get; set; }
 
-    public bool IsVersionSelectionEnabled => !IsLaunching;
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
+    public partial bool PreflightHasErrors { get; set; }
+
+    [ObservableProperty]
+    public partial bool PreflightHasWarnings { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
+    public partial bool PreflightCanRepair { get; set; }
+
+    [ObservableProperty]
+    public partial bool PreflightIsChecking { get; set; }
+
+    [ObservableProperty]
+    public partial string PreflightHeadline { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string PreflightDetail { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial double RepairProgressPercent { get; set; }
+
+    public string LaunchButtonText => IsRepairing
+        ? "正在补全资源…"
+        : IsLaunching
+            ? "正在启动…"
+            : IsGameRunning
+                ? "游戏运行中"
+                : "启动游戏";
+
+    public bool IsVersionSelectionEnabled => !IsLaunching && !IsRepairing;
 
     public bool HasNoLogs => !HasLogs;
 
@@ -185,7 +232,18 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         !IsLoading &&
         !IsLaunching &&
         !IsGameRunning &&
+        !IsRepairing &&
         _settingsValid &&
+        !PreflightHasErrors &&
+        SelectedVersion is { IsBroken: false };
+
+    private bool CanRepair() =>
+        !IsLoading &&
+        !IsLaunching &&
+        !IsGameRunning &&
+        !IsRepairing &&
+        _settingsValid &&
+        PreflightCanRepair &&
         SelectedVersion is { IsBroken: false };
 
     private async Task LoadAsync(bool isManualRefresh)
@@ -254,11 +312,14 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
             UpdateJavaDisplay();
 
+            _preflightWarningShown = false;
+
             if (!_settingsValid)
             {
                 SetStatus("设置需要修正：" + string.Join(" ", errors), HomeStatusTone.Error);
+                ClearPreflightState();
             }
-            else if (!IsLaunching && !IsGameRunning)
+            else if (!IsLaunching && !IsGameRunning && !IsRepairing)
             {
                 var selectedJava = ResolveSelectedJava();
                 var javaTooOld = selectedJava is not null &&
@@ -277,6 +338,24 @@ public sealed partial class HomePageViewModel : PageViewModelBase
                     SetStatus("环境已重新检测，选择版本后即可启动。", HomeStatusTone.Success);
                 else
                     SetStatus("环境已就绪，选择版本后即可启动。", HomeStatusTone.Success);
+
+                if (gameDirectoryValid && SelectedVersion is { IsBroken: false })
+                {
+                    await RefreshPreflightAsync(updateStatus: false);
+                    if (PreflightHasErrors)
+                    {
+                        SetStatus(
+                            PreflightCanRepair
+                                ? "启动前检查发现缺少运行文件，可点击“补全资源”修复。"
+                                : "启动前检查未通过，请根据提示处理后再启动。",
+                            HomeStatusTone.Warning);
+                        _preflightWarningShown = true;
+                    }
+                }
+                else
+                {
+                    ClearPreflightState();
+                }
             }
         }
         catch (Exception exception)
@@ -290,6 +369,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             Versions.Clear();
             HasVersions = false;
             SelectedVersion = null;
+            ClearPreflightState();
             _settingsValid = false;
             JavaHeadline = "检测失败";
             JavaDetail = "无法读取 Java 运行时";
@@ -301,7 +381,250 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         {
             IsLoading = false;
             LaunchCommand.NotifyCanExecuteChanged();
+            RepairResourcesCommand.NotifyCanExecuteChanged();
         }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRepair))]
+    private async Task RepairResourcesAsync()
+    {
+        var selected = SelectedVersion;
+        if (selected is null || selected.IsBroken)
+            return;
+
+        var errors = LauncherSettingsValidator.Validate(_settings);
+        if (errors.Count > 0)
+        {
+            SetStatus("设置需要修正：" + string.Join(" ", errors), HomeStatusTone.Error);
+            return;
+        }
+
+        IsRepairing = true;
+        RepairProgressPercent = 0;
+        PreflightIsChecking = false;
+        PreflightHeadline = "正在补全资源…";
+        PreflightDetail = "正在准备下载缺失或损坏的文件…";
+        AddLog($"开始补全 {selected.Id} 的缺失资源…");
+
+        // Progress<T> 异步投递，甚至可能与完成代码并发；补全结束后迟到的进度不能覆盖重新检查的结果。
+        lock (_repairProgressGate)
+        {
+            _acceptRepairProgress = true;
+        }
+
+        var progress = new Progress<InstallProgress>(entry =>
+        {
+            lock (_repairProgressGate)
+            {
+                if (!_acceptRepairProgress || !IsRepairing)
+                    return;
+
+                RepairProgressPercent = Math.Clamp(entry.Fraction * 100, 0, 100);
+                PreflightHeadline = "正在补全资源…";
+                PreflightDetail = entry.Message;
+            }
+        });
+
+        try
+        {
+            var result = await _installService.CompleteResourcesAsync(
+                new CompleteResourcesRequest
+                {
+                    GameDirectory = _settings.GameDirectory,
+                    VersionId = selected.Id,
+                    DownloadSource = _settings.DownloadSource
+                },
+                progress);
+            lock (_repairProgressGate)
+            {
+                _acceptRepairProgress = false;
+            }
+
+            if (!result.Succeeded)
+            {
+                var message = result.ErrorMessage ?? "补全资源失败。";
+                AddLog("补全资源失败：" + message, isError: true);
+                SetStatus("补全资源失败：" + message, HomeStatusTone.Error);
+                return;
+            }
+
+            AddLog($"资源补全完成：新增 {result.DownloadedFiles} 个文件，跳过 {result.SkippedFiles} 个已有文件。");
+            await RefreshPreflightAsync(updateStatus: false);
+
+            if (PreflightHasErrors)
+            {
+                SetStatus(
+                    "资源补全后仍有问题：" + (PreflightDetail.Length > 0 ? PreflightDetail : "请检查启动前检查结果。"),
+                    HomeStatusTone.Warning);
+            }
+            else
+            {
+                SetStatus(
+                    $"资源已补全（新增 {result.DownloadedFiles} 个文件），可以启动游戏了。",
+                    HomeStatusTone.Success);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("资源补全已取消。", HomeStatusTone.Warning);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(
+                "补全资源时出现未处理的异常：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                safeError);
+            AddLog("补全资源失败：" + safeError, isError: true);
+            SetStatus("补全资源失败：" + safeError, HomeStatusTone.Error);
+        }
+        finally
+        {
+            lock (_repairProgressGate)
+            {
+                _acceptRepairProgress = false;
+            }
+
+            IsRepairing = false;
+            RepairProgressPercent = 0;
+            LaunchCommand.NotifyCanExecuteChanged();
+            RepairResourcesCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    private async Task RefreshPreflightAsync(bool updateStatus = true)
+    {
+        var version = SelectedVersion;
+        var generation = ++_preflightRequestId;
+
+        if (version is null ||
+            version.IsBroken ||
+            !_settingsValid ||
+            string.IsNullOrWhiteSpace(_settings.GameDirectory) ||
+            !Path.IsPathFullyQualified(_settings.GameDirectory))
+        {
+            ClearPreflightState();
+            return;
+        }
+
+        PreflightIsChecking = true;
+        PreflightHasErrors = false;
+        PreflightHasWarnings = false;
+        PreflightCanRepair = false;
+        PreflightHeadline = "正在检查启动环境…";
+        PreflightDetail = "核对客户端、运行库与资源索引";
+
+        try
+        {
+            var result = await _launcher.CheckPreflightAsync(new LaunchPreflightRequest
+            {
+                GameDirectory = _settings.GameDirectory,
+                VersionId = version.Id,
+                VersionIsolationMode = _settings.VersionIsolationMode
+            });
+
+            if (generation != _preflightRequestId)
+                return;
+
+            HasPreflightInfo = true;
+            PreflightHasErrors = result.HasErrors;
+            PreflightHasWarnings = result.HasWarnings;
+            PreflightCanRepair = result.CanRepair;
+            PreflightHeadline = BuildPreflightHeadline(result);
+            PreflightDetail = BuildPreflightDetail(result);
+            _logger.LogDebug(
+                "启动前检查完成：{VersionId}，错误 {ErrorCount} 项，提示 {WarningCount} 项，可补全 {CanRepair}",
+                version.Id,
+                result.Errors.Count,
+                result.Warnings.Count,
+                result.CanRepair);
+
+            if (updateStatus && !IsLaunching && !IsGameRunning && !IsRepairing)
+                UpdateStatusForPreflight(result);
+        }
+        catch (Exception exception)
+        {
+            if (generation != _preflightRequestId)
+                return;
+
+            _logger.LogWarning(
+                "启动前检查失败：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
+            HasPreflightInfo = true;
+            PreflightHasErrors = false;
+            PreflightHasWarnings = false;
+            PreflightCanRepair = false;
+            PreflightHeadline = "无法完成启动前检查";
+            PreflightDetail = "仍可尝试启动；启动时会再次检查并给出具体原因。";
+        }
+        finally
+        {
+            if (generation == _preflightRequestId)
+                PreflightIsChecking = false;
+        }
+    }
+
+    private static string BuildPreflightHeadline(LaunchPreflightResult result)
+    {
+        if (result.HasErrors)
+        {
+            return result.CanRepair
+                ? $"启动前检查：发现 {result.Errors.Count} 个问题，可补全资源"
+                : $"启动前检查：发现 {result.Errors.Count} 个问题";
+        }
+
+        if (result.HasWarnings)
+        {
+            return result.CanRepair
+                ? $"启动前检查：{result.Warnings.Count} 条提示，可补全资源"
+                : $"启动前检查：{result.Warnings.Count} 条提示";
+        }
+
+        return "启动前检查通过";
+    }
+
+    private static string BuildPreflightDetail(LaunchPreflightResult result)
+    {
+        var items = result.Errors.Concat(result.Warnings).ToList();
+        if (items.Count == 0)
+            return "客户端、运行库与资源索引均已就绪。";
+
+        var detail = items[0];
+        if (items.Count > 1)
+            detail += $"（另有 {items.Count - 1} 项）";
+        return detail;
+    }
+
+    private void UpdateStatusForPreflight(LaunchPreflightResult result)
+    {
+        if (result.HasErrors)
+        {
+            SetStatus(
+                result.CanRepair
+                    ? "启动前检查发现缺少运行文件，可点击“补全资源”修复。"
+                    : "启动前检查未通过，请根据提示处理后再启动。",
+                HomeStatusTone.Warning);
+            _preflightWarningShown = true;
+        }
+        else if (_preflightWarningShown)
+        {
+            _preflightWarningShown = false;
+            if (_javaRuntimes.Count > 0)
+                SetStatus("启动前检查通过，可以启动游戏。", HomeStatusTone.Success);
+        }
+    }
+
+    private void ClearPreflightState()
+    {
+        _preflightRequestId++;
+        HasPreflightInfo = false;
+        PreflightIsChecking = false;
+        PreflightHasErrors = false;
+        PreflightHasWarnings = false;
+        PreflightCanRepair = false;
+        PreflightHeadline = string.Empty;
+        PreflightDetail = string.Empty;
     }
 
     [RelayCommand(CanExecute = nameof(CanLaunch))]
@@ -351,6 +674,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             if (!result.Succeeded)
             {
                 SetStatus(result.ErrorMessage ?? "游戏启动失败。", HomeStatusTone.Error);
+                await RefreshPreflightAsync(updateStatus: false);
                 return;
             }
 
@@ -419,6 +743,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     partial void OnSelectedVersionChanged(VersionOptionViewModel? value)
     {
         UpdateJavaDisplay();
+
+        if (!IsLoading)
+            _ = RefreshPreflightAsync();
     }
 
     private void UpdateJavaDisplay()

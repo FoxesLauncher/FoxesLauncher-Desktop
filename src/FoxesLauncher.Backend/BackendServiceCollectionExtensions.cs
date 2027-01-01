@@ -13,6 +13,10 @@ public static class BackendServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddSingleton<IGameLauncher, ProjBobcatGameLauncher>();
+        services.AddSingleton<IGameInstallService, GameInstallService>();
+
+        // 安装与补全自行用取消令牌控制每次请求的超时；HttpClient 默认的 100 秒总超时会截断慢速大文件。
+        services.AddHttpClient(GameInstallService.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan);
 
         return services;
     }

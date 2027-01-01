@@ -1,7 +1,7 @@
 # 路线图
 
 > 更新日期：2027-01-02
-> 状态：阶段 0 骨架完成；自动版本隔离、加载器识别与启动前检查已实现，Windows 真实 Fabric 模组实例启动已验证；三平台 CI 已通过（2027-01-02）。加载器安装、资源补全与 Linux/macOS 真机游戏启动待后续阶段。
+> 状态：阶段 0 骨架完成；自动版本隔离、加载器识别、启动前检查、原版版本安装与按需资源补全已实现；Windows 已用真实 Fabric 模组实例与全新安装的原版 1.21.8 验证；三平台 CI 已通过（2027-01-02）。加载器安装、后台自动修复与 Linux/macOS 真机游戏启动待后续阶段。
 
 技术选型已确定：**.NET 10 / C# / Avalonia 12 / ProjBobcat 2.1.2**，采用 Core / Platform / Backend / Desktop 分层。总规划见团队规划文档；本文件记录本仓库的实际进度与下一步。
 
@@ -11,37 +11,41 @@
 | --- | --- | --- |
 | 新建独立仓库，`main` 分支 | ✅ | 不迁移旧 PCL fork 的代码与资源 |
 | 解决方案、分层项目、集中包版本管理、统一构建属性 | ✅ | `FoxesLauncher.Desktop.slnx`、`Directory.*.props`、`global.json` |
-| Avalonia 12 外壳、暖色主题、侧边栏导航与三页面 | ✅ | Fluent 2 + 自定义按钮/导航主题；图标为 Lucide + 原创狐狸标志 |
+| Avalonia 12 外壳、暖色主题、侧边栏导航与四页面 | ✅ | 首页 / 游戏版本 / 安装版本 / 设置；Fluent 2 + 自定义按钮/导航主题；图标为 Lucide + 原创狐狸标志 |
 | 组合根、DI、Serilog、设置持久化与校验 | ✅ | `HostApplicationBuilder`、`JsonSettingsService`、便携模式 |
 | 接入 ProjBobcat：扫描本地版本 | ✅ | 原版/Forge/NeoForge/Fabric/Quilt/OptiFine/LiteLoader 识别、损坏版本标记 |
 | 接入 ProjBobcat：离线启动、日志、退出状态 | ✅（合成验证） | 使用合成版本目录 + 模拟 Java 运行时验证了成功、失败、日志与状态恢复 |
-| 199 项自动化测试 | ✅ | Core 93 / Platform 35 / Backend 44 / Desktop 27；含快速退出竞态、旧设置迁移、隔离策略与启动前检查回归 |
+| 265 项自动化测试 | ✅ | Core 115 / Platform 35 / Backend 70 / Desktop 45；含快速退出竞态、旧设置迁移、隔离策略、启动前检查、原版安装与资源补全（HTTP 桩）、预检/补全 UI 流程回归 |
 | 自动版本隔离 | ✅ | `VersionIsolationMode`：自动（按实例数据标记）/ 始终隔离 / 始终共享；旧 `enableVersionIsolation` 设置自动迁移；首页显示实际启动目录 |
 | 加载器识别改进 | ✅ | 同时依据版本目录名、`inheritsFrom`、`mainClass` 与 `libraries`；自包含 Fabric 实例 `EndlessMC` 正确显示为 Fabric |
-| 启动前检查 | ✅ | 检查客户端 jar、ProjBobcat `ResolveGame` 解析后的运行库/本地库与资源索引；缺文件阻断并给出中文错误；资源索引缺失与隔离配置问题仅警告 |
+| 启动前检查与首页预检 | ✅ | 检查客户端 jar、ProjBobcat `ResolveGame` 解析后的运行库/本地库与资源索引；缺文件阻断并给出中文错误；首页选中版本后即展示结果，阻断错误时禁用启动并提供「补全资源」；资源索引缺失与隔离配置问题仅警告 |
+| 原版版本安装与下载源 | ✅ | 「安装版本」页从版本清单安装原版：版本 JSON、客户端 jar、运行库、本地库、资源索引与资源对象；设置中可选 Mojang 官方源或 BMCLAPI 镜像，镜像失败按文件回退官方；已存在且校验通过的文件跳过 |
+| 按需资源补全 | ✅ | 首页「补全资源」只下载缺失或 SHA1 校验失败的文件；临时文件 + SHA1 校验 + 原子移动；8 路并发；不后台自动修复 |
 | GitHub Actions 三平台构建、测试、发布 | ✅ | 见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)：win-x64 / linux-x64 / osx-arm64 全部通过，并上传 3 个自包含构建 artifact（macOS runner 固定为 `macos-15`） |
 | 真实游戏启动验证（Windows 本机 + 真实模组实例） | ✅ | `EndlessMC`（Fabric 1.21.8，53 个 mod jar）的临时副本在默认“自动”隔离下启动：Fabric Loader 0.20.1、加载 148 个 mod、进入标题画面、退出码 0；真实 `D:\PCL2\.minecraft` 未被写入 |
-| Linux / macOS 真机游戏启动 | ⏳ 待进行 | CI 已验证构建、199 项测试与自包含发布；尚未在真机上启动游戏 |
+| 真实安装 → 预检 → 补全 → 启动 E2E（Windows） | ✅ | 全新目录通过安装页（BMCLAPI）安装原版 1.21.8：4359 个文件、约 530 MB、约 46 秒；删除一个 lwjgl 运行库后预检阻断并只补全该文件；启动到标题画面，退出码 0；测试目录已清理 |
+| Linux / macOS 真机游戏启动 | ⏳ 待进行 | CI 已验证构建、265 项测试与自包含发布；尚未在真机上启动游戏 |
 
-**阶段 0 出口标准**：Windows 真实启动（含现有 Fabric 模组实例）✅；三平台 CI ✅；Linux/macOS 真机启动仍待验证。已有版本 JSON 自带的加载器可随版本启动，无需额外“注入”；加载器安装、资源补全与 Linux/macOS 真机验证留待后续阶段。
+**阶段 0 出口标准**：Windows 真实启动（含现有 Fabric 模组实例与全新安装的原版）✅；三平台 CI ✅；Linux/macOS 真机启动仍待验证。已有版本 JSON 自带的加载器可随版本启动，无需额外“注入”；加载器安装、后台自动修复与 Linux/macOS 真机验证留待后续阶段。
 
 ## 阶段 1：MVP 启动器
 
 目标：普通玩家可以只用本启动器完成“安装原版 → 选 Java/内存 → 登录 → 启动 → 下载资源”的闭环。
 
-- **资源补全与校验**：在阶段 0 的本地存在性预检基础上增加下载与补全；复用 ProjBobcat 的 `DefaultResourceCompleter` 与 `IResourceInfoResolver` 实现；下载源可选官方 / BMCLAPI；接入 `IHttpClientFactory`。
-- **版本安装**：读取 Mojang version manifest，安装原版版本；随后支持快照与旧版本。
+- **资源补全与校验**：原版安装与按需补全已实现（官方 / BMCLAPI、逐文件回退、SHA1 校验、预检提示 + 手动补全）；仍需覆盖旧版/整合包资源、启动时自动修复、后台校验、下载测速与断点续传。
+- **版本安装**：原版版本安装已完成（版本清单；默认只显示正式版，可搜索并显示快照与旧版本）；目前仅支持带 `downloads.client` 与 `assetIndex` 的现代版本；加载器/整合包安装待后续。
 - **Java 管理**：自动下载/安装合适的 Java（Mojang Runtime Manifest 或 Adoptium API），优先使用系统已装的 Java；按版本要求强制/建议匹配。
 - **账号**：微软 OAuth（设备码/浏览器）、离线账号、外置登录（Yggdrasil / authlib-injector）；多账号；凭据使用系统安全存储；完整审计日志脱敏。
 - **启动设置**：游戏窗口分辨率、JVM 参数、GC 选择、内存推荐（根据系统内存）；版本隔离三态、自动判定与首页目录说明已在阶段 0 完成。
 - **实例管理（基础）**：重命名、删除（带确认）、打开实例目录；解析版本继承与加载器。
-- **错误体验**：在阶段 0 的预检错误（缺客户端 jar / 运行库 / 本地库）基础上，把检查结果在启动前就展示给用户，并为 Java 版本、资源缺失、内存过大等常见错误给出可操作提示；日志导出前做敏感信息清理。
-- **真实客户端验证**：Windows 原版 1.20.x + 一个现代加载器；Linux 至少一次启动。
+- **错误体验**：预检已能在首页提前展示并一键补全缺失/损坏的运行文件；后续把错误结构化（错误码/参数），并为 Java 版本、内存过大、原生库与平台不匹配等常见错误给出更具体的可操作提示；日志导出前做敏感信息清理。
+- **真实客户端验证**：Windows 原版 1.21.8 与 Fabric 1.21.8 已验证；还需自行安装一个现代加载器（Fabric）并在 Linux 上至少启动一次。
 
 ## 阶段 2：加载器与资源下载
 
 - Forge（新旧）、NeoForge、Fabric、Quilt、OptiFine、LiteLoader 安装。
-  - 优先复用 ProjBobcat 的 Forge/Fabric/Quilt/OptiFine/LiteLoader 安装器；NeoForge 仅有版本模型，需要自研安装适配或引入 CmlLib 的安装器作为补充。
+  - **不要直接复用 ProjBobcat 2.1.2 的加载器安装器**：`FabricInstaller` 只写版本 JSON、不下载库、丢弃 profile 的 `arguments.jvm`，且目标目录已存在时会清空整个版本目录（可能删掉 `mods/saves`）；`QuiltInstaller` 会改写库；`HighVersionForgeInstaller` 依赖 Java 运行安装处理器且不检查退出码；NeoForge 没有安装器。
+  - 建议：Fabric 先自研安装（取官方 profile JSON 并保留原始字段/参数，写入新版本目录，复用本项目的下载/补全流程），Quilt 作为同管线的快速跟进；Forge/NeoForge 的处理器执行与验证单独设计（可能需要 Java 运行安装器），并做真机 E2E。
 - CurseForge / Modrinth 资源浏览、搜索、筛选与下载：
   - 需要申请 CurseForge API Key（通过环境变量/本地配置提供，不提交仓库）；
   - 或先做 Modrinth，再接 CurseForge。
@@ -69,21 +73,21 @@
 
 按优先级：
 
-1. **加载器安装、资源补全与真机验证**：自动版本隔离、加载器识别与启动前本地存在性检查已完成，真实 Fabric 1.21.8 实例验证通过；下一步是加载器安装（Forge/NeoForge/Fabric/Quilt/OptiFine）、资源自动下载与补全、把预检结果提前展示，以及 Linux/macOS 真机启动验证。
+1. **加载器安装与真机验证**：自动版本隔离、加载器识别、启动前检查、原版安装与按需补全已完成，真实 Fabric 1.21.8 实例与全新安装的原版 1.21.8 验证通过；下一步是 Fabric 安装（官方 profile JSON + 复用下载器，保留 `arguments.jvm`）、Quilt 快速跟进、Forge/NeoForge 单独设计，以及 Linux/macOS 真机启动验证。
 2. **CI 持续维护**：三平台工作流已通过并上传自包含产物；后续按需增加签名/Release 发布、依赖锁定、缓存与覆盖率，PR 检查保持开启。
 3. **提升后端健壮性**：
-   - 预检已覆盖客户端 jar、解析后的运行库/本地库与资源索引，但错误文案仍是中文字符串、结果只在点击启动后可见；后续结构化为错误码/参数并在首页提前展示，补充 Java 版本过低、内存不足、原生库与平台不匹配等诊断；
+   - 预检已能在首页提前展示并支持一键补全，但错误文案仍是中文字符串；后续结构化为错误码/参数，补充 Java 版本过低、内存不足、原生库与平台不匹配、旧版 virtual assets、logging 配置等诊断，并考虑启动时自动修复与后台校验；
    - 把内部 `LaunchSession` 提升为 Core 的 `IGameSession`（Exited/Kill/状态），并增加后端级重复启动互斥；
    - 为游戏进程退出与 App 退出顺序补充集成测试；
    - 评估替换 ProjBobcat 的档案存储 / 版本定位器：当前 locator 构造器仍会读写 `launcher_profiles.json`，只读目录或损坏档案缺少可操作的 UI 诊断，扫描与启动准备并发写档案也有风险；
    - 支持经校验的 `JAVA_HOME`/手动路径选择，并在设置页显示检测列表可直接选择。
 4. **账号与安全基础**：先实现系统凭据库封装与日志脱敏测试，再接微软 OAuth；确保 refresh token 永不进入日志。
 5. **API 稳定与测试**：
-   - 增加 Avalonia headless 冒烟测试（窗口可加载、三页导航、关键按钮状态）；
+   - 增加 Avalonia headless 冒烟测试（窗口可加载、四页导航、关键按钮状态、安装页列表）；
    - 继续补齐无障碍：表单标签关联、live region、日志可复制、键盘导航测试；侧边栏与图标按钮名称、主要文字对比度已在骨架阶段处理；
    - 将 UI 文案、颜色抽取为资源，准备多语言与主题；
    - 把 Backend/Core 的中文错误文案改为错误码 + 参数，由 UI 负责本地化；扫描结果改为 `Items + Warnings/Errors`，区分“无版本”和“读取失败”。
-6. **下载架构**：设计 `IResourceInstaller` 与任务队列；把 ProjBobcat 的下载/Mod API 接入组合根。
+6. **下载架构**：原版安装与按需补全已由 `IGameInstallService` 与自研下载流程实现；后续为加载器安装/整合包/Mod 设计任务队列与进度聚合，把资源下载纳入统一的任务与重试/断点续传；接入 Mod API（Modrinth/CurseForge）。
 7. **配置体验**：游戏目录选择器、Java 选择下拉、默认目录说明、配置迁移/版本字段、导入旧配置。
 8. **可观测性**：用户可控的日志级别与诊断导出（自动脱敏），崩溃报告入口。
 9. **产品化**：单实例、更新检查、发布流水线与签名、版本信息、贡献指南。
@@ -103,3 +107,7 @@
 | 版本隔离 | `Auto` / `Always` / `Never` 三态，默认 `Auto`；Auto 依据版本目录里的实例数据标记判定 | 兼容共享根目录与实例隔离两类常见布局；旧布尔设置迁移：`true` → Always，`false` → Auto |
 | 启动前检查 | 基于 ProjBobcat `ResolveGame` 解析结果做本地存在性检查，不直接读原始 JSON | 平台规则过滤/去重后判断，避免把被当前 OS 排除的库误报为缺失；只提示、不自动下载 |
 | 加载器识别 | 版本名 + `inheritsFrom` + `mainClass` + `libraries` 启发式 | 自包含整合包的目录名可能不含加载器字样；顺序 NeoForge→Forge、Quilt→Fabric |
+| 原版安装 / 资源补全 | 自研下载器：版本清单 + `ResolveGame` 运行库 + SHA1 + 临时文件原子移动 + 逐文件镜像回退 | ProjBobcat 2.1.2 没有原版安装器；`DefaultResourceCompleter` 的镜像 404 不轮换、资源索引损坏会静默成功，且进度不适合单条进度条；自研可测试、可重入、支持继承链与镜像 |
+| 下载源 | 设置中切换官方 / BMCLAPI；BMCLAPI 失败按文件回退官方；默认官方 | 兼顾海外与国内网络；镜像故障不阻断安装与补全 |
+| 预检与补全体验 | 首页提前预检；阻断错误禁用启动并可一键补全；启动前后端再检 | 把问题前置并给出修复路径；补全只按需执行，不自动改动用户目录 |
+| 加载器安装（计划） | 取官方 profile JSON（保留 `arguments.jvm`）写入新版本目录 + 复用下载/补全；不用 ProjBobcat Fabric/Quilt 安装器 | 避免清空实例目录、丢弃加载器参数与不下载库的问题 |

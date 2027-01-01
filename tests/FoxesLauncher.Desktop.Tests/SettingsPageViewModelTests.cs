@@ -18,7 +18,8 @@ public sealed class SettingsPageViewModelTests
             PlayerName = "Alex_01",
             MinMemoryMb = 1024,
             MaxMemoryMb = 6144,
-            VersionIsolationMode = VersionIsolationMode.Always
+            VersionIsolationMode = VersionIsolationMode.Always,
+            DownloadSource = DownloadSource.Bmclapi
         };
         context.Settings.Settings = settings;
 
@@ -29,6 +30,7 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal(1024m, context.ViewModel.MinMemoryMb);
         Assert.Equal(6144m, context.ViewModel.MaxMemoryMb);
         Assert.Equal(VersionIsolationMode.Always, context.ViewModel.SelectedVersionIsolation.Mode);
+        Assert.Equal(DownloadSource.Bmclapi, context.ViewModel.SelectedDownloadSource.Mode);
         Assert.Equal(string.Empty, context.ViewModel.JavaExecutablePath);
         Assert.Contains("已检测到 2 个 Java 运行时", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
         Assert.Equal(context.Paths.SettingsFilePath, context.ViewModel.SettingsFilePath);
@@ -48,6 +50,7 @@ public sealed class SettingsPageViewModelTests
         context.ViewModel.MinMemoryMb = 2048m;
         context.ViewModel.MaxMemoryMb = 8192m;
         context.ViewModel.SelectedVersionIsolation = context.ViewModel.VersionIsolationOptions.Single(option => option.Mode == VersionIsolationMode.Always);
+        context.ViewModel.SelectedDownloadSource = context.ViewModel.DownloadSourceOptions.Single(option => option.Mode == DownloadSource.Bmclapi);
 
         await context.ViewModel.SaveCommand.ExecuteAsync(null);
 
@@ -58,6 +61,7 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal(2048, context.Settings.LastSaved.MinMemoryMb);
         Assert.Equal(8192, context.Settings.LastSaved.MaxMemoryMb);
         Assert.Equal(VersionIsolationMode.Always, context.Settings.LastSaved.VersionIsolationMode);
+        Assert.Equal(DownloadSource.Bmclapi, context.Settings.LastSaved.DownloadSource);
         Assert.Null(context.Settings.LastSaved.JavaExecutablePath);
         Assert.True(context.ViewModel.HasSaveStatus);
         Assert.True(context.ViewModel.SaveStatusIsSuccess);
@@ -137,6 +141,25 @@ public sealed class SettingsPageViewModelTests
 
         await context.ViewModel.OnNavigatedToAsync();
         Assert.Equal(VersionIsolationMode.Auto, context.ViewModel.SelectedVersionIsolation.Mode);
+        Assert.Equal(0, context.Settings.SaveCount);
+    }
+
+    [Fact]
+    public async Task DownloadSourceOptions_DefaultToOfficialAndExposeDescriptions()
+    {
+        using var context = new SettingsContext();
+
+        Assert.Equal(2, context.ViewModel.DownloadSourceOptions.Count);
+        Assert.Equal(DownloadSource.Official, context.ViewModel.SelectedDownloadSource.Mode);
+        Assert.All(context.ViewModel.DownloadSourceOptions, option =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(option.Label));
+            Assert.False(string.IsNullOrWhiteSpace(option.Description));
+            Assert.Equal(option.Label, option.ToString());
+        });
+
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.Equal(DownloadSource.Official, context.ViewModel.SelectedDownloadSource.Mode);
         Assert.Equal(0, context.Settings.SaveCount);
     }
 
