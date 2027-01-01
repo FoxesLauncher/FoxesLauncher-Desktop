@@ -23,7 +23,8 @@ public sealed class SettingsPageViewModelTests
             WindowWidth = 1280,
             WindowHeight = 720,
             GcMode = GameGcMode.Zgc,
-            AdditionalJvmArguments = "-Dfile.encoding=UTF-8"
+            AdditionalJvmArguments = "-Dfile.encoding=UTF-8",
+            LaunchFullscreen = true
         };
         context.Settings.Settings = settings;
 
@@ -39,6 +40,7 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal(720m, context.ViewModel.WindowHeight);
         Assert.Equal(GameGcMode.Zgc, context.ViewModel.SelectedGcMode.Mode);
         Assert.Equal("-Dfile.encoding=UTF-8", context.ViewModel.AdditionalJvmArguments);
+        Assert.True(context.ViewModel.LaunchFullscreen);
         Assert.Equal(string.Empty, context.ViewModel.JavaExecutablePath);
         Assert.Contains("已检测到 2 个 Java 运行时", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
         Assert.Equal(context.Paths.SettingsFilePath, context.ViewModel.SettingsFilePath);
@@ -63,6 +65,7 @@ public sealed class SettingsPageViewModelTests
         context.ViewModel.WindowHeight = 540m;
         context.ViewModel.SelectedGcMode = context.ViewModel.GcModeOptions.Single(option => option.Mode == GameGcMode.Zgc);
         context.ViewModel.AdditionalJvmArguments = "  -Dfile.encoding=UTF-8  -Xss4M  ";
+        context.ViewModel.LaunchFullscreen = true;
 
         await context.ViewModel.SaveCommand.ExecuteAsync(null);
 
@@ -78,6 +81,8 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal(540, context.Settings.LastSaved.WindowHeight);
         Assert.Equal(GameGcMode.Zgc, context.Settings.LastSaved.GcMode);
         Assert.Equal("-Dfile.encoding=UTF-8  -Xss4M", context.Settings.LastSaved.AdditionalJvmArguments);
+        Assert.True(context.Settings.LastSaved.LaunchFullscreen);
+        Assert.True(context.ViewModel.LaunchFullscreen);
         Assert.Equal("-Dfile.encoding=UTF-8  -Xss4M", context.ViewModel.AdditionalJvmArguments);
         Assert.Null(context.Settings.LastSaved.JavaExecutablePath);
         Assert.True(context.ViewModel.HasSaveStatus);

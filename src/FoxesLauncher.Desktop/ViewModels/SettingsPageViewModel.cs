@@ -127,6 +127,10 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
     [ObservableProperty]
     public partial string AdditionalJvmArguments { get; set; } = string.Empty;
 
+    /// <summary>全屏启动；默认关闭。全屏时忽略窗口宽高。</summary>
+    [ObservableProperty]
+    public partial bool LaunchFullscreen { get; set; }
+
     public IReadOnlyList<JavaDownloadOption> JavaDownloadOptions { get; }
 
     [ObservableProperty]
@@ -445,6 +449,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         WindowHeight = settings.WindowHeight;
         SelectedGcMode = GcModeOptions.FirstOrDefault(option => option.Mode == settings.GcMode) ?? GcModeOptions[0];
         AdditionalJvmArguments = settings.AdditionalJvmArguments ?? string.Empty;
+        LaunchFullscreen = settings.LaunchFullscreen;
     }
 
     private LauncherSettings BuildDraft() => new()
@@ -459,7 +464,8 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         WindowWidth = ToInt(WindowWidth),
         WindowHeight = ToInt(WindowHeight),
         GcMode = SelectedGcMode.Mode,
-        AdditionalJvmArguments = AdditionalJvmArguments ?? string.Empty
+        AdditionalJvmArguments = AdditionalJvmArguments ?? string.Empty,
+        LaunchFullscreen = LaunchFullscreen
     };
 
     private static int ToInt(decimal value)

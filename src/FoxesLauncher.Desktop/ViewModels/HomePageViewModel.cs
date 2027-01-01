@@ -301,6 +301,10 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [ObservableProperty]
     public partial decimal VersionLaunchWindowHeight { get; set; }
 
+    /// <summary>全屏启动该版本；全屏时忽略窗口宽高。</summary>
+    [ObservableProperty]
+    public partial bool VersionLaunchFullscreen { get; set; }
+
     [ObservableProperty]
     public partial GcModeOption SelectedVersionLaunchGcMode { get; set; } = null!;
 
@@ -926,6 +930,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         VersionLaunchMaxMemoryMb = options.MaxMemoryMb;
         VersionLaunchWindowWidth = options.WindowWidth;
         VersionLaunchWindowHeight = options.WindowHeight;
+        VersionLaunchFullscreen = options.LaunchFullscreen;
         SelectedVersionLaunchGcMode = GcModeOptions.FirstOrDefault(option => option.Mode == options.GcMode) ?? GcModeOptions[0];
         VersionLaunchAdditionalJvmArguments = options.AdditionalJvmArguments ?? string.Empty;
     }
@@ -936,6 +941,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         MaxMemoryMb = ToInt(VersionLaunchMaxMemoryMb),
         WindowWidth = ToInt(VersionLaunchWindowWidth),
         WindowHeight = ToInt(VersionLaunchWindowHeight),
+        LaunchFullscreen = VersionLaunchFullscreen,
         GcMode = SelectedVersionLaunchGcMode.Mode,
         AdditionalJvmArguments = VersionLaunchAdditionalJvmArguments ?? string.Empty
     };
@@ -959,9 +965,11 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     private static string DescribeLaunchOptions(VersionLaunchOptions options)
     {
-        var window = options.WindowWidth > 0 && options.WindowHeight > 0
-            ? $"{options.WindowWidth}×{options.WindowHeight}"
-            : "游戏默认";
+        var window = options.LaunchFullscreen
+            ? "全屏"
+            : options.WindowWidth > 0 && options.WindowHeight > 0
+                ? $"{options.WindowWidth}×{options.WindowHeight}"
+                : "游戏默认";
         var argumentCount = LauncherRules.ParseAdditionalJvmArguments(options.AdditionalJvmArguments).Count;
         return $"内存 {options.MinMemoryMb}–{options.MaxMemoryMb} MB，GC {DescribeGcMode(options.GcMode)}，窗口 {window}，额外 JVM 参数 {argumentCount} 项";
     }
@@ -1484,7 +1492,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             WindowWidth = launchOptions.WindowWidth,
             WindowHeight = launchOptions.WindowHeight,
             GcMode = launchOptions.GcMode,
-            AdditionalJvmArguments = launchOptions.AdditionalJvmArguments
+            AdditionalJvmArguments = launchOptions.AdditionalJvmArguments,
+            LaunchFullscreen = launchOptions.LaunchFullscreen
         };
 
         var progress = new Progress<LaunchLogEntry>(entry => OnLaunchLog(sessionId, entry));

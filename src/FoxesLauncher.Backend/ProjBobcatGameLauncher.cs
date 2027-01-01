@@ -299,7 +299,7 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
             Report(
                 progress,
                 LaunchLogKind.Launcher,
-                $"启动选项：内存 {request.MinMemoryMb}–{request.MaxMemoryMb} MB，GC {GameLaunchOptionMapper.DescribeGc(request.GcMode)}，窗口 {(request.WindowWidth > 0 && request.WindowHeight > 0 ? $"{request.WindowWidth}×{request.WindowHeight}" : "游戏默认")}，额外 JVM 参数 {LauncherRules.ParseAdditionalJvmArguments(request.AdditionalJvmArguments).Count} 项。");
+                $"启动选项：内存 {request.MinMemoryMb}–{request.MaxMemoryMb} MB，GC {GameLaunchOptionMapper.DescribeGc(request.GcMode)}，窗口 {(request.LaunchFullscreen ? "全屏" : request.WindowWidth > 0 && request.WindowHeight > 0 ? $"{request.WindowWidth}×{request.WindowHeight}" : "游戏默认")}，额外 JVM 参数 {LauncherRules.ParseAdditionalJvmArguments(request.AdditionalJvmArguments).Count} 项。");
 
             var gamePath = useVersionIsolation ? versionDirectory : root;
 
@@ -334,9 +334,12 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
                     GcType = gameOptions.GcType,
                     Resolution = gameOptions.Resolution,
                     AdditionalJvmArguments = gameOptions.AdditionalJvmArguments,
-                    ServerSettings = null,
+                    // ProjBobcat 2.1.2 的 ParseAdditionalArguments 在 ServerSettings 与回退 ServerSettings 均为 null 时提前返回，
+                    // AdvanceArguments 不会被输出（--fullscreen 无法追加）。这里传一个默认（空地址/端口 0）对象：
+                    // IsDefault() 为 true，不会产生任何服务器参数，只是让解析继续走到 AdvanceArguments。
+                    ServerSettings = new ServerSettings(),
                     JoinWorldName = null,
-                    AdvanceArguments = null
+                    AdvanceArguments = gameOptions.AdvanceArguments
                 },
                 GameEnvironmentVariables = [],
                 UseV4NetworkingStack = false,

@@ -117,7 +117,8 @@ public sealed class VersionLaunchOptionsValidatorTests
             WindowWidth = 1280,
             WindowHeight = 720,
             GcMode = GameGcMode.Zgc,
-            AdditionalJvmArguments = "-Dfoxes.test=1"
+            AdditionalJvmArguments = "-Dfoxes.test=1",
+            LaunchFullscreen = true
         };
 
         var options = VersionLaunchOptions.FromSettings(settings);
@@ -128,6 +129,7 @@ public sealed class VersionLaunchOptionsValidatorTests
         Assert.Equal(720, options.WindowHeight);
         Assert.Equal(GameGcMode.Zgc, options.GcMode);
         Assert.Equal("-Dfoxes.test=1", options.AdditionalJvmArguments);
+        Assert.True(options.LaunchFullscreen);
         Assert.Empty(VersionLaunchOptionsValidator.Validate(options));
     }
 }

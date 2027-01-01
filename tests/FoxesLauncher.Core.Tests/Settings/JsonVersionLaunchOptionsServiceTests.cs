@@ -68,6 +68,34 @@ public sealed class JsonVersionLaunchOptionsServiceTests
     }
 
     [Fact]
+    public async Task SaveAsync_WithFullscreen_RoundTripsAndDefaultsToFalseWhenMissing()
+    {
+        using var paths = new TestAppPaths();
+        using var service = CreateService(paths);
+
+        await service.SaveAsync("1.21.8", Options() with { LaunchFullscreen = true });
+        await service.SaveAsync("1.20.1", Options());
+
+        var json = await File.ReadAllTextAsync(service.FilePath);
+        Assert.Contains("\"launchFullscreen\": true", json);
+        Assert.Contains("\"launchFullscreen\": false", json);
+
+        using var reloaded = CreateService(paths);
+        var loaded = await reloaded.LoadAsync();
+        Assert.True(loaded["1.21.8"].LaunchFullscreen);
+        Assert.False(loaded["1.20.1"].LaunchFullscreen);
+
+        // 旧文件缺少 launchFullscreen 时按 false 处理。
+        await File.WriteAllTextAsync(service.FilePath, """
+            { "versions": { "1.19.2": { "minMemoryMb": 1024, "maxMemoryMb": 2048 } } }
+            """);
+        using var legacyService = CreateService(paths);
+        var legacy = await legacyService.LoadAsync();
+        Assert.False(legacy["1.19.2"].LaunchFullscreen);
+        Assert.Equal(1024, legacy["1.19.2"].MinMemoryMb);
+    }
+
+    [Fact]
     public async Task SaveAsync_ForMultipleVersions_KeepsOthersAndOverwritesSameVersion()
     {
         using var paths = new TestAppPaths();

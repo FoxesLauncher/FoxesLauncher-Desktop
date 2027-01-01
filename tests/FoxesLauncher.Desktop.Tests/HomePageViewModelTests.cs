@@ -979,6 +979,7 @@ public sealed class HomePageViewModelTests
         Assert.Equal("启动设置", context.ViewModel.VersionLaunchPanelButtonText);
         Assert.True(context.ViewModel.ToggleVersionLaunchPanelCommand.CanExecute(null));
         Assert.False(context.ViewModel.ClearVersionLaunchOverrideCommand.CanExecute(null));
+        Assert.False(context.ViewModel.VersionLaunchFullscreen);
     }
 
     [Fact]
@@ -1004,6 +1005,7 @@ public sealed class HomePageViewModelTests
         Assert.Equal(2048m, context.ViewModel.VersionLaunchMaxMemoryMb);
         Assert.Equal(0m, context.ViewModel.VersionLaunchWindowWidth);
         Assert.Equal(0m, context.ViewModel.VersionLaunchWindowHeight);
+        Assert.False(context.ViewModel.VersionLaunchFullscreen);
         Assert.Equal(GameGcMode.G1, context.ViewModel.SelectedVersionLaunchGcMode.Mode);
         Assert.Equal("-Dfoxes.global=1", context.ViewModel.VersionLaunchAdditionalJvmArguments);
         Assert.Contains("全局启动选项", context.ViewModel.VersionLaunchPanelGlobalHint, StringComparison.Ordinal);
@@ -1043,6 +1045,7 @@ public sealed class HomePageViewModelTests
         context.ViewModel.SelectedVersionLaunchGcMode =
             context.ViewModel.GcModeOptions.Single(option => option.Mode == GameGcMode.Parallel);
         context.ViewModel.VersionLaunchAdditionalJvmArguments = "  -Dfoxes.version=1  ";
+        context.ViewModel.VersionLaunchFullscreen = true;
 
         await context.ViewModel.SaveVersionLaunchOptionsCommand.ExecuteAsync(null);
 
@@ -1056,13 +1059,16 @@ public sealed class HomePageViewModelTests
         Assert.Equal(576, saved.WindowHeight);
         Assert.Equal(GameGcMode.Parallel, saved.GcMode);
         Assert.Equal("-Dfoxes.version=1", saved.AdditionalJvmArguments);
+        Assert.True(saved.LaunchFullscreen);
         Assert.Equal("-Dfoxes.version=1", context.ViewModel.VersionLaunchAdditionalJvmArguments);
+        Assert.True(context.ViewModel.VersionLaunchFullscreen);
         Assert.False(context.ViewModel.HasVersionLaunchPanelError);
         Assert.True(context.ViewModel.HasVersionLaunchOverride);
         Assert.Contains("按版本覆盖", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
         Assert.Contains("内存 1536–2560 MB", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
         Assert.Contains("GC Parallel", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
-        Assert.Contains("窗口 1024×576", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("窗口 全屏", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.DoesNotContain("1024×576", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
         Assert.Contains("额外 JVM 参数 1 项", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
         Assert.True(context.ViewModel.StatusIsSuccess);
         Assert.Contains("已为版本 1.20.1 保存启动设置", context.ViewModel.StatusMessage, StringComparison.Ordinal);
@@ -1080,6 +1086,7 @@ public sealed class HomePageViewModelTests
         Assert.Equal(576, request.WindowHeight);
         Assert.Equal(GameGcMode.Parallel, request.GcMode);
         Assert.Equal("-Dfoxes.version=1", request.AdditionalJvmArguments);
+        Assert.True(request.LaunchFullscreen);
         // 其它启动设置仍来自全局。
         Assert.Equal(VersionIsolationMode.Auto, request.VersionIsolationMode);
         Assert.Equal("Foxes", request.PlayerName);
@@ -1137,7 +1144,7 @@ public sealed class HomePageViewModelTests
             MaxMemoryMb = 2048,
             AdditionalJvmArguments = "-Dfoxes.global=1"
         };
-        context.VersionLaunchOptions.Overrides["1.20.1"] = VersionOverride();
+        context.VersionLaunchOptions.Overrides["1.20.1"] = VersionOverride() with { LaunchFullscreen = true };
         context.Launcher.Versions = [TestData.Version("1.20.1")];
         context.Java.Runtimes.Add(TestData.Java(17));
         await context.ViewModel.OnNavigatedToAsync();
@@ -1151,6 +1158,7 @@ public sealed class HomePageViewModelTests
         Assert.Equal(576m, context.ViewModel.VersionLaunchWindowHeight);
         Assert.Equal(GameGcMode.Parallel, context.ViewModel.SelectedVersionLaunchGcMode.Mode);
         Assert.Equal("-Dfoxes.version=1", context.ViewModel.VersionLaunchAdditionalJvmArguments);
+        Assert.True(context.ViewModel.VersionLaunchFullscreen);
         Assert.True(context.ViewModel.ClearVersionLaunchOverrideCommand.CanExecute(null));
 
         await context.ViewModel.ClearVersionLaunchOverrideCommand.ExecuteAsync(null);
@@ -1167,6 +1175,7 @@ public sealed class HomePageViewModelTests
         Assert.Equal(GameGcMode.G1, context.ViewModel.SelectedVersionLaunchGcMode.Mode);
         Assert.Equal("-Dfoxes.global=1", context.ViewModel.VersionLaunchAdditionalJvmArguments);
         Assert.False(context.ViewModel.ClearVersionLaunchOverrideCommand.CanExecute(null));
+        Assert.False(context.ViewModel.VersionLaunchFullscreen);
         Assert.True(context.ViewModel.StatusIsSuccess);
         Assert.Contains("恢复为全局设置", context.ViewModel.StatusMessage, StringComparison.Ordinal);
         Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("恢复使用全局启动选项", StringComparison.Ordinal));
@@ -1179,6 +1188,7 @@ public sealed class HomePageViewModelTests
         Assert.Equal(0, request.WindowWidth);
         Assert.Equal(GameGcMode.G1, request.GcMode);
         Assert.Equal("-Dfoxes.global=1", request.AdditionalJvmArguments);
+        Assert.False(request.LaunchFullscreen);
         Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("使用全局设置", StringComparison.Ordinal));
     }
 
@@ -1192,7 +1202,8 @@ public sealed class HomePageViewModelTests
             WindowWidth = 1280,
             WindowHeight = 720,
             GcMode = GameGcMode.Zgc,
-            AdditionalJvmArguments = "-Dfoxes.v2=1"
+            AdditionalJvmArguments = "-Dfoxes.v2=1",
+            LaunchFullscreen = true
         };
         context.Launcher.Versions = [TestData.Version("1.20.1"), TestData.Version("1.20.2")];
         context.Java.Runtimes.Add(TestData.Java(17));
@@ -1210,7 +1221,7 @@ public sealed class HomePageViewModelTests
         Assert.Contains("按版本覆盖", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
         Assert.Contains("内存 2048–4096 MB", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
         Assert.Contains("GC ZGC", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
-        Assert.Contains("窗口 1280×720", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("窗口 全屏", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
         Assert.True(context.ViewModel.ClearVersionLaunchOverrideCommand.CanExecute(null));
 
         await context.ViewModel.LaunchCommand.ExecuteAsync(null);
@@ -1223,6 +1234,7 @@ public sealed class HomePageViewModelTests
         Assert.Equal(720, request.WindowHeight);
         Assert.Equal(GameGcMode.Zgc, request.GcMode);
         Assert.Equal("-Dfoxes.v2=1", request.AdditionalJvmArguments);
+        Assert.True(request.LaunchFullscreen);
         Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("使用版本 1.20.2 的专属设置", StringComparison.Ordinal));
     }
 
@@ -1361,6 +1373,72 @@ public sealed class HomePageViewModelTests
         await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
         Assert.True(context.ViewModel.IsModsPanelOpen);
         Assert.False(context.ViewModel.IsVersionLaunchPanelOpen);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WithGlobalFullscreen_ShowsFullscreenSummaryAndPrefillsPanel()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            MinMemoryMb = 1024,
+            MaxMemoryMb = 2048,
+            WindowWidth = 800,
+            WindowHeight = 600,
+            LaunchFullscreen = true
+        };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.False(context.ViewModel.HasVersionLaunchOverride);
+        Assert.Contains("跟随全局", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("窗口 全屏", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.DoesNotContain("800×600", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+
+        context.ViewModel.ToggleVersionLaunchPanelCommand.Execute(null);
+        Assert.True(context.ViewModel.VersionLaunchFullscreen);
+        Assert.Equal(800m, context.ViewModel.VersionLaunchWindowWidth);
+        Assert.Equal(600m, context.ViewModel.VersionLaunchWindowHeight);
+        Assert.Contains("窗口 全屏", context.ViewModel.VersionLaunchPanelGlobalHint, StringComparison.Ordinal);
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+        var request = context.Launcher.LastRequest;
+        Assert.NotNull(request);
+        Assert.True(request!.LaunchFullscreen);
+        Assert.Equal(800, request.WindowWidth);
+        Assert.Equal(600, request.WindowHeight);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("使用全局设置", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task VersionOverrideWithoutFullscreen_OverridesGlobalFullscreen()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            MinMemoryMb = 1024,
+            MaxMemoryMb = 2048,
+            WindowWidth = 800,
+            WindowHeight = 600,
+            LaunchFullscreen = true
+        };
+        context.VersionLaunchOptions.Overrides["1.20.1"] = VersionOverride() with { LaunchFullscreen = false };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.HasVersionLaunchOverride);
+        Assert.Contains("按版本覆盖", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("窗口 1024×576", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.DoesNotContain("全屏", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+        var request = context.Launcher.LastRequest;
+        Assert.NotNull(request);
+        Assert.False(request!.LaunchFullscreen);
+        Assert.Equal(1024, request.WindowWidth);
+        Assert.Equal(576, request.WindowHeight);
     }
 
     private sealed class HomeContext : IDisposable

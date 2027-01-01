@@ -23,6 +23,9 @@ public sealed record VersionLaunchOptions
     /// <summary>额外 JVM 参数（空格分隔），默认空。</summary>
     public string AdditionalJvmArguments { get; init; } = string.Empty;
 
+    /// <summary>是否以全屏启动该版本（向游戏参数追加 --fullscreen）；默认关闭。全屏时忽略窗口宽高。</summary>
+    public bool LaunchFullscreen { get; init; }
+
     /// <summary>取全局设置中的启动选项，作为新建按版本覆盖时的初始值。</summary>
     public static VersionLaunchOptions FromSettings(LauncherSettings settings)
     {
@@ -35,7 +38,8 @@ public sealed record VersionLaunchOptions
             WindowWidth = settings.WindowWidth,
             WindowHeight = settings.WindowHeight,
             GcMode = settings.GcMode,
-            AdditionalJvmArguments = settings.AdditionalJvmArguments ?? string.Empty
+            AdditionalJvmArguments = settings.AdditionalJvmArguments ?? string.Empty,
+            LaunchFullscreen = settings.LaunchFullscreen
         };
     }
 }

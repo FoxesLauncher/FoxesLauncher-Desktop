@@ -32,6 +32,7 @@ public sealed class GameLaunchOptionMapperTests
         Assert.Equal(GcType.G1Gc, options.GcType);
         Assert.Null(options.Resolution);
         Assert.Empty(options.AdditionalJvmArguments);
+        Assert.Null(options.AdvanceArguments);
     }
 
     [Fact]
@@ -43,6 +44,31 @@ public sealed class GameLaunchOptionMapperTests
         Assert.Equal(960u, options.Resolution!.Width);
         Assert.Equal(540u, options.Resolution.Height);
         Assert.False(options.Resolution.FullScreen);
+        Assert.Null(options.AdvanceArguments);
+    }
+
+    [Fact]
+    public void Map_WithFullscreen_OmitsResolutionAndAppendsFullscreenArgument()
+    {
+        var options = GameLaunchOptionMapper.Map(CreateRequest() with
+        {
+            WindowWidth = 960,
+            WindowHeight = 540,
+            LaunchFullscreen = true
+        });
+
+        Assert.Null(options.Resolution);
+        Assert.Equal("--fullscreen", options.AdvanceArguments);
+        Assert.Equal(GameLaunchOptionMapper.FullscreenArgument, options.AdvanceArguments);
+    }
+
+    [Fact]
+    public void Map_WithFullscreenAndNoWindow_StillAppendsFullscreenArgument()
+    {
+        var options = GameLaunchOptionMapper.Map(CreateRequest() with { LaunchFullscreen = true });
+
+        Assert.Null(options.Resolution);
+        Assert.Equal("--fullscreen", options.AdvanceArguments);
     }
 
     [Theory]

@@ -34,4 +34,7 @@ public sealed record LaunchRequest
 
     /// <summary>额外 JVM 参数（空格分隔）；默认空。</summary>
     public string AdditionalJvmArguments { get; init; } = string.Empty;
+
+    /// <summary>是否以全屏启动游戏（向游戏参数追加 --fullscreen）；默认关闭。全屏时忽略窗口宽高。</summary>
+    public bool LaunchFullscreen { get; init; }
 }

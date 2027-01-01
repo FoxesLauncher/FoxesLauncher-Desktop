@@ -25,6 +25,7 @@ public sealed class JsonSettingsServiceTests
         Assert.Equal(0, settings.WindowWidth);
         Assert.Equal(0, settings.WindowHeight);
         Assert.Equal(string.Empty, settings.AdditionalJvmArguments);
+        Assert.False(settings.LaunchFullscreen);
         Assert.False(File.Exists(paths.SettingsFilePath));
         Assert.Same(settings, service.Current);
     }
@@ -48,7 +49,8 @@ public sealed class JsonSettingsServiceTests
             WindowWidth = 1280,
             WindowHeight = 720,
             GcMode = GameGcMode.Zgc,
-            AdditionalJvmArguments = "-Dfile.encoding=UTF-8 -Xss4M"
+            AdditionalJvmArguments = "-Dfile.encoding=UTF-8 -Xss4M",
+            LaunchFullscreen = true
         };
 
         using (var service = CreateService(paths))
@@ -66,6 +68,7 @@ public sealed class JsonSettingsServiceTests
         Assert.Contains("\"windowHeight\": 720", json);
         Assert.Contains("\"gcMode\": \"zgc\"", json);
         Assert.Contains("\"additionalJvmArguments\": \"-Dfile.encoding=UTF-8 -Xss4M\"", json);
+        Assert.Contains("\"launchFullscreen\": true", json);
 
         using var reloadedService = CreateService(paths);
         var reloaded = await reloadedService.LoadAsync();

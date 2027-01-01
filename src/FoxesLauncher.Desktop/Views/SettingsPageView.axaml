@@ -196,6 +196,9 @@
               </StackPanel>
             </Grid>
 
+            <CheckBox IsChecked="{Binding LaunchFullscreen, Mode=TwoWay}"
+                      Content="全屏启动（忽略窗口宽高；使用显示器当前分辨率）" />
+
             <StackPanel Spacing="6">
               <TextBlock Classes="field-label" Text="垃圾回收器（GC）" />
               <ComboBox ItemsSource="{Binding GcModeOptions}"

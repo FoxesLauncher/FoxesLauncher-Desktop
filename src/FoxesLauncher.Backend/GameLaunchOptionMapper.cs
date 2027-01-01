@@ -10,24 +10,33 @@ public sealed record GameLaunchOptionValues(
     uint MaxMemoryMb,
     GcType GcType,
     ResolutionModel? Resolution,
-    IReadOnlyList<string> AdditionalJvmArguments);
+    IReadOnlyList<string> AdditionalJvmArguments,
+    string? AdvanceArguments);
 
 /// <summary>
-/// 把 Core 的启动选项（内存、GC、窗口分辨率与额外 JVM 参数）映射为 ProjBobcat 参数值。
+/// 把 Core 的启动选项（内存、GC、窗口分辨率、全屏与额外 JVM 参数）映射为 ProjBobcat 参数值。
 /// 独立成纯函数便于单元测试；实际参数拼装仍由 ProjBobcat 完成。
 /// </summary>
 public static class GameLaunchOptionMapper
 {
+    /// <summary>
+    /// 全屏启动参数。ProjBobcat 2.1.2 的 <c>Resolution.FullScreen</c> 未被消费，
+    /// 因此用 <c>GameArguments.AdvanceArguments</c> 把 --fullscreen 追加到游戏参数末尾。
+    /// </summary>
+    public const string FullscreenArgument = "--fullscreen";
+
     public static GameLaunchOptionValues Map(LaunchRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        // 全屏时不再传 --width/--height（由游戏使用显示器当前分辨率），避免两套窗口参数互相干扰。
         return new GameLaunchOptionValues(
             (uint)request.MinMemoryMb,
             (uint)request.MaxMemoryMb,
             MapGc(request.GcMode),
-            CreateResolution(request.WindowWidth, request.WindowHeight),
-            LauncherRules.ParseAdditionalJvmArguments(request.AdditionalJvmArguments));
+            request.LaunchFullscreen ? null : CreateResolution(request.WindowWidth, request.WindowHeight),
+            LauncherRules.ParseAdditionalJvmArguments(request.AdditionalJvmArguments),
+            request.LaunchFullscreen ? FullscreenArgument : null);
     }
 
     public static GcType MapGc(GameGcMode mode) => mode switch
