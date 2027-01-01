@@ -1,0 +1,42 @@
+# Build output
+bin/
+obj/
+artifacts/
+publish/
+TestResults/
+coverage/
+*.coverage
+*.coveragexml
+*.trx
+*.nupkg
+*.snupkg
+
+# IDE / tooling
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.DotSettings.user
+.cr/
+
+# Local research and scratch files
+.research-tmp/
+.smoke/
+*.tmp
+*.log
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local secrets and environment
+.env
+.env.local
+
+# NuGet local caches
+packages/
+.nuget/

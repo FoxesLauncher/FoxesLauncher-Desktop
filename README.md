@@ -1,0 +1,246 @@
+<div align="center">
+
+<img src="docs/assets/foxes-logo.svg" width="104" alt="FoxesLauncher 标志" />
+
+# FoxesLauncher Desktop
+
+**基于 .NET 10、Avalonia 12 与 ProjBobcat 2.1.2 的跨平台 Minecraft 启动器**
+
+[![License: MIT](https://img.shields.io/badge/license-MIT-orange.svg)](LICENSE)
+[![.NET](https://img.shields.io/badge/.NET-10-512BD4.svg)](https://dotnet.microsoft.com/)
+[![Avalonia](https://img.shields.io/badge/Avalonia-12.2.2-8B5CF6.svg)](https://avaloniaui.net/)
+[![ProjBobcat](https://img.shields.io/badge/ProjBobcat-2.1.2-F47B2A.svg)](https://github.com/Corona-Studio/ProjBobcat)
+
+</div>
+
+> **独立项目声明**：FoxesLauncher Desktop 是由终章 EndlessMC 组织维护的独立重写项目，与旧版 PCL2 分支（`FoxesLauncher/`）不共享代码、美术资源或构建产物，也不是 PCL 官方产品。PCL2 仅作为功能与交互方向的参考。
+
+## 当前状态
+
+**v0.1.0 · 早期骨架**。这一阶段的目标不是做完整启动器，而是把可持续演进的项目基础搭好，并用一条真实可运行的纵向切片验证技术选型：
+
+- 解决方案分层：`Core`（领域与抽象）、`Platform`（系统能力）、`Backend`（ProjBobcat 适配）、`Desktop`（Avalonia 界面）。
+- Avalonia 12 / Fluent 2 桌面外壳：自有的狐狸品牌、暖色主题、侧边栏导航，以及首页、游戏版本、设置三个页面。
+- 真实接入 **ProjBobcat 2.1.2**：扫描本地已安装版本、识别加载器、标记损坏版本、离线启动并接收启动进度与游戏日志。
+- 本机 Java 发现与版本探测（`JAVA_HOME`、`PATH`、常见安装目录、Minecraft 自带运行时），按版本要求自动选择；也支持在设置里手动指定。
+- 设置校验与 JSON 持久化；Serilog 文件日志；启动日志默认隐藏访问令牌等敏感内容。
+- 170 项自动化测试（Core / Platform / Backend / Desktop），以及 Windows、Linux、macOS 三平台构建、测试、发布的 GitHub Actions 工作流。
+
+已经真实验证过的内容是：Windows 上窗口与页面渲染、导航、设置保存与校验、ProjBobcat 本地版本扫描，以及使用**合成版本目录 + 模拟 Java 运行时**跑通“离线认证 → 生成参数 → 启动进程 → 转发日志 → 退出并恢复状态”的完整链路。**真实 Minecraft 客户端、真实正版账号与 Linux/macOS 运行尚未在本机验证**；CI 工作流已提供但尚未在 GitHub 上实际运行。详见[路线图](docs/roadmap.md)。
+
+## 界面预览
+
+![首页](docs/images/home.png)
+
+![游戏版本](docs/images/versions.png)
+
+![设置](docs/images/settings.png)
+
+## 已实现与未实现
+
+| 能力 | 状态 |
+| --- | --- |
+| 解决方案分层、集中包版本管理、统一代码规范 | ✅ |
+| Avalonia 12 Fluent 2 外壳与三页导航 | ✅ |
+| 设置读写、校验、原子落盘、`FOXESLAUNCHER_HOME` 便携模式 | ✅ |
+| ProjBobcat 版本扫描、加载器识别、损坏版本提示 | ✅ |
+| Java 发现 / 探测 / 按版本要求自动选择 / 手动指定 | ✅ |
+| 离线启动、实时启动与游戏日志、退出码、运行状态恢复 | ✅（合成版本 + 模拟 Java 验证） |
+| 真实 Minecraft 原版启动 | ⏳ 待真实客户端验证 |
+| 原版下载、补全、校验与镜像源 | 计划中（阶段 1） |
+| 微软 / 外置登录（Yggdrasil、authlib-injector）与账号库 | 计划中（阶段 1） |
+| Java 自动下载与安装 | 计划中（阶段 1） |
+| Forge / NeoForge / Fabric / Quilt / OptiFine 安装与资源下载 | 计划中（阶段 2） |
+| 整合包、Mod、资源包、光影管理 | 计划中（阶段 2） |
+| 崩溃分析、服务器列表、自动更新、EasyTier 联机 | 计划中（阶段 3–4） |
+
+## 技术栈
+
+| 组件 | 版本 | 说明 |
+| --- | --- | --- |
+| .NET | `net10.0` | `global.json` 允许在安装 SDK 11 时使用更高 SDK 构建；CI 使用 .NET 10 |
+| Avalonia | 12.2.2 | `Avalonia.Desktop`、`Avalonia.Themes.Fluent2`、`Avalonia.Fonts.Inter` |
+| CommunityToolkit.Mvvm | 8.4.2 | source generator 驱动的 MVVM |
+| ProjBobcat | 2.1.2 | 稳定版，MIT；启动核心仅存在于 `Backend` 项目 |
+| Microsoft.Extensions.Hosting | 10.0.16 | 组合根、DI、`IHttpClientFactory` 预留 |
+| Serilog | 4.4.2 | 文件 + Debug 日志（`Serilog.Sinks.File` 8.0.0） |
+| xUnit | v3 3.2.2 | 测试；`Microsoft.NET.Test.Sdk` 18.13.0、`xunit.runner.visualstudio` 3.1.5 |
+
+图标路径来自 [Lucide](https://lucide.dev/)（ISC），狐狸标志为本项目原创。完整许可见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
+
+## 快速开始
+
+### 环境要求
+
+- Windows 10/11、Linux 或 macOS。
+- [.NET SDK 10.0](https://dotnet.microsoft.com/download/dotnet/10.0) 或更新版本（本仓库用 SDK 11.0.100 验证过 `net10.0` 构建）。
+- 已安装的 Minecraft 版本（原版或已安装的加载器版本）以及可用的 Java 运行时。项目本身**不包含** Minecraft 游戏文件。
+
+### 运行
+
+```powershell
+git clone https://github.com/FoxesLauncher/FoxesLauncher-Desktop.git
+cd FoxesLauncher-Desktop
+
+dotnet restore FoxesLauncher.Desktop.slnx
+dotnet run --project src/FoxesLauncher.Desktop
+```
+
+首次启动时：
+
+1. 默认游戏目录为系统 Minecraft 目录（Windows：`%APPDATA%\.minecraft`；macOS：`~/Library/Application Support/minecraft`；Linux：`~/.minecraft`），可在「设置」中修改。
+2. 默认使用自动 Java 选择：启动器会扫描本机 Java，并按版本 JSON 中的 `javaVersion.majorVersion` 选择最合适的运行时。也可以在「设置」中填写 `java.exe` / `java` 的绝对路径。
+3. 首页选择版本后点击「启动游戏」。当前仅支持**离线模式**，玩家名在「设置」中修改（3–16 位字母、数字或下划线）。
+
+### 测试与构建
+
+```powershell
+# 运行全部测试
+dotnet test FoxesLauncher.Desktop.slnx -c Release
+
+# 仅构建
+dotnet build FoxesLauncher.Desktop.slnx -c Release
+
+# 发布当前平台的自包含版本（示例：Windows x64）
+dotnet publish src/FoxesLauncher.Desktop/FoxesLauncher.Desktop.csproj `
+  -c Release -r win-x64 --self-contained true -o artifacts/win-x64
+```
+
+可用的运行时标识：`win-x64`、`linux-x64`、`osx-x64`、`osx-arm64`。CI 目前分别验证 `win-x64`、`linux-x64` 与 `osx-arm64`。
+
+### 便携模式 / 隔离测试
+
+设置环境变量 `FOXESLAUNCHER_HOME` 后，配置、数据、缓存、日志和默认游戏目录全部落在该目录下：
+
+```text
+<FOXESLAUNCHER_HOME>/
+├─ config/settings.json
+├─ data/
+├─ cache/
+├─ logs/foxeslauncher-YYYYMMDD.log
+└─ .minecraft/            # 默认游戏目录
+```
+
+```powershell
+$env:FOXESLAUNCHER_HOME = "D:\FoxesPortable"
+dotnet run --project src/FoxesLauncher.Desktop
+```
+
+该模式也用于测试与演示，避免读写用户真实的游戏目录。
+
+## 仓库结构
+
+```text
+FoxesLauncher-Desktop/
+├─ src/
+│  ├─ FoxesLauncher.Core/          # 领域模型、接口、设置、校验、Java 选择策略；不依赖 UI 或启动核心
+│  ├─ FoxesLauncher.Platform/      # 跨平台应用目录、Java 发现与探测
+│  ├─ FoxesLauncher.Backend/       # ProjBobcat 适配器：版本发现、离线启动、日志与退出事件
+│  └─ FoxesLauncher.Desktop/       # Avalonia 应用：组合根、视图、ViewModel、主题、图标
+├─ tests/
+│  ├─ FoxesLauncher.Core.Tests/    # 设置、校验、Java 选择、版本排序、脱敏：76 项
+│  ├─ FoxesLauncher.Platform.Tests/# 路径布局、Java 输出解析：35 项
+│  ├─ FoxesLauncher.Backend.Tests/ # 版本映射、版本发现、启动前置校验、日志脱敏与进程失败路径：36 项
+│  └─ FoxesLauncher.Desktop.Tests/ # 页面 ViewModel、导航、启动状态与日志（含快速退出竞态）：23 项
+├─ docs/
+│  ├─ architecture.md              # 架构、数据流、ProjBobcat 集成要点、扩展指南
+│  ├─ roadmap.md                   # 阶段规划与当前进度
+│  ├─ assets/foxes-logo.svg        # 原创品牌标志
+│  └─ images/                      # 界面截图
+├─ .github/workflows/ci.yml        # 三平台构建 / 测试 / 发布
+├─ Directory.Build.props           # 公共构建属性
+├─ Directory.Packages.props        # 集中包版本管理
+├─ FoxesLauncher.Desktop.slnx      # 解决方案
+└─ global.json                     # SDK 选择（10.0.100，rollForward: latestMajor）
+```
+
+## 架构速览
+
+```mermaid
+flowchart LR
+    Desktop["FoxesLauncher.Desktop<br/>Avalonia 视图 / ViewModel / 组合根"]
+    Core["FoxesLauncher.Core<br/>领域模型 / 抽象 / 设置 / 规则"]
+    Backend["FoxesLauncher.Backend<br/>ProjBobcat 适配"]
+    Platform["FoxesLauncher.Platform<br/>应用路径 / Java 发现"]
+    ProjBobcat[("ProjBobcat 2.1.2")]
+    JVM[("本机 Java")]
+    Game[("Minecraft 进程")]
+
+    Desktop --> Core
+    Desktop --> Backend
+    Desktop --> Platform
+    Backend --> Core
+    Backend --> ProjBobcat
+    Backend --> JVM
+    Platform --> Core
+    Platform --> JVM
+    ProjBobcat --> Game
+```
+
+依赖只允许指向 `Core`：`Core` 不知道 Avalonia、ProjBobcat 或操作系统；界面通过 `IGameLauncher`、`IJavaRuntimeProvider`、`ISettingsService` 等接口与实现解耦。启动核心被隔离在 `Backend`，为后续替换或混用 CmlLib.Core、接入下载/整合包能力留出空间。
+
+更详细的设计、线程模型、ProjBobcat 2.1.2 的坑位与扩展步骤见 [docs/architecture.md](docs/architecture.md)。
+
+## 启动流程
+
+```text
+首页/版本页
+  └─ IGameLauncher.GetInstalledVersionsAsync(gameDirectory)
+       └─ ProjBobcat DefaultVersionLocator.GetAllGames()
+            └─ 映射为 GameVersion（加载器、Java 要求、损坏原因）→ 按可用性排序
+
+设置页 → 校验（目录、玩家名、内存、Java 路径）→ settings.json（临时文件 + 原子替换）
+
+点击「启动游戏」
+  └─ 校验启动请求 → 检查版本目录
+       └─ 解决 Java：手动探测，或发现后按版本要求选择
+            └─ 构造 DefaultGameCore + LaunchSettings + OfflineAuthenticator
+                 └─ LaunchTaskAsync → 启动进度 / 游戏 stdout+stderr / 退出事件
+                      └─ IProgress<LaunchLogEntry> → 首页日志面板与状态
+```
+
+日志安全：ProjBobcat 会把完整启动参数（含访问令牌）作为一条启动日志发出，`Backend` 会识别并替换为“启动参数已生成（敏感内容已隐藏）”，不会把访问令牌写入界面或 Serilog 文件。
+
+## 数据目录
+
+| 内容 | Windows | macOS | Linux |
+| --- | --- | --- | --- |
+| 配置（`settings.json`） | `%APPDATA%\FoxesLauncher` | `~/Library/Application Support/FoxesLauncher` | `$XDG_CONFIG_HOME/FoxesLauncher` 或 `~/.config/FoxesLauncher` |
+| 数据 | `%LOCALAPPDATA%\FoxesLauncher` | 同配置目录 | `$XDG_DATA_HOME/FoxesLauncher` 或 `~/.local/share/FoxesLauncher` |
+| 缓存 | `%LOCALAPPDATA%\FoxesLauncher\cache` | `~/Library/Caches/FoxesLauncher` | `$XDG_CACHE_HOME/FoxesLauncher` 或 `~/.cache/FoxesLauncher` |
+| 日志 | `%LOCALAPPDATA%\FoxesLauncher\logs` | `~/Library/Logs/FoxesLauncher` | `<数据目录>/logs` |
+| 默认游戏目录 | `%APPDATA%\.minecraft` | `~/Library/Application Support/minecraft` | `~/.minecraft` |
+
+## 已知限制与设计取舍
+
+- **只支持离线启动**：没有账号系统，不接触微软凭据；离线玩家名只是本地生成的启动档案。骨架阶段账号解析器完全在内存中，不写入 `launcher_accounts.json`。
+- **ProjBobcat 会写入游戏目录**：扫描已有版本时，其 `DefaultVersionLocator` 会创建 `versions/` 并向 `launcher_profiles.json` 写入档案条目。无版本或目录不存在时，本项目的适配层会提前返回，不创建 `versions/`。游戏目录需要可写；如果 `launcher_profiles.json` 损坏或不可读，版本扫描会返回空列表、启动会提示“无法准备启动环境”，具体原因写入日志。后续计划替换档案存储或给出更明确的诊断。
+- **不会补全资源**：当前不下载缺失的 libraries / assets / 游戏 jar。合成或残缺版本可能在启动时失败；用真实完整的版本目录启动。骨架阶段没有做“启动前资源完整性检查与补全”，这是阶段 1 的重点。
+- **Java 选择是启发式的**：自动模式按版本 JSON 的 `javaVersion.majorVersion` 选择主版本一致或更高的 Java；未匹配到足够新的 Java 时会明确拒绝自动启动并提示。不会自动下载 Java，也没有覆盖全部发行版安装位置；找不到时请在设置中手动指定。
+- **未在真实 Minecraft 上验证**：当前验证使用合成的版本 JSON 与模拟 Java 运行时；真实客户端启动因环境没有安装游戏而未验证。CI 工作流尚未在 GitHub 上实跑。
+- **界面语言为简体中文**；暂未做多语言、深色主题与高对比度主题。当前固定浅色暖色主题。
+- **高 DPI / 小屏**：默认窗口为 1220×800（DIP），最小 1000×620；在 1366×768@150% 这类极小工作区下仍可能需要最大化或滚动，首页主视觉按固定宽度设计，尚未做断点式响应布局。
+- **无障碍**：主要文字对比度已按 WCAG AA 调整，侧边栏条目和仅图标的刷新按钮已提供可读名称；表单标签关联、状态实时播报（live region）与日志复制仍未实现。
+- **单实例与自动更新**尚未实现。
+- **许可证**：项目自身代码与原创资产采用 MIT（见 [LICENSE](LICENSE)）；PCL2 的任何代码、图片、音频等资源均未被复用。
+
+完整阶段规划见 [docs/roadmap.md](docs/roadmap.md)。
+
+## 参与开发
+
+- 提交前运行 `dotnet build FoxesLauncher.Desktop.slnx -c Release` 与 `dotnet test FoxesLauncher.Desktop.slnx -c Release`。项目开启 `TreatWarningsAsErrors`，请保持零警告。
+- 新增业务逻辑优先放在 `Core` 并通过接口暴露；ProjBobcat 相关实现放在 `Backend`；平台相关实现放在 `Platform`；Avalonia 相关内容放在 `Desktop`。
+- 不要把访问令牌、账号密码或其他凭据写入日志、测试夹具或仓库配置。
+
+## 许可证与致谢
+
+本项目新增的代码与文档以 [MIT 许可证](LICENSE) 发布，Copyright (c) 2027 EndlessMC Organization。
+
+- [ProjBobcat](https://github.com/Corona-Studio/ProjBobcat)（MIT）：Minecraft 启动核心。
+- [Avalonia](https://avaloniaui.net/)（MIT）：跨平台 XAML UI 框架。
+- [.NET](https://dotnet.microsoft.com/)（MIT）与 [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet)（MIT）。
+- [Serilog](https://serilog.net/)（Apache-2.0）。
+- [Lucide](https://lucide.dev/)（ISC）：界面图标路径。
+- 感谢 [PCL2](https://github.com/Meloong-Git/PCL) 社区在启动器功能与交互上的长期探索；本项目是独立实现，未使用其代码或资源。
+
+第三方组件的完整许可说明与版权信息见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

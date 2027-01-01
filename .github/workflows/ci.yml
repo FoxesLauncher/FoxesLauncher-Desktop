@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+
+jobs:
+  build-test:
+    name: Build, test and publish (${{ matrix.rid }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+          - os: ubuntu-latest
+            rid: linux-x64
+          - os: macos-latest
+            rid: osx-arm64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Restore
+        run: dotnet restore FoxesLauncher.Desktop.slnx
+
+      - name: Build
+        run: dotnet build FoxesLauncher.Desktop.slnx -c Release --no-restore
+
+      - name: Test
+        run: dotnet test FoxesLauncher.Desktop.slnx -c Release --no-build --logger "console;verbosity=normal"
+
+      - name: Publish self-contained desktop build
+        run: dotnet publish src/FoxesLauncher.Desktop/FoxesLauncher.Desktop.csproj -c Release -r ${{ matrix.rid }} --self-contained true -p:PublishReadyToRun=false -o artifacts/${{ matrix.rid }}

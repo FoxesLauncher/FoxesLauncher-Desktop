@@ -1,0 +1,317 @@
+# 架构说明
+
+> 适用范围：FoxesLauncher Desktop v0.1.0 骨架（2027-01）
+> 相关文档：[README](../README.md) · [路线图](roadmap.md)
+
+## 1. 目标与边界
+
+FoxesLauncher Desktop 是一个全新的 Minecraft 启动器，不基于 PCL2 源码或资源。骨架阶段的目标是：
+
+1. 用 **Core / Platform / Backend / Desktop** 四层明确边界，使启动核心和 UI 可以独立演进；
+2. 选定 **.NET 10 + Avalonia 12 + ProjBobcat 2.1.2**，并用一条真实的纵向切片验证；
+3. 为后续下载、账号、实例、加载器等模块提供可扩展的入口，而不是一次性堆叠功能。
+
+**非目标（当前阶段）**：完整启动器 UI、版本下载与补全、在线账号、加载器安装、整合包、崩溃分析、自动更新和联机。
+
+## 2. 分层与依赖规则
+
+```text
+┌──────────────────────── FoxesLauncher.Desktop ────────────────────────┐
+│ Avalonia Views / ViewModels / Styles / AppHost（组合根）              │
+└───────────────┬──────────────────────┬───────────────────────┬────────┘
+                │                      │                       │
+                ▼                      ▼                       ▼
+     FoxesLauncher.Backend     FoxesLauncher.Platform    FoxesLauncher.Core
+     ProjBobcat 适配          路径、Java 发现与探测      模型、接口、设置、校验
+                │                      │                       ▲
+                └──────────────────────┴───────────────────────┘
+```
+
+| 项目 | 职责 | 允许依赖 | 明确不允许 |
+| --- | --- | --- | --- |
+| `FoxesLauncher.Core` | 领域模型；`IGameLauncher`、`IJavaRuntimeProvider`、`ISettingsService`、`IAppPaths`；设置与校验；Java 选择纯策略 | BCL、`Microsoft.Extensions.Logging.Abstractions` | Avalonia、ProjBobcat、平台 API 封装 |
+| `FoxesLauncher.Platform` | `AppPaths`（各平台目录与便携模式）、`JavaRuntimeProvider`（候选路径 + 进程探测 + 输出解析） | Core、DI/Logging 抽象 | Avalonia、ProjBobcat |
+| `FoxesLauncher.Backend` | 实现 `IGameLauncher`：ProjBobcat 版本扫描、启动参数映射、离线认证、事件与日志、会话生命周期 | Core、ProjBobcat、DI/Logging 抽象 | Avalonia、视图模型 |
+| `FoxesLauncher.Desktop` | 组合根、依赖注入、Serilog、Avalonia 外壳与主题、页面与 ViewModel、导航 | 全部 src 项目、Avalonia、CommunityToolkit.Mvvm | 直接调用 ProjBobcat API |
+
+`Core` 的接口是实现替换的接缝：以后要引入 CmlLib.Core、NeoForge 安装器、Java 下载器，都可以作为新的 Backend / Platform 实现接入，而不影响页面。
+
+## 3. 组合根与启动顺序
+
+1. `Program.Main` 调用 `AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace().StartWithClassicDesktopLifetime(args)`。
+2. `App.OnFrameworkInitializationCompleted` 在桌面生命周期中调用 `AppHost.Create(args)`。
+3. `AppHost`：
+   - 调用 `AppPaths.Create()`（支持 `FOXESLAUNCHER_HOME` 覆盖），创建日志目录；
+   - 配置 Serilog：Debug + 按天滚动文件，默认 `Information`，`Microsoft` 类别降为 `Warning`；
+   - 用 `Host.CreateApplicationBuilder` 建立组合根，注册 `IAppPaths`、`AddHttpClient()`（为后续下载服务预留 `IHttpClientFactory`）、`AddPlatformServices()`、`AddProjBobcatBackend()`、`JsonSettingsService` 与 `AddDesktopServices()`；
+   - `host.Start()` 后返回 `IHost`。
+4. `App` 从容器解析 `MainWindowViewModel` 并设置到 `MainWindow`；`OnOpened` 等待 `MainWindowViewModel.InitializeAsync()`，触发当前页面的首次数据加载。
+5. 退出时 `App.OnDesktopExit` 停止并释放 Host、刷新 Serilog。
+
+**为什么页面数据在 `OnOpened` 之后加载？** 页面 ViewModel 的构造不应触发 I/O 或 Java 探测；这样设计器、单元测试与真实启动都更可控，也避免在 Avalonia 同步上下文尚未就绪时启动异步回调。
+
+## 4. 设置与路径
+
+### 4.1 应用目录（`Platform/AppPaths.cs`）
+
+- Windows：配置 `%APPDATA%\FoxesLauncher`，数据/缓存/日志在 `%LOCALAPPDATA%\FoxesLauncher`，默认游戏目录 `%APPDATA%\.minecraft`。
+- macOS：`~/Library/Application Support/FoxesLauncher`、`~/Library/Caches/FoxesLauncher`、`~/Library/Logs/FoxesLauncher`，默认游戏目录 `~/Library/Application Support/minecraft`。
+- Linux：遵循 `XDG_CONFIG_HOME` / `XDG_DATA_HOME` / `XDG_CACHE_HOME`，缺省为 `~/.config`、`~/.local/share`、`~/.cache`；默认游戏目录 `~/.minecraft`。
+- 便携模式：设置 `FOXESLAUNCHER_HOME` 后，所有目录位于该根目录下（`config/`、`data/`、`cache/`、`logs/`、`.minecraft/`）。测试与演示均使用该模式，不触碰用户真实游戏目录。
+
+`AppPaths.CreatePortable(root)` 不依赖环境变量，供测试与后续便携版使用。
+
+### 4.2 设置模型与持久化
+
+- 模型：`Core/Settings/LauncherSettings.cs`，不可变 `record`：`GameDirectory`、`JavaExecutablePath`、`PlayerName`、`MinMemoryMb`、`MaxMemoryMb`、`EnableVersionIsolation`。
+- 校验：`LauncherSettingsValidator` 与 `LauncherRules` 共享同一套规则，界面与写入层使用同一校验器。允许环境变量（例如 `%APPDATA%\.minecraft`），规范化后展开并去除末尾分隔符。
+- 持久化：`JsonSettingsService` 使用 camelCase、UTF-8 无 BOM、缩进输出；写入时先写同目录临时文件，再 `File.Move(..., overwrite: true)`，避免半写文件。
+- 损坏处理：JSON 解析失败或读取失败时记录警告并回退默认设置，不静默删除原文件；首次运行的文件缺失只返回默认值，不强行创建文件。
+- 并发：服务内部用 `SemaphoreSlim` 串行化加载/保存；`LoadAsync` 缓存当前快照，`SaveAsync` 校验失败抛出 `SettingsValidationException`，不写文件。
+- UI 侧：设置页编辑可变的表单字段，只有点击「保存设置」才会构造不可变快照并保存；切换页面丢弃未保存修改（有「还原修改」按钮）。首页/版本页每次激活都从 `ISettingsService` 读取最新值。
+
+### 4.3 时间与路径注意点
+
+- 所有保存到设置的路径都应是绝对路径；相对路径会被校验拒绝。
+- `LauncherSettingsValidator.Normalize` 对无法解析的路径保持原样，由 `Validate` 报错；不会把相对路径悄悄变成“当前目录下的路径”。
+
+## 5. 版本发现
+
+入口：`IGameLauncher.GetInstalledVersionsAsync(gameDirectory)`，实现为 `Backend/ProjBobcatGameLauncher.cs`。
+
+```text
+gameDirectory
+  ├─ 不存在 / 没有 versions 目录 → 返回空列表（不创建任何目录）
+  └─ 有 versions：
+       Task.Run：
+         DefaultVersionLocator(root, ClientToken)
+           ├─ GetAllGames()（同步 I/O，枚举 versions 子目录）
+           └─ 每个版本 → ProjBobcatGameVersionMapper.Map
+                 ├─ VersionInfo：Id=目录名，Name=档案名，MinecraftVersion=GameBaseVersion，
+                 │              Loader=按目录名/继承来源识别，RequiredJavaMajor=javaVersion.majorVersion
+                 └─ BrokenVersionInfo：IsBroken=true，BrokenReason=中文原因
+       排序：可用版本在前，按 MinecraftVersion 自然倒序（1.20.1 高于 1.9.0）、Name 升序；损坏版本在后
+```
+
+要点：
+
+- **加载器识别**是启发式：按 `neoforge → forge → fabric → quilt → optifine → liteloader` 的顺序检查版本目录名与 `inheritsFrom`。NeoForge 必须先于 Forge 判断，因为字符串包含 `forge`。未知或原版归为 `Vanilla`。
+- **损坏版本**仍会列出，方便用户看到问题；UI 对损坏版本显示“已损坏”标签、原因面板与“无法启动/版本文件不完整”，并确保首页不会默认选中它。
+- **ProjBobcat 的写入行为**：`DefaultVersionLocator` 的构造器会创建/读取 `launcher_profiles.json`（即使随后在对象初始化器中替换解析器，构造器也已经访问过该文件）；只要存在真实版本，`GetAllGames()` 还会为每个版本调用 `ProcessProfile` 写回档案。这是启动核心的既有行为。若目录中没有 `versions` 或版本目录不存在，适配器会提前返回/失败，不会创建目录；如果游戏目录只读或档案损坏，构造器/枚举会抛异常，扫描返回空列表并记录日志，启动会以“无法准备启动环境”失败。
+- **损坏原因修复**：`GameBrokenReason.ParentVersionNotFound` 的枚举值是 `0`，`HasFlag(0)` 恒为 `true`，因此不能使用它判断父版本问题；映射器只检查 `Parent` 标志位。相关回归测试在 `Backend.Tests/ProjBobcatGameVersionMapperTests.cs`。
+- 扫描失败（I/O、意外异常）会记录错误并返回空列表；页面不崩溃，用户可重试。错误细节在日志中。
+- 启动前会再次检查版本目录是否存在，并检查 `BrokenVersionInfo`，避免将明显损坏的版本交给启动流程。
+
+## 6. Java 发现、探测与选择
+
+### 6.1 发现（`Platform/JavaRuntimeProvider.cs`）
+
+候选来源：
+
+1. `JAVA_HOME`、`JDK_HOME` 下的 `bin/java[.exe]`；
+2. `PATH` 中的 `java[.exe]`；
+3. 各平台常见位置：
+   - Windows：`Program Files` / `Program Files (x86)` / `LocalAppData` 下的 Java、Eclipse Adoptium、Microsoft、Zulu、BellSoft、Amazon Corretto、Azul、OpenJDK、JetBrains、Android Studio JBR；`Minecraft Launcher\runtime` 递归查找；
+   - macOS：`/Library/Java/JavaVirtualMachines`、用户级同路径、`/opt/homebrew/opt/openjdk*`、`/usr/local/opt/openjdk*`、Android Studio JBR；
+   - Linux：`/usr/lib/jvm`、`/usr/lib64/jvm`、`/usr/java`、`~/.jdks`、`~/.sdkman/candidates/java`、`/usr/local/sdkman/candidates/java`、常见 Android Studio / OpenJDK 路径；
+4. 默认游戏目录下的 `runtime/`（Minecraft 自带运行时）。
+
+限制候选数量（48）并去重；每个候选执行 `java -XshowSettings:properties -version`，超时 8 秒。输出解析为纯函数 `JavaVersionOutputParser`：
+
+- 读取 `java.version`、`java.vendor`、`os.arch`，缺失时用版本横幅与主机架构回退；
+- 支持 `1.8.0_402`（主版本 8）与 `25.0.5`、`21`、`11.0.2+9` 等格式；
+- 架构规整为 `x64` / `x86` / `arm64`（其他值回退到主机架构或 `unknown`）。
+
+发现流程串行探测，避免同时拉起多个 JVM；对上层是异步的，不阻塞 Avalonia UI 线程。
+
+### 6.2 选择策略（`Core/Services/JavaRuntimeSelector.cs`，纯函数，可测试）
+
+1. 有版本要求主版本时：先看满足要求（主版本 ≥ 要求）的运行时。若其中有 64 位候选，只在 64 位候选中选择：优先精确主版本，否则选择高于要求的最小主版本；若没有任何 64 位满足要求，再在 32 位候选中按同样规则选择。这样在“32 位 JDK 17 + 64 位 JDK 21”并存时会选择 64 位 21，避免 32 位 JVM 的堆上限影响用户配置的内存。
+2. 如果所有运行时都低于要求，则回退到最高版本（64 位优先），随后由后端拒绝自动启动并给出提示。
+3. 没有主版本要求时：优先 64 位，再选最高主版本。
+4. 忽略主版本 ≤ 0 或路径为空的记录。
+
+### 6.3 后端解析顺序（`ProjBobcatGameLauncher.ResolveJavaAsync`）
+
+```text
+设置中手动填写 Java：
+  ProbeAsync(路径)
+    ├─ null → 失败：“无法识别设置中指定的 Java 可执行文件…”
+    └─ 成功 → 使用它（低于版本建议时仅记录 Warning，尊重用户选择；由用户承担兼容性）
+未填写（自动）：
+  DiscoverAsync() → JavaRuntimeSelector.Select(requiredMajor)
+    ├─ null → 失败：“未检测到可用的 Java 运行时…”
+    ├─ 主版本低于要求 → 失败：“该版本需要 Java X 或更高版本，但本机只检测到 Java Y…”
+    └─ 成功 → 使用它
+```
+
+首页的环境卡片为了与后端一致：若手动指定的 Java 不在常规发现列表中，首页会单独 `ProbeAsync` 它并展示；否则显示“Java 不可用”。设置页的「重新检测」只刷新常规发现列表，保存时仍会校验路径存在。
+
+## 7. 启动流程与会话
+
+### 7.1 映射到 ProjBobcat 2.1.2
+
+`ProjBobcatGameLauncher.LaunchAsync` 的顺序：
+
+1. 校验 `LaunchRequest`（`LaunchRequestValidator`：版本 ID 不允许路径字符、目录为绝对路径、玩家名规则、内存范围、最小 ≤ 最大）。
+2. 检查 `versions/<versionId>` 是否存在；否则返回“未找到版本…”。
+3. 在 `Task.Run` 中创建 `DefaultVersionLocator`（绑定内存账号解析器，`ClientToken` 为稳定的启动器常量）并调用 `GetGame(versionId)` 解析版本与档案；locator 构造会读写 `launcher_profiles.json`，因此不能放在 UI 线程。
+4. 解决 Java（见第 6 节）。
+5. 创建 `DefaultGameCore`（`GameLogResolver = DefaultGameLogResolver`）、`LaunchSession` 并登记到会话字典，然后才启动进程（避免进程退出事件早于登记而丢失清理）。
+6. 构造 `LaunchSettings`：
+   - `GameName = versionInfo.Name`（用于从 `launcher_profiles.json` 查档案）；`Version = versionId`（版本目录名）；
+   - `GamePath` 为隔离目录（如启用）或游戏根；`GameResourcePath = root`；
+   - `UseShellExecute = false` 以捕获 stdout/stderr；`VersionInsulation = request.EnableVersionIsolation`；
+   - `NativeReplacementPolicy = Disabled`（骨架阶段最安全，不替换本地原生库）；
+   - `GameArguments`：`Java = JavaRuntimeInfo(path, OSPlatform, Architecture, false, false)`、内存、`GcType.G1Gc`、无自定义分辨率/JVM 参数；
+   - `Authenticator = OfflineAuthenticator { Username = PlayerName, LauncherAccountParser = locator.LauncherAccountParser }`；
+   - `GameEnvironmentVariables = []`、`UseV4NetworkingStack = false`、`PreferUtf8Encoding = true`、`AutoApplyFixForOldMultiPlayerGame = false`、`OldGameTrustStorePath = null`。
+7. 在 `Task.Run` 中调用 `core.LaunchTaskAsync(settings)`（避免阻塞 UI 线程，也避免在 Avalonia 同步上下文上死锁）。
+8. 成功：返回 PID 与耗时；失败：释放会话，把 `ErrorType` 与 `ErrorModel` 组合成面向用户的中文错误。进程启动后，游戏的生命周期由会话事件继续跟踪。
+
+### 7.2 会话与事件
+
+- 每个 `LaunchSession` 持有 `DefaultGameCore`、进度回调以及三个事件订阅：
+  - `LaunchLogEventDelegate` → 启动阶段日志（经脱敏后转发）；
+  - `GameLogEventDelegate` → 游戏 stdout/stderr（来自 ProjBobcat 的日志解析器）；
+  - `GameExitEventDelegate` → 退出码，发出 `LaunchLogKind.GameExited` 条目并清理。
+- 退出清理延后到线程池执行 `session.Dispose()`，避免在 ProjBobcat 的事件分发过程中释放其内部事件表；会话通过 `ConcurrentDictionary` 保证只释放一次。
+- 启动失败时同步释放会话。`ProjBobcatGameLauncher.Dispose()` 释放仍存活的会话（应用退出时由 DI 容器调用）；这不会主动结束已启动的游戏进程。
+- 日志流通过 `IProgress<LaunchLogEntry>` 向上层传递，而不是让 Backend 直接依赖 UI。UI 在命令执行线程（Avalonia UI 线程）创建 `Progress<T>`，回调自动回到 UI 线程；Backend 内部另有 try/catch 保护，UI 回调异常不会中断启动流程。
+- **快速退出竞态**：游戏进程可能在 `LaunchAsync` 的续体回到 UI 线程之前就退出（ProjBobcat 通过 `Task.Run(WaitForExit).ContinueWith(...)` 在后台触发退出事件）。`HomePageViewModel` 为每次启动分配会话编号，并记录“本次启动是否已收到 GameExited”；若续体发现退出已处理，就不再设置 `IsGameRunning = true` 或覆盖退出状态。迟到的旧会话日志/退出事件会被忽略。这样启动按钮不会永久卡在“游戏运行中”。`HomePageViewModelTests.LaunchCommand_WhenExitArrivesBeforeLaunchReturns_DoesNotStickInRunningState` 用 `TaskCompletionSource` 确定性地复现了该顺序。
+
+### 7.3 日志内容与敏感信息
+
+ProjBobcat 的 `LaunchLogEventDelegate` 会发出完整的启动命令行（包含 `--accessToken` 与玩家名），错误文本也可能携带服务端返回的凭据。因此采取统一的脱敏路径：
+
+- `Core/Security/SensitiveDataRedactor.cs` 提供统一规则：JSON 凭据字段、`Authorization` 头、`--accessToken/--username/...` 命令行参数、裸 Bearer 令牌、`access_token=.../refresh_token: ...` 键值对；并对长度设限（默认 1200 字符）。
+- `Backend/LaunchLogSanitizer.cs`：启动进度条目若包含 `--accessToken`、`--username`、`auth_access_token` 或换行，会被**整条**替换为“启动参数已生成（敏感内容已隐藏）。”；其它进度、游戏输出、退出信息、`ErrorModel` 字段与异常消息在进入 UI/日志前统一脱敏并截断；启动失败日志只记录脱敏后的异常消息与类型，不把原始异常对象（可能带 URL/响应体）交给 Serilog。
+- `HomePageViewModel` 在 `SetStatus` 与 `AddLog` 出口再次脱敏与截断，作为 UI 边界的纵深防御；启动/加载异常只记录脱敏后的异常消息。首页日志最多 400 行（最新在上）。
+- 回归测试覆盖 Core 的各类凭据格式、Backend 的错误/退出/游戏日志脱敏，以及前端状态与日志行为。接入微软/外置登录后，仍应审计认证库的异常文本、HTTP 错误体与诊断导出路径。
+
+### 7.4 离线账号解析器（`Backend/InMemoryLauncherAccountParser.cs`）
+
+ProjBobcat 2.1.2 的 `DefaultLauncherAccountParser` 构造函数会初始化 `LauncherAccount`，但该属性又带 `required` 且没有 `[SetsRequiredMembers]`，直接 `new` 会触发 CS9035；官方默认实现还会立即读写 `launcher_accounts.json`。骨架阶段：
+
+- 仅实现离线启动，账号只在本次进程内有效，因此实现一个极简的 `ILauncherAccountParser` 内存版本；
+- 不写 `launcher_accounts.json`，也不需要游戏目录的账号写权限；
+- 后续阶段接入真实账号时，应实现持久化、加密（优先使用系统凭据库）的账号存储，并替换该内存实现。
+
+### 7.5 边界：尚未做的启动保障
+
+- 不补全 libraries / assets / natives / 游戏 jar；不执行资源校验；
+- 不处理旧版多人游戏 TLS 修复（`AutoApplyFixForOldMultiPlayerGame=false`）；
+- 不设置窗口标题（`WindowTitle=null`，避免 Windows P/Invoke 与权限问题）；
+- 不自动选择 Java 安装、不检测 Java 发行版完整性；
+- 启动取消（`CancellationToken`）仅作用于启动前校验与 Java 探测，无法取消已交给 ProjBobcat 的启动流程；
+- 不阻止重复启动：UI 通过 `IsLaunching/IsGameRunning` 禁用按钮，但后端本身没有进程级互斥；若未来支持多实例/多窗口，应在 Backend 或服务层增加限制；
+- 游戏目录必须可写：ProjBobcat 的 `DefaultVersionLocator` 构造器会访问 `launcher_profiles.json`，只读目录或损坏的档案会表现为扫描为空/启动准备失败；当前只在日志中保留原因，UI 尚未区分“无版本”与“读取失败”；
+- 扫描与启动准备各自创建 locator 并写档案，若用户在一局启动准备期间刷新版本页，可能并发写 `launcher_profiles.json`；后续应替换档案存储或在适配器内串行化。
+
+## 8. 线程模型
+
+| 场景 | 线程 | 说明 |
+| --- | --- | --- |
+| 页面首次加载 / 刷新 | UI 线程发起，I/O 由 `Task.Run` 或异步 API 完成 | Java 探测与版本扫描并行；恢复后回到 UI 上下文更新属性 |
+| 版本扫描 | 线程池 | ProjBobcat 同步遍历、解析与档案写入；入口只做轻量的路径规范化与存在性检查 |
+| Java 发现 / 探测 | 线程池（`DiscoverAsync`/`ProbeAsync` 内部用 `Task.Run` 包裹；每个 JVM 一个进程，串行） | 8 秒超时，取消令牌可中止；调用方线程不执行候选枚举、`File.Exists` 或进程启动 |
+| 启动准备（locator、版本解析、档案写入） | 线程池 | `LaunchAsync` 中 `Task.Run` 创建 locator 并调用 `GetGame`；避免在 UI 线程同步读写 `launcher_profiles.json` 与版本 JSON |
+| 启动调用 | 线程池 | `Task.Run(() => core.LaunchTaskAsync(...))` |
+| ProjBobcat 日志/退出事件 | 线程池 / 进程输出线程 | 转换为 `IProgress<LaunchLogEntry>`；UI 的 `Progress<T>` 会 post 回 UI 线程 |
+| 设置保存 | 异步 + 信号量 | 临时文件 + 原子移动，不阻塞 UI |
+| 退出清理 | UI 线程触发 Host 停止；会话释放可在线程池 | 见第 3、7 节 |
+
+ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` 外，页面中不使用定时器或后台循环；所有 UI 属性变更都发生在从 UI 上下文发起的 `await` 之后。
+
+## 9. 界面层
+
+- **应用壳**：`MainWindow.axaml` 左侧深咖色侧边栏（品牌、`ListBox` 导航、核心信息卡、版本信息），右侧为 `ContentControl` + `DataTemplate` 选页；三个页面 ViewModel 与 View 通过 `App.axaml` 的隐式 `DataTemplate` 绑定。
+- **MVVM**：CommunityToolkit.Mvvm 的 partial 属性与 `[RelayCommand]`；页面 VM 通过构造函数注入接口。项目启用 Avalonia 12 的编译绑定，每个 View / DataTemplate 都声明 `x:DataType`。
+- **图标**：界面内联图标是 `Styles/Icons.axaml` 的 `StreamGeometry`；侧边栏图标以 SVG 路径字符串放在 VM 中，由视图层 `GeometryConverter` 解析，使 VM 单元测试不依赖 Avalonia 平台初始化。
+- **主题**：`Styles/Palette.axaml` 定义暖纸色 + 深咖 + 狐狸橙的色板，并覆盖 Fluent 2 的 `SystemAccentColor`；按钮与侧边栏导航使用自定义 `ControlTheme`（不依赖 Fluent 2 内部模板），普通输入控件复用 Fluent 2 并调整密度与圆角。
+- **字体**：`Inter` 优先，中文回退 `Microsoft YaHei UI / PingFang SC / Noto Sans CJK SC / WenQuanYi Micro Hei`；终端与 ID 使用等宽字体回退链。**注意**：若系统没有任何可用的 CJK 字体，中文会显示为缺字；Linux 发行版需自行安装 CJK 字体（CI 不校验视觉渲染）。
+- **对比度**：正文次要色 `#6E6055`、弱化文字 `#7A6A5C` 对纸色/白色背景达到或超过 WCAG AA 4.5:1；侧边栏弱化文字为 `#A09182`；警告色 `#9C5E0C` 在浅色面板上达到 AA。仅用于禁用/装饰或大号标题的浅色不在正文对比度要求内。
+- **无障碍**：`NavigationItemViewModel.ToString()` 返回页面标签，使侧边栏 `ListBoxItem` 的 UI Automation 名称可读；首页仅图标的刷新按钮提供 `AutomationProperties.Name="重新检测本地环境"`；其他按钮均有可见文字，按钮保留键盘焦点样式。尚未实现表单标签的 `Label.Target` 关联、状态实时播报（live region）与日志文本可选中复制。
+- **响应式**：页面内容使用 `ScrollViewer`；环境卡片三等分；版本卡片使用 `WrapPanel` 自动换列。默认窗口 1220×800，最小 1000×620（DIP）；在 1366×768@150% 等极小工作区下仍建议最大化，尚未实现基于断点的重排。
+
+## 10. 测试与 CI
+
+| 测试项目 | 覆盖重点 | 数量 |
+| --- | --- | --- |
+| `FoxesLauncher.Core.Tests` | 设置读写/损坏回退/校验/规范化、启动请求校验、Java 选择策略、版本自然排序、凭据脱敏 | 76 |
+| `FoxesLauncher.Platform.Tests` | 便携与默认路径布局、Java 输出解析、版本号/架构映射、探测健壮性 | 35 |
+| `FoxesLauncher.Backend.Tests` | 加载器/损坏原因映射、真实 ProjBobcat 版本扫描与数字排序、启动前置校验、显式 Java 探测、进程启动失败路径、启动/错误/退出日志脱敏 | 36 |
+| `FoxesLauncher.Desktop.Tests` | 首页环境加载/状态机/启动日志/错误重试/快速退出竞态、设置保存与还原、版本页状态、导航 | 23 |
+
+测试项目统一使用 **xunit.v3 3.2.2**。`.editorconfig` 对 `tests/**/*.cs` 关闭了 `xUnit1051`（测试中的临时文件调用无需逐一传取消令牌）；生产代码仍启用 `TreatWarningsAsErrors`。
+
+`.github/workflows/ci.yml` 在 Windows、Ubuntu、macOS 上执行：
+
+```text
+restore → build (Release) → test (Release, --no-build) → publish self-contained (win-x64 / linux-x64 / osx-arm64)
+```
+
+**验证边界**：本机只在 Windows 上运行过应用与测试；Linux/macOS 的编译与测试依赖 CI 实跑。Backend 的启动成功路径没有自动化测试（需要真实 Minecraft 或可控制的模拟 JVM）；本次骨架通过手工的合成版本目录 + 模拟 Java 运行时验证了成功、失败、日志与退出恢复。
+
+## 11. ProjBobcat 2.1.2 集成备忘
+
+这些结论来自对 NuGet 包（`lib/net10.0/ProjBobcat.dll`）和 tag `v2.1.2` 源码的核对，以及实际运行；包内 README 的示例已落后于 2.1.2，不要照抄。**升级 ProjBobcat 前请重新核对本节。**
+
+1. **没有 `AddProjBobcat` / `IProjBobcatService`**：`UseProjBobcat()` 只注册下载/Modrinth/CurseForge 所需的 HttpClient 与设置；本项目的版本发现与启动直接构造 `DefaultGameCore`、`DefaultVersionLocator`。`UseProjBobcat` 留待下载功能引入，不要为了“凑 DI”而调用。
+2. **`LaunchSettings` 的 required 成员**：`GameName`、`GamePath`、`GameResourcePath`、`Version`、`UseShellExecute`、`NativeReplacementPolicy`、`VersionLocator`、`Authenticator`、`GameArguments`、`GameEnvironmentVariables`、`UseV4NetworkingStack`、`PreferUtf8Encoding`、`AutoApplyFixForOldMultiPlayerGame`、`OldGameTrustStorePath`。`GameArguments` 的 `Java`、`MaxMemory`、`GcType` 也是 required；`MinMemory` 需小于 `MaxMemory`，否则 ProjBobcat 会回退为只传 `-Xmx2G`。
+3. **账号解析器缺陷**：`DefaultLauncherAccountParser` 在 2.1.2 中无法直接 `new`（CS9035）。见 7.4；若未来需要导入官方启动器账号，优先修复方式是实现自己的 `ILauncherAccountParser` 或使用 `Activator`，但后者需评估 NativeAOT 兼容性。
+4. **`GetGame` / `GetAllGames` 有副作用**：生成/更新 `launcher_profiles.json`；调用 `GetGame` 会解析版本并写档案，所以必须在启动前调用它（否则 `GetGameProfile(GameName)` 可能找不到档案）。构造 `DefaultVersionLocator` 时传入的 `ClientToken` 要保持稳定。
+5. **日志捕获条件**：只有 `UseShellExecute=false` 且设置 `GameLogResolver` 时，stdout 才会通过 `GameLogEventDelegate` 转发；`LaunchWrapper` 对 stdout 仅在 resolver 非空时处理，stderr 在 resolver 为空时仍会发出原始行。必须设置 `DefaultGameLogResolver`。
+6. **启动日志泄露**：`LaunchLogEventDelegate` 会发出完整的参数列表，必须脱敏（见 7.3）。
+7. **Java**：`GameArguments.Java` 是 `JavaRuntimeInfo(JavaPath, JavaPlatform, JavaArch, UseSystemGlfwOnLinux, UseSystemOpenAlOnLinux)`；Java 路径为空只会在启动阶段返回 `NoJava`，所以本适配器在进入 ProjBobcat 之前自行解析 Java。ProjBobcat 不检测 Java 版本，也不自动下载 Java。
+8. **版本扫描要求**：版本目录需要包含可解析的 JSON（`mainClass` 非空，且 `minecraftArguments` 或 `arguments` 至少有一个）；继承版本的父版本必须存在。缺少 JSON 的目录会产生 `BrokenVersionInfo`。
+9. **平台注意**：ProjBobcat 包为 `net10.0`（非 Windows 专用 TFM），但部分辅助 API 依赖 Windows 组件；骨架使用的路径未调用这些 API。真正的 Linux/macOS 启动仍需 CI 与真机验证。
+10. **合成版本启动失败的典型原因**：若版本没有 libraries/jar，生成的 `-cp` 后直接跟主类，Java 会把主类当作 classpath 值并把后续参数当作 JVM 选项（例如出现 `Unrecognized option: --username`）。这不是启动器参数映射错误，而是资源不完整；阶段 1 的资源补全要解决这一点。
+
+## 12. 如何扩展
+
+### 添加一个页面
+
+1. 在 `Desktop/ViewModels` 新建继承 `PageViewModelBase` 的页面 VM，传入 `PageKeys` 常量；
+2. 在 `Desktop/Views` 新建 `UserControl`，根元素声明 `x:DataType`；
+3. 在 `App.axaml` 注册隐式 `DataTemplate`；
+4. 在 `MainWindowViewModel` 中加入 `NavigationItemViewModel`；
+5. 在 `DesktopServiceCollectionExtensions` 注册页面 VM；
+6. 在 `Desktop.Tests` 增加状态与导航测试。
+
+### 添加下载 / 资源补全能力
+
+1. 在 Core 定义 `IResourceInstaller` / `IGameInstaller` 等接口与结果模型（不要泄露 ProjBobcat 类型）；
+2. 在 Backend 实现适配器：引入 `UseProjBobcat(settingsProvider)` 与 `IHttpClientFactory`，处理 CurseForge API Key 等服务端配置（不要硬编码或提交密钥）；
+3. 下载服务通过 Hosted Service 或任务队列运行，UI 只订阅进度；错误与校验结果结构化；
+4. 在设置的安装前/启动前流程中执行资源完整性检查与补全；
+5. 增加临时目录与本地 HTTP stub 测试，而不是依赖真实 Mojang 网络。
+
+### 接入真实账号
+
+1. Core 增加账号模型与 `IAccountService`，Backend 实现微软 OAuth / 外置登录；
+2. 用系统凭据库加密保存 refresh token（不要用明文 JSON；不要把令牌写入日志）；
+3. 将 `OfflineAuthenticator` 替换为对应认证器；启动前按账号状态刷新令牌；
+4. 复核 `LaunchLogEventDelegate` 脱敏规则、异常文本与诊断导出；
+5. 保留离线模式作为不可用时的显式选项。
+
+### 替换启动核心
+
+Core 的 `IGameLauncher` 是唯一入口。新增 Backend 实现（如 CmlLib 适配器）后，在 `BackendServiceCollectionExtensions` 中替换注册即可；`Core` 与 `Desktop` 不需要改动。当前 `LaunchRequest` / `LaunchResult` / `LaunchLogEntry` 已避免暴露 ProjBobcat 类型。
+
+## 13. 已知技术债与后续优先级
+
+1. **真实 Minecraft 启动验证**（阻塞级）：在干净机器/CI 的 Windows 上安装一个原版版本并真实启动；随后在 Linux/macOS 上验证。合成夹具只能证明适配链路。
+2. **启动前资源校验/补全**：把“缺 jar/libraries 导致 JVM 参数错位”的错误变成明确的启动前提示或自动补全。
+3. **账号持久化与安全**：当前只支持离线；引入真实账号时使用系统凭据库。
+4. **UI 自动化与无障碍**：已补侧边栏可读名称与图标按钮名称、主要文字对比度；仍需表单标签关联、live region、日志复制、键盘导航测试与 headless 渲染测试。当前 UI 验证依赖手工操作。
+5. **CI 三平台实跑**：工作流已写好，需要推送后在 GitHub 上确认，尤其是 Linux/macOS 的测试和发布。
+6. **本地化与主题**：当前固定简体中文与浅色主题；后续抽出资源字典与主题切换。
+7. **单实例、自更新、崩溃报告**：产品化前必须补齐。
+8. **版本扫描性能**：每次进入首页/版本页都会重新扫描版本与 Java；后续可引入缓存与失效通知（当前 Java 探测是主要耗时）。
+9. **日志增长**：首页日志限 400 行，但 Serilog 文件默认可保留 14 天 × 10 MB；发布前评估诊断导出与用户可选关闭。
+10. **重复启动保护**：UI 禁用按钮，但后端没有进程级互斥；后续支持多实例前需要设计。
+11. **ProjBobcat 档案存储健壮性**：`DefaultVersionLocator` 构造器会访问 `launcher_profiles.json`；只读目录/损坏档案目前仅记录日志并在 UI 表现为“无版本/准备失败”。后续应替换 profile 解析器（在不触发默认构造器 I/O 的前提下）、返回结构化诊断，并避免扫描与启动并发写档案。
+12. **会话边界与错误结构化**：把内部 `LaunchSession` 提升为 Core 的 `IGameSession`（Exited/Kill/状态）以根治快速退出竞态与重复启动问题；错误码与参数化文案替代 Core/Backend 直接产出中文文本。为下载、账号、实例模块预留 `IResourceInstaller`、`IAccountService`、`IInstanceStore`、`IJavaManager`。
+
+以上内容在 [roadmap.md](roadmap.md) 中按阶段展开。

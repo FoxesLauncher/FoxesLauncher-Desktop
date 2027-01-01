@@ -1,0 +1,73 @@
+<ResourceDictionary xmlns="https://github.com/avaloniaui"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+  <!-- 让 Fluent2 自带控件（TextBox、ComboBox、CheckBox 等）沿用狐狸橙强调色。 -->
+  <Color x:Key="SystemAccentColor">#EF7628</Color>
+  <Color x:Key="SystemAccentColorDark1">#D9621A</Color>
+  <Color x:Key="SystemAccentColorDark2">#B84F12</Color>
+  <Color x:Key="SystemAccentColorDark3">#8F3B0B</Color>
+  <Color x:Key="SystemAccentColorLight1">#F58E4C</Color>
+  <Color x:Key="SystemAccentColorLight2">#F9A872</Color>
+  <Color x:Key="SystemAccentColorLight3">#FCC59E</Color>
+
+  <!-- 字体：Inter 负责拉丁字母与数字，中文回退到各平台常见系统字体。 -->
+  <FontFamily x:Key="ContentControlThemeFontFamily">Inter, Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC, WenQuanYi Micro Hei, sans-serif</FontFamily>
+  <FontFamily x:Key="MonoFontFamily">Cascadia Mono, Consolas, DejaVu Sans Mono, Liberation Mono, monospace</FontFamily>
+
+  <!-- 基础色板：暖纸色背景 + 深咖文字 + 狐狸橙强调色。 -->
+  <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#F6F1E9" />
+  <SolidColorBrush x:Key="SurfaceBrush" Color="#FFFDF9" />
+  <SolidColorBrush x:Key="SurfaceMutedBrush" Color="#FAF5EE" />
+  <SolidColorBrush x:Key="SurfaceStrongBrush" Color="#F1E8DD" />
+  <SolidColorBrush x:Key="BorderBrush" Color="#E9DFD3" />
+  <SolidColorBrush x:Key="BorderStrongBrush" Color="#D8C8B8" />
+  <SolidColorBrush x:Key="DividerBrush" Color="#EEE5DB" />
+  <SolidColorBrush x:Key="InkBrush" Color="#2A211B" />
+  <SolidColorBrush x:Key="InkSecondaryBrush" Color="#6E6055" />
+  <SolidColorBrush x:Key="InkMutedBrush" Color="#7A6A5C" />
+
+  <SolidColorBrush x:Key="AccentBrush" Color="#EF7628" />
+  <SolidColorBrush x:Key="AccentHoverBrush" Color="#FF8A3D" />
+  <SolidColorBrush x:Key="AccentPressedBrush" Color="#D35D15" />
+  <SolidColorBrush x:Key="AccentSoftBrush" Color="#FFE9D6" />
+  <SolidColorBrush x:Key="AccentSoftStrongBrush" Color="#FFD5B2" />
+  <SolidColorBrush x:Key="AccentTextBrush" Color="#A84A0D" />
+
+  <SolidColorBrush x:Key="SuccessBrush" Color="#237A55" />
+  <SolidColorBrush x:Key="SuccessSoftBrush" Color="#E4F3EA" />
+  <SolidColorBrush x:Key="WarningBrush" Color="#9C5E0C" />
+  <SolidColorBrush x:Key="WarningSoftBrush" Color="#FCF0DC" />
+  <SolidColorBrush x:Key="DangerBrush" Color="#B94236" />
+  <SolidColorBrush x:Key="DangerSoftBrush" Color="#FBE9E5" />
+
+  <!-- 深色侧边栏与主视觉区域。 -->
+  <SolidColorBrush x:Key="SidebarBrush" Color="#211A16" />
+  <SolidColorBrush x:Key="SidebarElevatedBrush" Color="#2C231D" />
+  <SolidColorBrush x:Key="SidebarTextBrush" Color="#FCF4E9" />
+  <SolidColorBrush x:Key="SidebarMutedBrush" Color="#B6A797" />
+  <SolidColorBrush x:Key="SidebarSubtleBrush" Color="#A09182" />
+  <SolidColorBrush x:Key="HeroTextBrush" Color="#FFF9F2" />
+  <SolidColorBrush x:Key="HeroMutedBrush" Color="#D8C8B9" />
+  <SolidColorBrush x:Key="HeroChipBrush" Color="#24FFFFFF" />
+  <SolidColorBrush x:Key="HeroChipBorderBrush" Color="#33FFFFFF" />
+
+  <LinearGradientBrush x:Key="HeroBrush" StartPoint="0%,0%" EndPoint="100%,100%">
+    <GradientStop Color="#221A15" Offset="0" />
+    <GradientStop Color="#35241A" Offset="0.58" />
+    <GradientStop Color="#4A2B16" Offset="1" />
+  </LinearGradientBrush>
+
+  <SolidColorBrush x:Key="TerminalBrush" Color="#1E1915" />
+  <SolidColorBrush x:Key="TerminalTextBrush" Color="#EDE3D8" />
+  <SolidColorBrush x:Key="TerminalMutedBrush" Color="#928274" />
+  <SolidColorBrush x:Key="TerminalErrorBrush" Color="#FF9F88" />
+  <SolidColorBrush x:Key="TerminalBorderBrush" Color="#30271F" />
+
+  <!-- 环境卡片的小图标底色。 -->
+  <SolidColorBrush x:Key="JavaTileBrush" Color="#FFE9D6" />
+  <SolidColorBrush x:Key="JavaGlyphBrush" Color="#B35212" />
+  <SolidColorBrush x:Key="VersionsTileBrush" Color="#E3F2E9" />
+  <SolidColorBrush x:Key="VersionsGlyphBrush" Color="#297A56" />
+  <SolidColorBrush x:Key="FolderTileBrush" Color="#E8EEF8" />
+  <SolidColorBrush x:Key="FolderGlyphBrush" Color="#3D65A6" />
+</ResourceDictionary>

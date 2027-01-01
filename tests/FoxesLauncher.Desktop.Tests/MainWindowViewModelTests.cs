@@ -1,0 +1,54 @@
+using FoxesLauncher.Core.Models;
+using FoxesLauncher.Core.Settings;
+using FoxesLauncher.Desktop.Services;
+using FoxesLauncher.Desktop.ViewModels;
+using FoxesLauncher.Platform;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace FoxesLauncher.Desktop.Tests;
+
+public sealed class MainWindowViewModelTests
+{
+    [Fact]
+    public async Task InitializeAndNavigation_ActivatesPages()
+    {
+        using var temp = new TempDirectory();
+        var settings = new FakeSettingsService(LauncherSettings.CreateDefault(Path.Combine(temp.Path, "game")));
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var java = new FakeJavaRuntimeProvider();
+        java.Runtimes.Add(TestData.Java(17));
+        var navigation = new NavigationService();
+        var paths = AppPaths.CreatePortable(temp.Path);
+
+        var home = new HomePageViewModel(launcher, java, settings, navigation, NullLogger<HomePageViewModel>.Instance);
+        var versions = new VersionsPageViewModel(launcher, settings, navigation, NullLogger<VersionsPageViewModel>.Instance);
+        var settingsPage = new SettingsPageViewModel(settings, java, paths, NullLogger<SettingsPageViewModel>.Instance);
+        using var main = new MainWindowViewModel(
+            home,
+            versions,
+            settingsPage,
+            navigation,
+            NullLogger<MainWindowViewModel>.Instance);
+
+        Assert.Equal(["首页", "游戏版本", "设置"], main.NavigationItems.Select(item => item.Label));
+        Assert.Same(home, main.CurrentPage);
+        Assert.Same(home, main.SelectedNavigationItem?.Page);
+
+        await main.InitializeAsync();
+
+        Assert.Equal(1, launcher.VersionRequestCount);
+        Assert.Equal("1.20.1", home.SelectedVersion?.Id);
+        Assert.Equal("1.20.1", home.Versions.Single().Id);
+
+        navigation.NavigateTo(PageKeys.Settings);
+
+        Assert.Same(settingsPage, main.CurrentPage);
+        Assert.Same(settingsPage, main.SelectedNavigationItem?.Page);
+        await AsyncTest.WaitUntilAsync(() => settingsPage.GameDirectory == settings.Settings.GameDirectory, "设置页加载");
+
+        main.SelectedNavigationItem = main.NavigationItems.Single(item => item.Page.PageKey == PageKeys.Versions);
+        Assert.Same(versions, main.CurrentPage);
+        await AsyncTest.WaitUntilAsync(() => versions.HasVersions, "版本页加载");
+        Assert.Equal("1.20.1", versions.Versions.Single().Id);
+    }
+}

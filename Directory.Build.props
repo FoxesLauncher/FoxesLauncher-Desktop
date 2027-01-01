@@ -1,0 +1,21 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <Authors>EndlessMC Organization</Authors>
+    <Company>EndlessMC Organization</Company>
+    <Product>FoxesLauncher Desktop</Product>
+    <Copyright>Copyright (c) 2027 EndlessMC Organization</Copyright>
+    <RepositoryUrl>https://github.com/FoxesLauncher/FoxesLauncher-Desktop</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/FoxesLauncher/FoxesLauncher-Desktop</PackageProjectUrl>
+  </PropertyGroup>
+</Project>

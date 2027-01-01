@@ -1,0 +1,169 @@
+using FoxesLauncher.Core.Settings;
+using FoxesLauncher.Desktop.Services;
+using FoxesLauncher.Desktop.ViewModels;
+using FoxesLauncher.Platform;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace FoxesLauncher.Desktop.Tests;
+
+public sealed class SettingsPageViewModelTests
+{
+    [Fact]
+    public async Task OnNavigatedToAsync_LoadsSavedSettingsAndJavaSummary()
+    {
+        using var context = new SettingsContext();
+        var settings = context.DefaultSettings with
+        {
+            PlayerName = "Alex_01",
+            MinMemoryMb = 1024,
+            MaxMemoryMb = 6144,
+            EnableVersionIsolation = true
+        };
+        context.Settings.Settings = settings;
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Equal(settings.GameDirectory, context.ViewModel.GameDirectory);
+        Assert.Equal("Alex_01", context.ViewModel.PlayerName);
+        Assert.Equal(1024m, context.ViewModel.MinMemoryMb);
+        Assert.Equal(6144m, context.ViewModel.MaxMemoryMb);
+        Assert.True(context.ViewModel.EnableVersionIsolation);
+        Assert.Equal(string.Empty, context.ViewModel.JavaExecutablePath);
+        Assert.Contains("已检测到 2 个 Java 运行时", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
+        Assert.Equal(context.Paths.SettingsFilePath, context.ViewModel.SettingsFilePath);
+        Assert.False(context.ViewModel.HasSaveStatus);
+        Assert.False(context.ViewModel.IsLoading);
+    }
+
+    [Fact]
+    public async Task SaveCommand_ValidChanges_PersistsNormalizedSettings()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        var rawGameDirectory = context.DefaultSettings.GameDirectory;
+
+        context.ViewModel.GameDirectory = "  " + rawGameDirectory + Path.DirectorySeparatorChar + "  ";
+        context.ViewModel.PlayerName = "Alex_01";
+        context.ViewModel.MinMemoryMb = 2048m;
+        context.ViewModel.MaxMemoryMb = 8192m;
+        context.ViewModel.EnableVersionIsolation = true;
+
+        await context.ViewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.Settings.SaveCount);
+        Assert.NotNull(context.Settings.LastSaved);
+        Assert.Equal(rawGameDirectory, context.Settings.LastSaved!.GameDirectory);
+        Assert.Equal("Alex_01", context.Settings.LastSaved.PlayerName);
+        Assert.Equal(2048, context.Settings.LastSaved.MinMemoryMb);
+        Assert.Equal(8192, context.Settings.LastSaved.MaxMemoryMb);
+        Assert.True(context.Settings.LastSaved.EnableVersionIsolation);
+        Assert.Null(context.Settings.LastSaved.JavaExecutablePath);
+        Assert.True(context.ViewModel.HasSaveStatus);
+        Assert.True(context.ViewModel.SaveStatusIsSuccess);
+        Assert.False(context.ViewModel.SaveStatusIsError);
+        Assert.Contains("设置已保存", context.ViewModel.SaveStatusMessage, StringComparison.Ordinal);
+        Assert.Equal(rawGameDirectory, context.ViewModel.GameDirectory);
+    }
+
+    [Fact]
+    public async Task SaveCommand_InvalidPlayerNameAndMemory_ShowsErrorsAndDoesNotPersist()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+
+        context.ViewModel.PlayerName = "bad name!";
+        context.ViewModel.MinMemoryMb = 8192m;
+        context.ViewModel.MaxMemoryMb = 4096m;
+
+        await context.ViewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.Settings.SaveCount);
+        Assert.True(context.ViewModel.HasSaveStatus);
+        Assert.True(context.ViewModel.SaveStatusIsError);
+        Assert.False(context.ViewModel.SaveStatusIsSuccess);
+        Assert.Contains("离线玩家名", context.ViewModel.SaveStatusMessage, StringComparison.Ordinal);
+        Assert.Contains("最小内存不能大于最大内存", context.ViewModel.SaveStatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SaveCommand_InvalidJavaPath_ShowsErrorAndDoesNotPersist()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.JavaExecutablePath = Path.Combine(context.Temp.Path, "missing", "bin", "java");
+
+        await context.ViewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.Settings.SaveCount);
+        Assert.True(context.ViewModel.SaveStatusIsError);
+        Assert.Contains("Java 可执行文件不存在", context.ViewModel.SaveStatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ReloadCommand_RestoresLastSavedValues()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        var original = context.ViewModel.GameDirectory;
+
+        context.ViewModel.GameDirectory = Path.Combine(context.Temp.Path, "other");
+        context.ViewModel.PlayerName = "Changed";
+        context.ViewModel.MinMemoryMb = 2048m;
+
+        await context.ViewModel.ReloadCommand.ExecuteAsync(null);
+
+        Assert.Equal(original, context.ViewModel.GameDirectory);
+        Assert.Equal("Foxes", context.ViewModel.PlayerName);
+        Assert.Equal(512m, context.ViewModel.MinMemoryMb);
+        Assert.True(context.ViewModel.HasSaveStatus);
+        Assert.True(context.ViewModel.SaveStatusIsSuccess);
+        Assert.Contains("已还原", context.ViewModel.SaveStatusMessage, StringComparison.Ordinal);
+        Assert.Equal(0, context.Settings.SaveCount);
+    }
+
+    [Fact]
+    public async Task RefreshJavaCommand_RefreshesDiscoveryDetail()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        context.Java.Runtimes.Clear();
+        context.Java.Runtimes.Add(TestData.Java(25));
+        context.Java.Runtimes.Add(TestData.Java(21));
+        context.Java.Runtimes.Add(TestData.Java(17));
+
+        await context.ViewModel.RefreshJavaCommand.ExecuteAsync(null);
+
+        Assert.Contains("已检测到 3 个 Java 运行时", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
+    }
+
+    private sealed class SettingsContext : IDisposable
+    {
+        public SettingsContext()
+        {
+            Paths = AppPaths.CreatePortable(Temp.Path);
+            DefaultSettings = LauncherSettings.CreateDefault(Path.Combine(Temp.Path, "game"));
+            Settings = new FakeSettingsService(DefaultSettings);
+            Java.Runtimes.Add(TestData.Java(17));
+            Java.Runtimes.Add(TestData.Java(21));
+            ViewModel = new SettingsPageViewModel(
+                Settings,
+                Java,
+                Paths,
+                NullLogger<SettingsPageViewModel>.Instance);
+        }
+
+        public TempDirectory Temp { get; } = new();
+
+        public AppPaths Paths { get; }
+
+        public LauncherSettings DefaultSettings { get; }
+
+        public FakeSettingsService Settings { get; }
+
+        public FakeJavaRuntimeProvider Java { get; } = new();
+
+        public SettingsPageViewModel ViewModel { get; }
+
+        public void Dispose() => Temp.Dispose();
+    }
+}

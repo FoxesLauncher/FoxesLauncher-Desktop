@@ -1,0 +1,136 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:FoxesLauncher.Desktop.ViewModels"
+        xmlns:conv="using:FoxesLauncher.Desktop.Converters"
+        x:Class="FoxesLauncher.Desktop.Views.MainWindow"
+        x:DataType="vm:MainWindowViewModel"
+        Title="FoxesLauncher"
+        Icon="/Assets/fox.ico"
+        Width="1220"
+        Height="800"
+        MinWidth="1000"
+        MinHeight="620"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource WindowBackgroundBrush}"
+        FontFamily="{DynamicResource ContentControlThemeFontFamily}">
+
+  <Window.Resources>
+    <conv:GeometryConverter x:Key="GeometryConverter" />
+  </Window.Resources>
+
+  <Window.Styles>
+    <Style Selector="ListBoxItem Path.nav-icon">
+      <Setter Property="Stroke" Value="{DynamicResource SidebarMutedBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem TextBlock.nav-label">
+      <Setter Property="Foreground" Value="{DynamicResource SidebarMutedBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem:pointerover Path.nav-icon">
+      <Setter Property="Stroke" Value="{DynamicResource SidebarTextBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem:pointerover TextBlock.nav-label">
+      <Setter Property="Foreground" Value="{DynamicResource SidebarTextBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem:selected Path.nav-icon">
+      <Setter Property="Stroke" Value="{DynamicResource AccentHoverBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem:selected TextBlock.nav-label">
+      <Setter Property="Foreground" Value="{DynamicResource SidebarTextBrush}" />
+    </Style>
+    <Style Selector="ListBoxItem:selected Ellipse.nav-dot">
+      <Setter Property="IsVisible" Value="True" />
+    </Style>
+  </Window.Styles>
+
+  <Grid ColumnDefinitions="244,*">
+    <!-- 侧边栏 -->
+    <Border Grid.Column="0" Background="{DynamicResource SidebarBrush}" ClipToBounds="True">
+      <Grid>
+        <Ellipse Width="320" Height="320" Fill="#F47B2A" Opacity="0.11"
+                 HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,-140,-150,0"
+                 IsHitTestVisible="False" />
+        <Ellipse Width="200" Height="200" Fill="#FFD9B8" Opacity="0.05"
+                 HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="-110,0,0,-110"
+                 IsHitTestVisible="False" />
+
+        <Grid RowDefinitions="Auto,*,Auto" Margin="22,26,22,22">
+          <StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="12">
+              <Image Source="/Assets/fox-logo.png" Width="46" Height="46" />
+              <StackPanel VerticalAlignment="Center" Spacing="1">
+                <TextBlock Text="Foxes" FontSize="23" FontWeight="Bold"
+                           Foreground="{DynamicResource SidebarTextBrush}" />
+                <TextBlock Text="LAUNCHER · DESKTOP" FontSize="9" FontWeight="SemiBold"
+                           LetterSpacing="1.7" Foreground="{DynamicResource SidebarMutedBrush}" />
+              </StackPanel>
+            </StackPanel>
+
+            <TextBlock Text="导航" FontSize="10.5" FontWeight="SemiBold" LetterSpacing="1.6"
+                       Foreground="{DynamicResource SidebarSubtleBrush}" Margin="14,36,0,8" />
+
+            <ListBox ItemsSource="{Binding NavigationItems}"
+                     SelectedItem="{Binding SelectedNavigationItem, Mode=TwoWay}"
+                     ItemContainerTheme="{StaticResource NavItemTheme}"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     Padding="0"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:NavigationItemViewModel">
+                  <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                    <Path Classes="nav-icon"
+                          Data="{Binding IconData, Converter={StaticResource GeometryConverter}}"
+                          Width="19" Height="19" Stretch="Uniform"
+                          StrokeThickness="1.8" StrokeLineCap="Round" StrokeJoin="Round"
+                          VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Classes="nav-label"
+                               Text="{Binding Label}" FontSize="14" FontWeight="Medium"
+                               VerticalAlignment="Center" />
+                    <Ellipse Grid.Column="2" Classes="nav-dot" Width="6" Height="6"
+                             Fill="{DynamicResource AccentHoverBrush}" IsVisible="False"
+                             VerticalAlignment="Center" />
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </StackPanel>
+
+          <StackPanel Grid.Row="2" Spacing="14">
+            <Border Background="{DynamicResource SidebarElevatedBrush}"
+                    BorderBrush="#2EFFFFFF" BorderThickness="1"
+                    CornerRadius="16" Padding="14,13">
+              <StackPanel Spacing="8">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Border Width="24" Height="24" CornerRadius="8" Background="#3D2E22">
+                    <Path Data="{StaticResource IconSparkles}" Width="13" Height="13" Stretch="Uniform"
+                          Stroke="#FFB57F" StrokeThickness="1.9" StrokeLineCap="Round" StrokeJoin="Round" />
+                  </Border>
+                  <TextBlock Text="本地启动核心" FontSize="11" FontWeight="Medium"
+                             Foreground="{DynamicResource SidebarMutedBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Text="ProjBobcat 2.1.2" FontSize="15" FontWeight="SemiBold"
+                           Foreground="{DynamicResource SidebarTextBrush}" />
+                <TextBlock Text="版本发现 · 离线启动" FontSize="11"
+                           Foreground="{DynamicResource SidebarMutedBrush}" />
+              </StackPanel>
+            </Border>
+
+            <StackPanel Spacing="3" Margin="2,0,0,0">
+              <TextBlock Text="{Binding VersionLabel}" FontSize="11.5"
+                         Foreground="{DynamicResource SidebarMutedBrush}" />
+              <TextBlock Text="Avalonia 12 · .NET 10" FontSize="10.5"
+                         Foreground="{DynamicResource SidebarSubtleBrush}" />
+            </StackPanel>
+          </StackPanel>
+        </Grid>
+      </Grid>
+    </Border>
+
+    <!-- 页面内容：具体页面由 App.axaml 中的 DataTemplate 选定 -->
+    <Border Grid.Column="1" Background="{DynamicResource WindowBackgroundBrush}">
+      <ContentControl Content="{Binding CurrentPage}"
+                      HorizontalContentAlignment="Stretch"
+                      VerticalContentAlignment="Stretch" />
+    </Border>
+  </Grid>
+</Window>

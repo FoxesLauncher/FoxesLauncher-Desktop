@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>FoxesLauncher.Platform</RootNamespace>
+    <AssemblyName>FoxesLauncher.Platform</AssemblyName>
+    <Description>Cross-platform paths, Java discovery and operating-system integration for FoxesLauncher Desktop.</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FoxesLauncher.Core\FoxesLauncher.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+  </ItemGroup>
+</Project>

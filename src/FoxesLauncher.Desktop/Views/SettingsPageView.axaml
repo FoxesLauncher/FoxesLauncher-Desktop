@@ -1,0 +1,186 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:FoxesLauncher.Desktop.ViewModels"
+             xmlns:local="using:FoxesLauncher.Desktop"
+             x:Class="FoxesLauncher.Desktop.Views.SettingsPageView"
+             x:DataType="vm:SettingsPageViewModel">
+
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="36,26,36,30" Spacing="16">
+
+      <!-- 页头 -->
+      <StackPanel Spacing="3">
+        <TextBlock Classes="eyebrow" Text="PREFERENCES" />
+        <TextBlock Classes="page-title" Text="设置" />
+        <TextBlock Classes="page-subtitle" MaxWidth="620"
+                   Text="调整游戏目录、Java、离线玩家名与内存。保存后，返回首页或版本页时会按新设置重新检测。" />
+      </StackPanel>
+
+      <!-- 可编辑设置 -->
+      <Border Classes="card" Padding="24">
+        <StackPanel Spacing="18">
+          <StackPanel Spacing="3">
+            <TextBlock Classes="section-title" Text="游戏与启动" />
+            <TextBlock Classes="helper" Text="这些设置只保存在本机的 settings.json 中，不会上传到网络。" />
+          </StackPanel>
+
+          <!-- 游戏目录 -->
+          <StackPanel Spacing="6">
+            <TextBlock Classes="field-label" Text="游戏目录（.minecraft）" />
+            <TextBox Text="{Binding GameDirectory, Mode=TwoWay}"
+                     PlaceholderText="例如 %APPDATA%\.minecraft" />
+            <TextBlock Classes="helper"
+                       Text="指向包含 versions、libraries 与 assets 的 .minecraft 目录；支持环境变量，例如 %APPDATA%\.minecraft。" />
+          </StackPanel>
+
+          <!-- Java -->
+          <StackPanel Spacing="6">
+            <Grid ColumnDefinitions="*,Auto">
+              <TextBlock Classes="field-label" Text="Java 可执行文件（可选）" VerticalAlignment="Center" />
+              <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
+                      Command="{Binding RefreshJavaCommand}" Padding="9,5">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Path Data="{StaticResource IconRefresh}" Width="13" Height="13" Stretch="Uniform"
+                        Stroke="{DynamicResource InkSecondaryBrush}" StrokeThickness="1.9"
+                        StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+                  <TextBlock Text="重新检测" FontSize="12" FontWeight="SemiBold"
+                             Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </Grid>
+            <TextBox Text="{Binding JavaExecutablePath, Mode=TwoWay}"
+                     PlaceholderText="留空自动检测（推荐），或填写 java.exe 的完整路径" />
+            <TextBlock Classes="helper"
+                       Text="留空时，启动器会按版本要求自动选择合适的 Java；填写后始终使用该 Java。版本要求高于本机 Java 时，自动模式会拒绝启动并给出提示。" />
+            <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1" CornerRadius="12" Padding="12,10">
+              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+                <Path Data="{StaticResource IconCoffee}" Width="15" Height="15" Stretch="Uniform"
+                      Stroke="{DynamicResource JavaGlyphBrush}" StrokeThickness="1.9"
+                      StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Top" Margin="0,2,0,0" />
+                <TextBlock Grid.Column="1" Text="{Binding JavaDiscoveryDetail}" FontSize="11.5" LineHeight="18"
+                           Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+              </Grid>
+            </Border>
+          </StackPanel>
+
+          <Border Height="1" Background="{DynamicResource DividerBrush}" />
+
+          <!-- 玩家名与版本隔离 -->
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+            <StackPanel Spacing="6">
+              <TextBlock Classes="field-label" Text="离线玩家名" />
+              <TextBox Text="{Binding PlayerName, Mode=TwoWay}" PlaceholderText="Foxes"
+                       MaxLength="16" Width="260" HorizontalAlignment="Left" />
+              <TextBlock Classes="helper" Text="3–16 位字母、数字或下划线，仅用于离线启动。" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="6">
+              <TextBlock Classes="field-label" Text="版本隔离" />
+              <CheckBox IsChecked="{Binding EnableVersionIsolation, Mode=TwoWay}"
+                        Content="每个版本使用独立的 saves、mods 等目录" />
+              <TextBlock Classes="helper" Text="关闭时，所有版本共享 .minecraft 下的存档与资源。" />
+            </StackPanel>
+          </Grid>
+
+          <Border Height="1" Background="{DynamicResource DividerBrush}" />
+
+          <!-- 内存 -->
+          <StackPanel Spacing="6">
+            <TextBlock Classes="field-label" Text="游戏内存分配" />
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+              <StackPanel Spacing="5">
+                <TextBlock Text="最小内存（MB）" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" />
+                <NumericUpDown Value="{Binding MinMemoryMb, Mode=TwoWay}"
+                               Minimum="512" Maximum="65536" Increment="256" FormatString="0" />
+                <TextBlock Classes="helper" Text="JVM 初始堆大小（-Xms），512–65536 MB。" />
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="5">
+                <TextBlock Text="最大内存（MB）" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" />
+                <NumericUpDown Value="{Binding MaxMemoryMb, Mode=TwoWay}"
+                               Minimum="512" Maximum="65536" Increment="512" FormatString="0" />
+                <TextBlock Classes="helper" Text="JVM 最大堆大小（-Xmx）；建议不超过系统内存的一半。" />
+              </StackPanel>
+            </Grid>
+          </StackPanel>
+
+          <Border Height="1" Background="{DynamicResource DividerBrush}" />
+
+          <!-- 操作区 -->
+          <StackPanel Spacing="10">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Button Theme="{StaticResource PrimaryButtonTheme}" Command="{Binding SaveCommand}" Padding="18,10">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Path Data="{StaticResource IconSave}" Width="15" Height="15" Stretch="Uniform"
+                        Stroke="#FFFFFF" StrokeThickness="1.9"
+                        StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+                  <TextBlock Text="保存设置" FontSize="13.5" FontWeight="SemiBold"
+                             Foreground="#FFFFFF" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding ReloadCommand}" Padding="12,9">
+                <StackPanel Orientation="Horizontal" Spacing="7">
+                  <Path Data="{StaticResource IconRotateCcw}" Width="14" Height="14" Stretch="Uniform"
+                        Stroke="{DynamicResource InkSecondaryBrush}" StrokeThickness="1.9"
+                        StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+                  <TextBlock Text="还原修改" FontSize="13" FontWeight="SemiBold"
+                             Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </StackPanel>
+            <TextBlock Classes="save-status"
+                       Classes.error="{Binding SaveStatusIsError}"
+                       Classes.success="{Binding SaveStatusIsSuccess}"
+                       Text="{Binding SaveStatusMessage}"
+                       IsVisible="{Binding HasSaveStatus}" />
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
+      <!-- 关于 -->
+      <Border Classes="card" Padding="24">
+        <StackPanel Spacing="16">
+          <StackPanel Spacing="3">
+            <TextBlock Classes="section-title" Text="关于 FoxesLauncher Desktop" />
+            <TextBlock Classes="helper" Text="独立重写的新一代启动器，与 PCL2 及其分支不共享代码或美术资源。" />
+          </StackPanel>
+
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
+            <Image Source="/Assets/fox-logo.png" Width="54" Height="54" VerticalAlignment="Top" />
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="4">
+              <TextBlock Text="FoxesLauncher Desktop" FontSize="16" FontWeight="SemiBold"
+                         Foreground="{DynamicResource InkBrush}" />
+              <TextBlock FontSize="12.5" LineHeight="19" Foreground="{DynamicResource InkSecondaryBrush}"
+                         TextWrapping="Wrap"
+                         Text="跨平台 Minecraft 启动器。当前为早期骨架：已接入 ProjBobcat，可读取本地版本并走通离线启动与日志链路；下载、正版登录、加载器安装与联机等功能仍在规划中。" />
+            </StackPanel>
+          </Grid>
+
+          <Border Height="1" Background="{DynamicResource DividerBrush}" />
+
+          <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto"
+                ColumnSpacing="24" RowSpacing="9">
+            <TextBlock Grid.Row="0" Text="版本" Classes="helper" />
+            <TextBlock Grid.Row="0" Grid.Column="1" Text="{x:Static local:AppInfo.VersionLabel}"
+                       FontSize="12.5" Foreground="{DynamicResource InkSecondaryBrush}" />
+            <TextBlock Grid.Row="1" Text="技术栈" Classes="helper" />
+            <TextBlock Grid.Row="1" Grid.Column="1" Text="{x:Static local:AppInfo.FrameworkLabel}"
+                       FontSize="12.5" Foreground="{DynamicResource InkSecondaryBrush}" />
+            <TextBlock Grid.Row="2" Text="启动核心" Classes="helper" />
+            <TextBlock Grid.Row="2" Grid.Column="1" Text="ProjBobcat 2.1.2（MIT）"
+                       FontSize="12.5" Foreground="{DynamicResource InkSecondaryBrush}" />
+            <TextBlock Grid.Row="3" Text="许可证" Classes="helper" />
+            <TextBlock Grid.Row="3" Grid.Column="1" Text="MIT · 不含任何 PCL 代码、图片或音频资源"
+                       FontSize="12.5" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+            <TextBlock Grid.Row="4" Text="配置文件" Classes="helper" />
+            <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding SettingsFilePath}" Classes="mono"
+                       FontSize="11.5" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+            <TextBlock Grid.Row="5" Text="运行日志" Classes="helper" />
+            <TextBlock Grid.Row="5" Grid.Column="1"
+                       Text="Windows：%LOCALAPPDATA%\FoxesLauncher\logs；macOS：~/Library/Logs/FoxesLauncher；Linux：~/.local/share/FoxesLauncher/logs"
+                       FontSize="11.5" LineHeight="18" Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+          </Grid>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

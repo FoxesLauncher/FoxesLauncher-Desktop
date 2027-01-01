@@ -1,0 +1,154 @@
+using System.Text.Json;
+using FoxesLauncher.Core.Models;
+using FoxesLauncher.Core.Settings;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace FoxesLauncher.Core.Tests.Settings;
+
+public sealed class JsonSettingsServiceTests
+{
+    [Fact]
+    public async Task LoadAsync_WhenFileMissing_ReturnsDefaultsWithoutCreatingFile()
+    {
+        using var paths = new TestAppPaths();
+        using var service = CreateService(paths);
+
+        var settings = await service.LoadAsync();
+
+        Assert.Equal(paths.DefaultGameDirectory, settings.GameDirectory);
+        Assert.Equal(LauncherRules.DefaultPlayerName, settings.PlayerName);
+        Assert.Equal(LauncherRules.DefaultMinMemoryMb, settings.MinMemoryMb);
+        Assert.Equal(LauncherRules.DefaultMaxMemoryMb, settings.MaxMemoryMb);
+        Assert.Null(settings.JavaExecutablePath);
+        Assert.False(settings.EnableVersionIsolation);
+        Assert.False(File.Exists(paths.SettingsFilePath));
+        Assert.Same(settings, service.Current);
+    }
+
+    [Fact]
+    public async Task SaveAsync_ThenNewServiceLoads_RoundTripsAllValues()
+    {
+        using var paths = new TestAppPaths();
+        var javaFile = Path.Combine(paths.Root, "jdk", "bin", "java.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(javaFile)!);
+        await File.WriteAllTextAsync(javaFile, "stub");
+
+        var settings = new LauncherSettings
+        {
+            GameDirectory = Path.Combine(paths.Root, "custom-game"),
+            JavaExecutablePath = javaFile,
+            PlayerName = "Alex_01",
+            MinMemoryMb = 1024,
+            MaxMemoryMb = 6144,
+            EnableVersionIsolation = true
+        };
+
+        using (var service = CreateService(paths))
+        {
+            await service.SaveAsync(settings);
+            Assert.Equal(settings, service.Current);
+        }
+
+        Assert.True(File.Exists(paths.SettingsFilePath));
+        var json = await File.ReadAllTextAsync(paths.SettingsFilePath);
+        Assert.Contains("\"gameDirectory\"", json);
+        Assert.Contains("\"minMemoryMb\"", json);
+        Assert.Contains("\"enableVersionIsolation\": true", json);
+
+        using var reloadedService = CreateService(paths);
+        var reloaded = await reloadedService.LoadAsync();
+        Assert.Equal(settings, reloaded);
+    }
+
+    [Fact]
+    public async Task SaveAsync_WithInvalidSettings_ThrowsAndDoesNotWriteFile()
+    {
+        using var paths = new TestAppPaths();
+        using var service = CreateService(paths);
+
+        var invalid = LauncherSettings.CreateDefault(paths.DefaultGameDirectory) with
+        {
+            PlayerName = "bad name!",
+            MinMemoryMb = 4096,
+            MaxMemoryMb = 2048
+        };
+
+        var exception = await Assert.ThrowsAsync<SettingsValidationException>(() => service.SaveAsync(invalid));
+
+        Assert.Contains(exception.Errors, error => error.Contains("离线玩家名", StringComparison.Ordinal));
+        Assert.Contains(exception.Errors, error => error.Contains("最小内存不能大于最大内存", StringComparison.Ordinal));
+        Assert.False(File.Exists(paths.SettingsFilePath));
+
+        using var reloadedService = CreateService(paths);
+        var reloaded = await reloadedService.LoadAsync();
+        Assert.Equal(paths.DefaultGameDirectory, reloaded.GameDirectory);
+    }
+
+    [Fact]
+    public async Task LoadAsync_WhenFileCorrupt_ReturnsDefaultsAndKeepsFileForInspection()
+    {
+        using var paths = new TestAppPaths();
+        Directory.CreateDirectory(paths.ConfigDirectory);
+        await File.WriteAllTextAsync(paths.SettingsFilePath, "{ this is not valid json");
+
+        using var service = CreateService(paths);
+        var settings = await service.LoadAsync();
+
+        Assert.Equal(paths.DefaultGameDirectory, settings.GameDirectory);
+        Assert.Equal(LauncherRules.DefaultPlayerName, settings.PlayerName);
+        Assert.True(File.Exists(paths.SettingsFilePath));
+    }
+
+    [Fact]
+    public async Task LoadAsync_WhenFieldsAreMissing_FillsDefaults()
+    {
+        using var paths = new TestAppPaths();
+        Directory.CreateDirectory(paths.ConfigDirectory);
+        await File.WriteAllTextAsync(
+            paths.SettingsFilePath,
+            "{\"playerName\": \"Alex\", \"maxMemoryMb\": 2048}");
+
+        using var service = CreateService(paths);
+        var settings = await service.LoadAsync();
+
+        Assert.Equal(paths.DefaultGameDirectory, settings.GameDirectory);
+        Assert.Equal("Alex", settings.PlayerName);
+        Assert.Equal(LauncherRules.DefaultMinMemoryMb, settings.MinMemoryMb);
+        Assert.Equal(2048, settings.MaxMemoryMb);
+    }
+
+    [Fact]
+    public async Task SaveAsync_NormalizesWhitespaceAndTrailingSeparators()
+    {
+        using var paths = new TestAppPaths();
+        using var service = CreateService(paths);
+        var gameDirectory = Path.Combine(paths.Root, "game folder");
+        var settings = LauncherSettings.CreateDefault("  " + gameDirectory + Path.DirectorySeparatorChar + "  ");
+
+        await service.SaveAsync(settings);
+        var loaded = await CreateService(paths).LoadAsync();
+
+        Assert.Equal(gameDirectory, loaded.GameDirectory);
+        Assert.Equal(settings with { GameDirectory = gameDirectory }, loaded);
+    }
+
+    [Fact]
+    public async Task SaveAsync_ThenOverwrite_LeavesNoTemporaryFiles()
+    {
+        using var paths = new TestAppPaths();
+        using var service = CreateService(paths);
+        var settings = LauncherSettings.CreateDefault(Path.Combine(paths.Root, "game"));
+
+        await service.SaveAsync(settings);
+        await service.SaveAsync(settings with { PlayerName = "Alex" });
+
+        var files = Directory.GetFiles(paths.ConfigDirectory);
+        Assert.Single(files);
+        Assert.Equal(paths.SettingsFilePath, files[0]);
+        var loaded = await service.LoadAsync();
+        Assert.Equal("Alex", loaded.PlayerName);
+    }
+
+    private static JsonSettingsService CreateService(TestAppPaths paths) =>
+        new(paths, NullLogger<JsonSettingsService>.Instance);
+}

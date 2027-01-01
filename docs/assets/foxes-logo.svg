@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0.12" y1="0.08" x2="0.88" y2="0.95">
+      <stop offset="0" stop-color="#FFA24C"/>
+      <stop offset="0.52" stop-color="#F57B2C"/>
+      <stop offset="1" stop-color="#E55F18"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0.3" y1="0" x2="0.7" y2="1">
+      <stop offset="0" stop-color="#FFFDF8"/>
+      <stop offset="1" stop-color="#FFEEDB"/>
+    </linearGradient>
+    <linearGradient id="ear" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFD8B5"/>
+      <stop offset="1" stop-color="#FFB47C"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.22" cy="0.16" r="0.75">
+      <stop offset="0" stop-color="#FFD08A" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#FFD08A" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#8E3607" flood-opacity="0.28"/>
+    </filter>
+  </defs>
+
+  <rect x="20" y="20" width="472" height="472" rx="118" fill="url(#bg)"/>
+  <rect x="20" y="20" width="472" height="472" rx="118" fill="url(#glow)"/>
+
+  <!-- Fox head silhouette with ears -->
+  <path d="M256 150
+           C304 150 347 160 377 180
+           L399 102
+           L441 268
+           C455 301 449 339 426 368
+           C391 415 327 444 256 458
+           C185 444 121 415 86 368
+           C63 339 57 301 71 268
+           L113 102
+           L135 180
+           C165 160 208 150 256 150 Z"
+        fill="url(#face)" filter="url(#shadow)"/>
+
+  <!-- Inner ears -->
+  <path d="M117 128 L140 206 L103 238 Z" fill="url(#ear)"/>
+  <path d="M395 128 L372 206 L409 238 Z" fill="url(#ear)"/>
+
+  <!-- Eyes -->
+  <path d="M172 286 C188 268 208 267 221 282 C207 297 188 300 172 286 Z" fill="#2B1B13"/>
+  <path d="M340 286 C324 268 304 267 291 282 C305 297 324 300 340 286 Z" fill="#2B1B13"/>
+  <circle cx="189" cy="279" r="4.5" fill="#FFF7EC"/>
+  <circle cx="323" cy="279" r="4.5" fill="#FFF7EC"/>
+
+  <!-- Nose -->
+  <path d="M256 350 C272 350 285 358 284 368 C283 381 270 393 256 401 C242 393 229 381 228 368 C227 358 240 350 256 350 Z" fill="#2B1B13"/>
+  <path d="M245 360 C250 356 258 355 265 357" fill="none" stroke="#6D4A36" stroke-width="5" stroke-linecap="round" opacity="0.75"/>
+
+  <!-- Smile -->
+  <path d="M256 401 C256 417 238 423 222 415" fill="none" stroke="#2B1B13" stroke-width="7" stroke-linecap="round"/>
+  <path d="M256 401 C256 417 274 423 290 415" fill="none" stroke="#2B1B13" stroke-width="7" stroke-linecap="round"/>
+
+  <!-- Cheek marks -->
+  <path d="M112 332 L142 338" fill="none" stroke="#2B1B13" stroke-width="7" stroke-linecap="round" opacity="0.16"/>
+  <path d="M400 332 L370 338" fill="none" stroke="#2B1B13" stroke-width="7" stroke-linecap="round" opacity="0.16"/>
+</svg>

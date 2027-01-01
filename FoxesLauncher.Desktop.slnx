@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FoxesLauncher.Core/FoxesLauncher.Core.csproj" />
+    <Project Path="src/FoxesLauncher.Platform/FoxesLauncher.Platform.csproj" />
+    <Project Path="src/FoxesLauncher.Backend/FoxesLauncher.Backend.csproj" />
+    <Project Path="src/FoxesLauncher.Desktop/FoxesLauncher.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FoxesLauncher.Core.Tests/FoxesLauncher.Core.Tests.csproj" />
+    <Project Path="tests/FoxesLauncher.Platform.Tests/FoxesLauncher.Platform.Tests.csproj" />
+    <Project Path="tests/FoxesLauncher.Backend.Tests/FoxesLauncher.Backend.Tests.csproj" />
+    <Project Path="tests/FoxesLauncher.Desktop.Tests/FoxesLauncher.Desktop.Tests.csproj" />
+  </Folder>
+</Solution>
