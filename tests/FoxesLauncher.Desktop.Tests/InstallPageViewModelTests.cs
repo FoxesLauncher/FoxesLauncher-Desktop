@@ -251,10 +251,11 @@ public sealed class InstallPageViewModelTests
         Assert.True(context.ViewModel.HasFabricBaseVersions);
         Assert.Single(context.ViewModel.FabricBaseVersions);
         Assert.Equal("1.21.8", context.ViewModel.SelectedFabricBaseVersion?.Id);
-        Assert.Equal(3, context.Loader.LoaderVersionsRequestCount);
+        Assert.Equal(4, context.Loader.LoaderVersionsRequestCount);
         Assert.Contains(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.Fabric && request.MinecraftVersion == "1.21.8");
         Assert.Contains(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.Forge && request.MinecraftVersion == "1.21.8");
         Assert.Contains(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.Quilt && request.MinecraftVersion == "1.21.8");
+        Assert.Contains(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.NeoForge && request.MinecraftVersion == "1.21.8");
         Assert.Equal(3, context.ViewModel.FabricLoaderVersions.Count);
         // 列表第一个不是稳定版；默认应选择最新的稳定版。
         Assert.Equal("0.20.1", context.ViewModel.SelectedFabricLoaderVersion?.Version);
@@ -422,7 +423,7 @@ public sealed class InstallPageViewModelTests
 
         Assert.True(context.ViewModel.HasFabricBaseVersions);
         Assert.Equal("1.21.8", context.ViewModel.SelectedFabricBaseVersion?.Id);
-        Assert.Equal(3, context.Loader.LoaderVersionsRequestCount);
+        Assert.Equal(4, context.Loader.LoaderVersionsRequestCount);
         Assert.Equal(3, context.ViewModel.FabricLoaderVersions.Count);
         Assert.Equal("0.20.1", context.ViewModel.SelectedFabricLoaderVersion?.Version);
         Assert.True(context.ViewModel.InstallFabricCommand.CanExecute(null));
@@ -437,6 +438,11 @@ public sealed class InstallPageViewModelTests
         Assert.Equal(3, context.ViewModel.QuiltLoaderVersions.Count);
         Assert.Equal("0.30.2", context.ViewModel.SelectedQuiltLoaderVersion?.Version);
         Assert.True(context.ViewModel.InstallQuiltCommand.CanExecute(null));
+        Assert.True(context.ViewModel.HasNeoForgeBaseVersions);
+        Assert.Equal("1.21.8", context.ViewModel.SelectedNeoForgeBaseVersion?.Id);
+        Assert.Equal(3, context.ViewModel.NeoForgeLoaderVersions.Count);
+        Assert.Equal("21.8.57", context.ViewModel.SelectedNeoForgeLoaderVersion?.Version);
+        Assert.True(context.ViewModel.InstallNeoForgeCommand.CanExecute(null));
     }
 
     [Fact]
@@ -707,6 +713,134 @@ public sealed class InstallPageViewModelTests
         Assert.Equal(2, context.ViewModel.ForgeLoaderVersions.Count);
     }
 
+    [Fact]
+    public async Task OnNavigatedToAsync_WithInstalledVanilla_LoadsNeoForgeVersions()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.HasNeoForgeBaseVersions);
+        Assert.Single(context.ViewModel.NeoForgeBaseVersions);
+        Assert.Equal("1.21.8", context.ViewModel.SelectedNeoForgeBaseVersion?.Id);
+        Assert.Equal(3, context.ViewModel.NeoForgeLoaderVersions.Count);
+        Assert.Equal("21.8.57", context.ViewModel.SelectedNeoForgeLoaderVersion?.Version);
+        Assert.Equal("将创建版本：neoforge-21.8.57（由 NeoForge 官方安装器创建）", context.ViewModel.NeoForgeTargetLabel);
+        Assert.True(context.ViewModel.InstallNeoForgeCommand.CanExecute(null));
+        Assert.False(context.ViewModel.ShowNeoForgeNoBaseHint);
+        Assert.True(context.ViewModel.HasNeoForgeLoaderHint);
+        Assert.Contains("共 3 个 NeoForge 版本", context.ViewModel.NeoForgeLoaderHint, StringComparison.Ordinal);
+        Assert.Contains(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.NeoForge && request.MinecraftVersion == "1.21.8");
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WithoutVanilla_ShowsNeoForgeNoBaseHintAndSkipsRequest()
+    {
+        using var context = new InstallContext();
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.False(context.ViewModel.HasNeoForgeBaseVersions);
+        Assert.True(context.ViewModel.ShowNeoForgeNoBaseHint);
+        Assert.Empty(context.ViewModel.NeoForgeLoaderVersions);
+        Assert.Null(context.ViewModel.SelectedNeoForgeBaseVersion);
+        Assert.Null(context.ViewModel.SelectedNeoForgeLoaderVersion);
+        Assert.False(context.ViewModel.InstallNeoForgeCommand.CanExecute(null));
+        Assert.DoesNotContain(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.NeoForge);
+    }
+
+    [Fact]
+    public async Task InstallNeoForgeCommand_InstallsNeoForgeAndShowsSuccess()
+    {
+        using var context = new InstallContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            DownloadSource = DownloadSource.Bmclapi,
+            JavaExecutablePath = "C:\\fake\\java21\\bin\\java.exe"
+        };
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.InstallHandler = (request, progress) =>
+        {
+            progress?.Report(new InstallProgress
+            {
+                Stage = InstallStage.Preparing,
+                Message = "NeoForge 安装器：Downloading library net/neoforged/neoforge/21.8.57/neoforge-21.8.57-universal.jar",
+                Fraction = 0
+            });
+            return Task.FromResult(InstallResult.Success("neoforge-21.8.57", 43, 5, 4096));
+        };
+
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.InstallNeoForgeCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.Loader.InstallCount);
+        Assert.Equal(context.GameDirectory, context.Loader.LastInstallRequest?.GameDirectory);
+        Assert.Equal("1.21.8", context.Loader.LastInstallRequest?.MinecraftVersion);
+        Assert.Equal(GameLoaderKind.NeoForge, context.Loader.LastInstallRequest?.Loader);
+        Assert.Equal("21.8.57", context.Loader.LastInstallRequest?.LoaderVersion);
+        Assert.Equal("C:\\fake\\java21\\bin\\java.exe", context.Loader.LastInstallRequest?.JavaExecutablePath);
+        Assert.Equal(DownloadSource.Bmclapi, context.Loader.LastInstallRequest?.DownloadSource);
+        Assert.Equal("neoforge-21.8.57", context.Loader.LastInstallRequest?.ResolveVersionId());
+        Assert.False(context.ViewModel.IsInstalling);
+        Assert.False(context.ViewModel.IsInstallingNeoForge);
+        Assert.Equal(100, context.ViewModel.InstallProgressPercent);
+        Assert.Equal("NeoForge 安装完成", context.ViewModel.InstallProgressMessage);
+        Assert.True(context.ViewModel.ShowInstallProgress);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("已安装 NeoForge 21.8.57", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("neoforge-21.8.57", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal("安装 NeoForge", context.ViewModel.InstallNeoForgeButtonText);
+        // 原版 1.21.8 已安装（NeoForge 的前提），因此原版按钮显示“已安装”。
+        Assert.Equal("已安装", context.ViewModel.InstallButtonText);
+        Assert.True(context.ViewModel.InstallNeoForgeCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task InstallNeoForgeCommand_WhenFails_ShowsErrorAndAllowsRetry()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.InstallHandler = (_, _) => Task.FromResult(
+            InstallResult.Failure("NeoForge 安装器运行失败（退出码 1）：There was an error during installation", "neoforge-21.8.57"));
+
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.InstallNeoForgeCommand.ExecuteAsync(null);
+
+        Assert.False(context.ViewModel.IsInstalling);
+        Assert.False(context.ViewModel.IsInstallingNeoForge);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("安装 NeoForge 失败", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("NeoForge 安装器运行失败", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal("安装未完成", context.ViewModel.InstallProgressMessage);
+        Assert.Equal("安装 NeoForge", context.ViewModel.InstallNeoForgeButtonText);
+        Assert.True(context.ViewModel.InstallNeoForgeCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WhenNeoForgeVersionListFails_ShowsHintWithoutFailingPage()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.NeoForgeLoaderVersionsException = new InvalidOperationException("NeoForge 元数据不可用");
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.False(context.ViewModel.HasError);
+        Assert.True(context.ViewModel.HasVersions);
+        Assert.True(context.ViewModel.HasNeoForgeBaseVersions);
+        Assert.True(context.ViewModel.HasNeoForgeLoaderHint);
+        Assert.Contains("获取 NeoForge 版本失败", context.ViewModel.NeoForgeLoaderHint, StringComparison.Ordinal);
+        Assert.Contains("NeoForge 元数据不可用", context.ViewModel.NeoForgeLoaderHint, StringComparison.Ordinal);
+        Assert.Empty(context.ViewModel.NeoForgeLoaderVersions);
+        Assert.Null(context.ViewModel.SelectedNeoForgeLoaderVersion);
+        Assert.False(context.ViewModel.InstallNeoForgeCommand.CanExecute(null));
+        // 其它加载器列表不受影响。
+        Assert.Equal(3, context.ViewModel.FabricLoaderVersions.Count);
+        Assert.Equal(2, context.ViewModel.ForgeLoaderVersions.Count);
+        Assert.Equal(3, context.ViewModel.QuiltLoaderVersions.Count);
+    }
+
     private sealed class InstallContext : IDisposable
     {
         public InstallContext()
@@ -736,6 +870,12 @@ public sealed class InstallPageViewModelTests
                 new LoaderVersionOption { Version = "0.31.0-beta.1", IsStable = false, MinecraftVersion = "1.21.8" },
                 new LoaderVersionOption { Version = "0.30.2", IsStable = true, MinecraftVersion = "1.21.8" },
                 new LoaderVersionOption { Version = "0.30.1", IsStable = false, MinecraftVersion = "1.21.8" }
+            ];
+            Loader.NeoForgeLoaderVersions =
+            [
+                new LoaderVersionOption { Version = "21.8.57", IsStable = true, MinecraftVersion = "1.21.8" },
+                new LoaderVersionOption { Version = "21.8.47", IsStable = true, MinecraftVersion = "1.21.8" },
+                new LoaderVersionOption { Version = "21.8.0-beta", IsStable = false, MinecraftVersion = "1.21.8" }
             ];
             ViewModel = new InstallPageViewModel(
                 Install,

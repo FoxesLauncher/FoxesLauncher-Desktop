@@ -122,13 +122,47 @@ public sealed class InstallRequestValidatorTests
         {
             GameDirectory = Path.Combine(Path.GetTempPath(), ".minecraft"),
             MinecraftVersion = "1.21.8",
-            Loader = GameLoaderKind.NeoForge,
-            LoaderVersion = "21.8.47"
+            Loader = GameLoaderKind.OptiFine,
+            LoaderVersion = "1.8"
         };
 
         var errors = InstallRequestValidator.Validate(request);
 
-        Assert.Contains(errors, error => error.Contains("Quilt", StringComparison.Ordinal));
+        Assert.Contains(errors, error => error.Contains("NeoForge", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ValidateLoader_WithNeoForgeRequest_HasNoErrorsAndUsesFixedInstallerVersionName()
+    {
+        var request = new LoaderInstallRequest
+        {
+            GameDirectory = Path.Combine(Path.GetTempPath(), ".minecraft"),
+            MinecraftVersion = "1.21.8",
+            Loader = GameLoaderKind.NeoForge,
+            LoaderVersion = "21.8.57"
+        };
+
+        Assert.Empty(InstallRequestValidator.Validate(request));
+        Assert.Equal("neoforge-21.8.57", request.DefaultVersionId);
+        Assert.Equal("neoforge-21.8.57", request.ResolveVersionId());
+    }
+
+    [Fact]
+    public void ValidateLoader_WithNeoForgeCustomVersionId_ReturnsError()
+    {
+        var request = new LoaderInstallRequest
+        {
+            GameDirectory = Path.Combine(Path.GetTempPath(), ".minecraft"),
+            MinecraftVersion = "1.21.8",
+            Loader = GameLoaderKind.NeoForge,
+            LoaderVersion = "21.8.57",
+            VersionId = "MyNeoForge"
+        };
+
+        var errors = InstallRequestValidator.Validate(request);
+
+        Assert.Contains(errors, error => error.Contains("固定的版本名", StringComparison.Ordinal));
+        Assert.Contains(errors, error => error.Contains("NeoForge", StringComparison.Ordinal));
     }
 
     [Fact]

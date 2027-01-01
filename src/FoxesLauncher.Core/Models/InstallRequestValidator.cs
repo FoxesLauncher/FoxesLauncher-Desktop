@@ -31,14 +31,15 @@ public static class InstallRequestValidator
         if (!IsSafeVersionId(request.LoaderVersion))
             errors.Add("加载器版本包含无效字符。");
 
-        if (request.Loader is not (GameLoaderKind.Fabric or GameLoaderKind.Quilt or GameLoaderKind.Forge))
-            errors.Add("当前只支持安装 Fabric、Quilt 或 Forge 加载器。");
+        if (request.Loader is not (GameLoaderKind.Fabric or GameLoaderKind.Quilt or GameLoaderKind.Forge or GameLoaderKind.NeoForge))
+            errors.Add("当前只支持安装 Fabric、Quilt、Forge 或 NeoForge 加载器。");
 
-        if (request.Loader == GameLoaderKind.Forge &&
+        if (request.Loader is GameLoaderKind.Forge or GameLoaderKind.NeoForge &&
             !string.IsNullOrWhiteSpace(request.VersionId) &&
             !string.Equals(request.VersionId.Trim(), request.DefaultVersionId, StringComparison.OrdinalIgnoreCase))
         {
-            errors.Add($"Forge 官方安装器使用固定的版本名“{request.DefaultVersionId}”，不能自定义版本 ID。");
+            var loaderName = request.Loader == GameLoaderKind.Forge ? "Forge" : "NeoForge";
+            errors.Add($"{loaderName} 官方安装器使用固定的版本名“{request.DefaultVersionId}”，不能自定义版本 ID。");
         }
 
         if (!IsSafeVersionId(request.ResolveVersionId()))

@@ -35,6 +35,8 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     private bool _suppressForgeReload;
     private int _quiltLoaderRequestId;
     private bool _suppressQuiltReload;
+    private int _neoForgeLoaderRequestId;
+    private bool _suppressNeoForgeReload;
 
     public InstallPageViewModel(
         IGameInstallService installService,
@@ -67,14 +69,20 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
 
     public ObservableCollection<LoaderVersionOptionViewModel> QuiltLoaderVersions { get; } = [];
 
+    public ObservableCollection<VersionOptionViewModel> NeoForgeBaseVersions { get; } = [];
+
+    public ObservableCollection<LoaderVersionOptionViewModel> NeoForgeLoaderVersions { get; } = [];
+
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallQuiltCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallNeoForgeCommand))]
     [NotifyPropertyChangedFor(nameof(ShowFabricNoBaseHint))]
     [NotifyPropertyChangedFor(nameof(ShowForgeNoBaseHint))]
     [NotifyPropertyChangedFor(nameof(ShowQuiltNoBaseHint))]
+    [NotifyPropertyChangedFor(nameof(ShowNeoForgeNoBaseHint))]
     public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
@@ -82,6 +90,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallQuiltCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallNeoForgeCommand))]
     [NotifyPropertyChangedFor(nameof(InstallButtonText))]
     public partial bool IsInstalling { get; set; }
 
@@ -101,10 +110,16 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     public partial bool IsInstallingQuilt { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(InstallNeoForgeButtonText))]
+    [NotifyPropertyChangedFor(nameof(InstallButtonText))]
+    public partial bool IsInstallingNeoForge { get; set; }
+
+    [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallQuiltCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallNeoForgeCommand))]
     public partial bool IsGameDirectoryValid { get; set; }
 
     [ObservableProperty]
@@ -147,6 +162,17 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     public partial LoaderVersionOptionViewModel? SelectedQuiltLoaderVersion { get; set; }
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(InstallNeoForgeCommand))]
+    [NotifyPropertyChangedFor(nameof(NeoForgeTargetLabel))]
+    public partial VersionOptionViewModel? SelectedNeoForgeBaseVersion { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(InstallNeoForgeCommand))]
+    [NotifyPropertyChangedFor(nameof(NeoForgeTargetLabel))]
+    [NotifyPropertyChangedFor(nameof(InstallNeoForgeButtonText))]
+    public partial LoaderVersionOptionViewModel? SelectedNeoForgeLoaderVersion { get; set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowFabricNoBaseHint))]
     public partial bool HasFabricBaseVersions { get; set; }
 
@@ -159,6 +185,10 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     public partial bool HasQuiltBaseVersions { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowNeoForgeNoBaseHint))]
+    public partial bool HasNeoForgeBaseVersions { get; set; }
+
+    [ObservableProperty]
     public partial bool IsLoadingFabricLoaders { get; set; }
 
     [ObservableProperty]
@@ -166,6 +196,15 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
 
     [ObservableProperty]
     public partial bool IsLoadingQuiltLoaders { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoadingNeoForgeLoaders { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasNeoForgeLoaderHint { get; set; }
+
+    [ObservableProperty]
+    public partial string NeoForgeLoaderHint { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial bool HasQuiltLoaderHint { get; set; }
@@ -244,6 +283,8 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
 
     public bool ShowQuiltNoBaseHint => !HasQuiltBaseVersions && !IsLoading;
 
+    public bool ShowNeoForgeNoBaseHint => !HasNeoForgeBaseVersions && !IsLoading;
+
     public string SelectedVersionSummary => SelectedVersion is null
         ? "请选择一个要安装的版本。"
         : SelectedVersion.IsInstalled
@@ -252,7 +293,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
 
     public string InstallButtonText => SelectedVersion is { IsInstalled: true }
         ? "已安装"
-        : IsInstalling && !IsInstallingFabric && !IsInstallingForge && !IsInstallingQuilt
+        : IsInstalling && !IsInstallingFabric && !IsInstallingForge && !IsInstallingQuilt && !IsInstallingNeoForge
             ? "正在安装…"
             : "安装所选版本";
 
@@ -261,6 +302,8 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     public string InstallForgeButtonText => IsInstallingForge ? "正在安装…" : "安装 Forge";
 
     public string InstallQuiltButtonText => IsInstallingQuilt ? "正在安装…" : "安装 Quilt";
+
+    public string InstallNeoForgeButtonText => IsInstallingNeoForge ? "正在安装…" : "安装 NeoForge";
 
     public string ForgeTargetLabel
     {
@@ -292,6 +335,17 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
                 return "请选择要安装的原版版本与 Quilt 版本。";
 
             return $"将创建版本：{SelectedQuiltBaseVersion.Id}-quilt-{SelectedQuiltLoaderVersion.Version}";
+        }
+    }
+
+    public string NeoForgeTargetLabel
+    {
+        get
+        {
+            if (SelectedNeoForgeBaseVersion is null || SelectedNeoForgeLoaderVersion is null)
+                return "请选择要安装的原版版本与 NeoForge 版本。";
+
+            return $"将创建版本：neoforge-{SelectedNeoForgeLoaderVersion.Version}（由 NeoForge 官方安装器创建）";
         }
     }
 
@@ -342,6 +396,13 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         SelectedQuiltBaseVersion is { IsBroken: false } &&
         SelectedQuiltLoaderVersion is not null;
 
+    private bool CanInstallNeoForge() =>
+        !IsLoading &&
+        !IsInstalling &&
+        IsGameDirectoryValid &&
+        SelectedNeoForgeBaseVersion is { IsBroken: false } &&
+        SelectedNeoForgeLoaderVersion is not null;
+
     private async Task LoadAsync()
     {
         if (IsLoading || IsInstalling)
@@ -387,6 +448,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
             await LoadFabricLoadersAsync();
             await LoadQuiltLoadersAsync();
             await LoadForgeLoadersAsync();
+            await LoadNeoForgeLoadersAsync();
         }
         catch (Exception exception)
         {
@@ -425,32 +487,38 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         FabricBaseVersions.Clear();
         QuiltBaseVersions.Clear();
         ForgeBaseVersions.Clear();
+        NeoForgeBaseVersions.Clear();
         foreach (var version in bases)
         {
             FabricBaseVersions.Add(version);
             QuiltBaseVersions.Add(new VersionOptionViewModel(version.Version));
             ForgeBaseVersions.Add(new VersionOptionViewModel(version.Version));
+            NeoForgeBaseVersions.Add(new VersionOptionViewModel(version.Version));
         }
 
         HasFabricBaseVersions = bases.Count > 0;
         HasQuiltBaseVersions = bases.Count > 0;
         HasForgeBaseVersions = bases.Count > 0;
+        HasNeoForgeBaseVersions = bases.Count > 0;
 
         // 这里只更新选择；加载器列表由调用方显式刷新，避免属性变化触发重复请求。
         _suppressFabricReload = true;
         _suppressQuiltReload = true;
         _suppressForgeReload = true;
+        _suppressNeoForgeReload = true;
         try
         {
             SelectedFabricBaseVersion = FabricBaseVersions.FirstOrDefault(version => version.Id == previousBaseId) ?? FabricBaseVersions.FirstOrDefault();
             SelectedQuiltBaseVersion = QuiltBaseVersions.FirstOrDefault(version => version.Id == previousBaseId) ?? QuiltBaseVersions.FirstOrDefault();
             SelectedForgeBaseVersion = ForgeBaseVersions.FirstOrDefault(version => version.Id == previousBaseId) ?? ForgeBaseVersions.FirstOrDefault();
+            SelectedNeoForgeBaseVersion = NeoForgeBaseVersions.FirstOrDefault(version => version.Id == previousBaseId) ?? NeoForgeBaseVersions.FirstOrDefault();
         }
         finally
         {
             _suppressFabricReload = false;
             _suppressQuiltReload = false;
             _suppressForgeReload = false;
+            _suppressNeoForgeReload = false;
         }
     }
 
@@ -570,6 +638,64 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         }
     }
 
+    private async Task LoadNeoForgeLoadersAsync()
+    {
+        var baseVersion = SelectedNeoForgeBaseVersion;
+        var generation = ++_neoForgeLoaderRequestId;
+
+        NeoForgeLoaderVersions.Clear();
+        SelectedNeoForgeLoaderVersion = null;
+        HasNeoForgeLoaderHint = false;
+        NeoForgeLoaderHint = string.Empty;
+
+        if (baseVersion is null || baseVersion.IsBroken || !IsGameDirectoryValid)
+            return;
+
+        IsLoadingNeoForgeLoaders = true;
+        HasNeoForgeLoaderHint = true;
+        NeoForgeLoaderHint = "正在读取 NeoForge 版本…";
+
+        try
+        {
+            var options = await _loaderInstallService.GetLoaderVersionsAsync(baseVersion.Id, GameLoaderKind.NeoForge);
+            if (generation != _neoForgeLoaderRequestId)
+                return;
+
+            foreach (var option in options)
+                NeoForgeLoaderVersions.Add(new LoaderVersionOptionViewModel(option));
+
+            if (NeoForgeLoaderVersions.Count == 0)
+            {
+                HasNeoForgeLoaderHint = true;
+                NeoForgeLoaderHint = $"Minecraft {baseVersion.Id} 没有可用的 NeoForge 版本。";
+                return;
+            }
+
+            SelectedNeoForgeLoaderVersion = NeoForgeLoaderVersions.FirstOrDefault(option => option.Option.IsStable)
+                                             ?? NeoForgeLoaderVersions[0];
+            HasNeoForgeLoaderHint = true;
+            NeoForgeLoaderHint = $"共 {NeoForgeLoaderVersions.Count} 个 NeoForge 版本（默认选择最新稳定版）。";
+        }
+        catch (Exception exception)
+        {
+            if (generation != _neoForgeLoaderRequestId)
+                return;
+
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogWarning(
+                "获取 NeoForge 版本失败：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                safeError);
+            HasNeoForgeLoaderHint = true;
+            NeoForgeLoaderHint = "获取 NeoForge 版本失败：" + safeError;
+        }
+        finally
+        {
+            if (generation == _neoForgeLoaderRequestId)
+                IsLoadingNeoForgeLoaders = false;
+        }
+    }
+
     private async Task RefreshInstalledAndLoadersAsync(string? preferBaseId)
     {
         if (!IsGameDirectoryValid)
@@ -582,6 +708,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
             await LoadFabricLoadersAsync();
             await LoadQuiltLoadersAsync();
             await LoadForgeLoadersAsync();
+            await LoadNeoForgeLoadersAsync();
         }
         catch (Exception exception)
         {
@@ -743,7 +870,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
             // 刷新已安装版本，让新装的原版立即出现在 Fabric “原版版本”下拉框中。
             await RefreshInstalledAndLoadersAsync(selected.Id);
             SetStatus(
-                $"已安装 {selected.Id}：新增 {result.DownloadedFiles} 个文件，跳过 {result.SkippedFiles} 个已有文件。可回到首页启动，也可以继续为它安装 Fabric、Quilt 或 Forge。",
+                $"已安装 {selected.Id}：新增 {result.DownloadedFiles} 个文件，跳过 {result.SkippedFiles} 个已有文件。可回到首页启动，也可以继续为它安装 Fabric、Quilt、Forge 或 NeoForge。",
                 InstallStatusTone.Success);
             _logger.LogInformation(
                 "已安装版本 {VersionId}：新增 {DownloadedFiles} 个文件，跳过 {SkippedFiles} 个文件",
@@ -1113,6 +1240,120 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         }
     }
 
+    [RelayCommand(CanExecute = nameof(CanInstallNeoForge))]
+    private async Task InstallNeoForgeAsync()
+    {
+        var baseVersion = SelectedNeoForgeBaseVersion;
+        var loaderVersion = SelectedNeoForgeLoaderVersion;
+        if (baseVersion is null || loaderVersion is null || IsInstalling || !IsGameDirectoryValid)
+            return;
+
+        IsInstalling = true;
+        IsInstallingNeoForge = true;
+        ShowInstallProgress = true;
+        InstallProgressPercent = 0;
+        InstallProgressMessage = "正在准备安装 NeoForge…";
+        HasStatus = false;
+        StatusMessage = string.Empty;
+
+        int installSessionId;
+        lock (_progressGate)
+        {
+            installSessionId = ++_installSessionId;
+            _acceptInstallProgress = true;
+        }
+
+        var progress = new Progress<InstallProgress>(entry =>
+        {
+            lock (_progressGate)
+            {
+                if (installSessionId != _installSessionId || !_acceptInstallProgress || !IsInstalling)
+                    return;
+
+                InstallProgressPercent = Math.Clamp(entry.Fraction * 100, 0, 100);
+                InstallProgressMessage = entry.Message;
+            }
+        });
+
+        try
+        {
+            var result = await _loaderInstallService.InstallLoaderAsync(
+                new LoaderInstallRequest
+                {
+                    GameDirectory = _settings.GameDirectory,
+                    MinecraftVersion = baseVersion.Id,
+                    Loader = GameLoaderKind.NeoForge,
+                    LoaderVersion = loaderVersion.Version,
+                    JavaExecutablePath = _settings.JavaExecutablePath,
+                    DownloadSource = _settings.DownloadSource
+                },
+                progress);
+            lock (_progressGate)
+            {
+                _acceptInstallProgress = false;
+            }
+
+            if (!result.Succeeded)
+            {
+                InstallProgressMessage = "安装未完成";
+                SetStatus("安装 NeoForge 失败：" + (result.ErrorMessage ?? "未知错误。"), InstallStatusTone.Error);
+                _logger.LogWarning(
+                    "安装 NeoForge {LoaderVersion}（Minecraft {MinecraftVersion}）失败：{ErrorMessage}",
+                    loaderVersion.Version,
+                    baseVersion.Id,
+                    SensitiveDataRedactor.RedactAndTruncate(result.ErrorMessage ?? string.Empty, 300));
+                return;
+            }
+
+            InstallProgressPercent = 100;
+            InstallProgressMessage = "NeoForge 安装完成";
+            var installedId = string.IsNullOrWhiteSpace(result.VersionId)
+                ? $"neoforge-{loaderVersion.Version}"
+                : result.VersionId;
+            _installedVersionIds.Add(installedId);
+            ApplyFilter();
+            SetStatus(
+                $"已安装 NeoForge {loaderVersion.Version}（版本 {installedId}）：新增 {result.DownloadedFiles} 个文件，跳过 {result.SkippedFiles} 个已有文件。可回到首页启动。",
+                InstallStatusTone.Success);
+            _logger.LogInformation(
+                "已安装 NeoForge {LoaderVersion}（{VersionId}）：新增 {DownloadedFiles} 个文件，跳过 {SkippedFiles} 个文件",
+                loaderVersion.Version,
+                installedId,
+                result.DownloadedFiles,
+                result.SkippedFiles);
+        }
+        catch (OperationCanceledException)
+        {
+            InstallProgressMessage = "安装已取消";
+            SetStatus("安装 NeoForge 已取消。", InstallStatusTone.Error);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(
+                "安装 NeoForge 时出现未处理的异常：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                safeError);
+            InstallProgressMessage = "安装未完成";
+            SetStatus("安装 NeoForge 失败：" + safeError, InstallStatusTone.Error);
+        }
+        finally
+        {
+            lock (_progressGate)
+            {
+                _acceptInstallProgress = false;
+            }
+
+            IsInstallingNeoForge = false;
+            IsInstalling = false;
+            InstallCommand.NotifyCanExecuteChanged();
+            InstallFabricCommand.NotifyCanExecuteChanged();
+            InstallForgeCommand.NotifyCanExecuteChanged();
+            InstallQuiltCommand.NotifyCanExecuteChanged();
+            InstallNeoForgeCommand.NotifyCanExecuteChanged();
+        }
+    }
+
     partial void OnSelectedFabricBaseVersionChanged(VersionOptionViewModel? value)
     {
         if (!_suppressFabricReload && !IsLoading)
@@ -1129,6 +1370,12 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     {
         if (!_suppressForgeReload && !IsLoading)
             _ = LoadForgeLoadersAsync();
+    }
+
+    partial void OnSelectedNeoForgeBaseVersionChanged(VersionOptionViewModel? value)
+    {
+        if (!_suppressNeoForgeReload && !IsLoading)
+            _ = LoadNeoForgeLoadersAsync();
     }
 
     partial void OnFilterTextChanged(string value)
