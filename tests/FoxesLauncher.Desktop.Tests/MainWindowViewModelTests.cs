@@ -37,6 +37,7 @@ public sealed class MainWindowViewModelTests
             launcher,
             install,
             new FakeGameInstanceService(),
+            new FakeModCatalogService(),
             new FakeExternalShell(),
             java,
             settings,

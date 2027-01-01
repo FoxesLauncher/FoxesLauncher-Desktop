@@ -1647,6 +1647,292 @@ public sealed class HomePageViewModelTests
         Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
     }
 
+    private static ModProjectSummary ModrinthProject(
+        string id = "AANobbMI",
+        string title = "Sodium",
+        long downloads = 272930085,
+        string author = "jellysquid3") => new()
+    {
+        ProjectId = id,
+        Slug = title.ToLowerInvariant(),
+        Title = title,
+        Description = "Modern rendering engine for Minecraft",
+        Author = author,
+        Downloads = downloads
+    };
+
+    private static async Task<HomeContext> OpenFabricModsPanelAsync(bool populateSearch = true)
+    {
+        var context = new HomeContext();
+        context.Launcher.Versions =
+        [
+            TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+        ];
+        context.Java.Runtimes.Add(TestData.Java(21));
+        if (populateSearch)
+            context.ModCatalog.SearchResults = [ModrinthProject()];
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+        return context;
+    }
+
+    [Fact]
+    public async Task ModrinthSection_ForVanillaVersion_ShowsUnsupportedHintAndDisablesSearch()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+
+        Assert.True(context.ViewModel.IsModsPanelOpen);
+        Assert.False(context.ViewModel.IsModrinthSupported);
+        Assert.True(context.ViewModel.IsModrinthUnsupported);
+        Assert.Contains("Fabric / Quilt / Forge / NeoForge", context.ViewModel.ModrinthLoaderHint, StringComparison.Ordinal);
+        Assert.Equal(string.Empty, context.ViewModel.ModrinthFilterHint);
+        Assert.False(context.ViewModel.SearchModrinthCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ModrinthSection_ForFabricVersion_ShowsFilterAndAllowsSearch()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+
+        Assert.True(context.ViewModel.IsModrinthSupported);
+        Assert.False(context.ViewModel.IsModrinthUnsupported);
+        Assert.Equal(string.Empty, context.ViewModel.ModrinthLoaderHint);
+        Assert.Contains("Fabric", context.ViewModel.ModrinthFilterHint, StringComparison.Ordinal);
+        Assert.Contains("Minecraft 1.21.8", context.ViewModel.ModrinthFilterHint, StringComparison.Ordinal);
+        Assert.Contains("versions/1.21.8-fabric-0.20.1/mods", context.ViewModel.ModrinthFilterHint, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.SearchModrinthCommand.CanExecute(null));
+        Assert.Equal("搜索", context.ViewModel.ModrinthSearchButtonText);
+    }
+
+    [Fact]
+    public async Task SearchModrinthCommand_PopulatesResultsAndUsesInstanceFilters()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.SearchResults =
+        [
+            ModrinthProject(),
+            ModrinthProject(id: "gvQqBUqZ", title: "Lithium", downloads: 140000000, author: "jellysquid3")
+        ];
+        context.ViewModel.ModrinthSearchText = "  sodium  ";
+
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.SearchCount);
+        Assert.Equal("sodium", context.ModCatalog.LastSearchQuery);
+        Assert.Equal("1.21.8", context.ModCatalog.LastSearchMinecraftVersion);
+        Assert.Equal(GameLoaderKind.Fabric, context.ModCatalog.LastSearchLoader);
+        Assert.Equal(8, context.ModCatalog.LastSearchLimit);
+        Assert.Equal(2, context.ViewModel.ModrinthResults.Count);
+        Assert.Equal("Sodium", context.ViewModel.ModrinthResults[0].Title);
+        Assert.Equal("Modern rendering engine for Minecraft", context.ViewModel.ModrinthResults[0].Description);
+        Assert.Contains("作者 jellysquid3", context.ViewModel.ModrinthResults[0].MetaLabel, StringComparison.Ordinal);
+        Assert.Contains("272,930,085 次下载", context.ViewModel.ModrinthResults[0].MetaLabel, StringComparison.Ordinal);
+        Assert.Equal("安装最新版", context.ViewModel.ModrinthResults[0].InstallButtonText);
+        Assert.True(context.ViewModel.ModrinthResults[0].InstallCommand.CanExecute(null));
+        Assert.True(context.ViewModel.HasModrinthResults);
+        Assert.False(context.ViewModel.ShowModrinthEmptyHint);
+        Assert.False(context.ViewModel.HasModrinthSearchError);
+        Assert.False(context.ViewModel.IsSearchingModrinth);
+        Assert.False(context.ViewModel.HasModrinthMessage);
+        Assert.Equal("搜索", context.ViewModel.ModrinthSearchButtonText);
+    }
+
+    [Fact]
+    public async Task SearchModrinthCommand_WithBlankQuery_ShowsMessageWithoutRequest()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "   ";
+
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.ModCatalog.SearchCount);
+        Assert.True(context.ViewModel.HasModrinthMessage);
+        Assert.True(context.ViewModel.ModrinthMessageIsError);
+        Assert.Contains("请输入要搜索的 mod", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Empty(context.ViewModel.ModrinthResults);
+        Assert.False(context.ViewModel.HasModrinthResults);
+    }
+
+    [Fact]
+    public async Task SearchModrinthCommand_WhenNoResults_ShowsEmptyHint()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ViewModel.ModrinthSearchText = "no-such-mod";
+
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.SearchCount);
+        Assert.True(context.ViewModel.HasSearchedModrinth);
+        Assert.False(context.ViewModel.HasModrinthResults);
+        Assert.True(context.ViewModel.ShowModrinthEmptyHint);
+        Assert.False(context.ViewModel.HasModrinthSearchError);
+        Assert.False(context.ViewModel.IsSearchingModrinth);
+        Assert.Empty(context.ViewModel.ModrinthResults);
+    }
+
+    [Fact]
+    public async Task SearchModrinthCommand_WhenServiceThrows_ShowsErrorAndHidesEmptyHint()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.SearchException = new InvalidOperationException("搜索 Modrinth 超时，请检查网络后重试。");
+        context.ViewModel.ModrinthSearchText = "sodium";
+
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.SearchCount);
+        Assert.True(context.ViewModel.HasModrinthSearchError);
+        Assert.Contains("搜索 Modrinth 超时", context.ViewModel.ModrinthSearchError, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.HasModrinthResults);
+        Assert.False(context.ViewModel.ShowModrinthEmptyHint);
+        Assert.False(context.ViewModel.IsSearchingModrinth);
+        Assert.Empty(context.ViewModel.ModrinthResults);
+    }
+
+    [Fact]
+    public async Task InstallModrinthProjectCommand_InstallsAndRefreshesMods()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        Assert.Single(context.ViewModel.ModrinthResults);
+        const string fileName = "sodium-fabric-0.7.3+mc1.21.8.jar";
+        context.ModCatalog.InstallHandler = _ =>
+        {
+            context.InstanceService.Mods =
+            [
+                new ModFileInfo { FileName = fileName, DisplayName = "sodium-fabric-0.7.3+mc1.21.8", IsEnabled = true, SizeBytes = 1621285 }
+            ];
+            context.InstanceService.ModCount = 1;
+            return Task.FromResult(ModInstallResult.Success(fileName, "mc1.21.8-0.7.3-fabric", "release", 1621285));
+        };
+        var item = context.ViewModel.ModrinthResults[0];
+
+        await item.InstallCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.InstallCount);
+        var request = context.ModCatalog.LastInstallRequest;
+        Assert.NotNull(request);
+        Assert.Equal(context.Settings.Settings.GameDirectory, request!.GameDirectory);
+        Assert.Equal("1.21.8-fabric-0.20.1", request.VersionId);
+        Assert.Equal("1.21.8", request.MinecraftVersion);
+        Assert.Equal(GameLoaderKind.Fabric, request.Loader);
+        Assert.Equal("AANobbMI", request.ProjectId);
+        Assert.Equal("Sodium", request.ProjectTitle);
+        Assert.True(item.IsInstalled);
+        Assert.False(item.IsInstalling);
+        Assert.Equal("已安装", item.InstallButtonText);
+        Assert.False(item.InstallCommand.CanExecute(null));
+        Assert.False(context.ViewModel.IsInstallingModrinthMod);
+        Assert.True(context.ViewModel.HasModrinthMessage);
+        Assert.False(context.ViewModel.ModrinthMessageIsError);
+        Assert.Contains("已安装 Sodium mc1.21.8-0.7.3-fabric", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains(fileName, context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains("不会自动安装依赖 mod", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.HasMods);
+        Assert.Equal("共 1 个 mod：1 个已启用，0 个已禁用。", context.ViewModel.ModsPanelSummary);
+        Assert.Equal("mods：1 个", context.ViewModel.SelectedVersionModsLabel);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("已安装 mod：Sodium", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已从 Modrinth 安装 mod：Sodium", StringComparison.Ordinal));
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("1621285 字节", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task InstallModrinthProjectCommand_WhenFails_ShowsErrorAndAllowsRetry()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        context.ModCatalog.InstallHandler = _ => Task.FromResult(
+            ModInstallResult.Failure("下载的 mod 文件 SHA1 校验失败，已取消安装并删除临时文件。"));
+        var item = context.ViewModel.ModrinthResults[0];
+
+        await item.InstallCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.InstallCount);
+        Assert.False(item.IsInstalled);
+        Assert.False(item.IsInstalling);
+        Assert.Equal("安装最新版", item.InstallButtonText);
+        Assert.True(item.InstallCommand.CanExecute(null));
+        Assert.True(context.ViewModel.HasModrinthMessage);
+        Assert.True(context.ViewModel.ModrinthMessageIsError);
+        Assert.Contains("安装 Sodium 失败", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains("SHA1 校验失败", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("安装 Modrinth mod 失败", StringComparison.Ordinal));
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.False(context.ViewModel.HasMods);
+        Assert.False(context.ViewModel.IsInstallingModrinthMod);
+    }
+
+    [Fact]
+    public async Task InstallModrinthProjectCommand_WhenAlreadyInstalled_ShowsSkippedMessage()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        const string fileName = "sodium-fabric-0.7.3+mc1.21.8.jar";
+        context.ModCatalog.InstallHandler = _ => Task.FromResult(
+            ModInstallResult.Success(fileName, "mc1.21.8-0.7.3-fabric", "release", 0, alreadyInstalled: true));
+        var item = context.ViewModel.ModrinthResults[0];
+
+        await item.InstallCommand.ExecuteAsync(null);
+
+        Assert.True(item.IsInstalled);
+        Assert.True(context.ViewModel.HasModrinthMessage);
+        Assert.False(context.ViewModel.ModrinthMessageIsError);
+        Assert.Contains("已存在相同文件", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains("未重复下载", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("跳过下载", StringComparison.Ordinal));
+        Assert.True(context.ViewModel.StatusIsSuccess);
+    }
+
+    [Fact]
+    public async Task InstallModrinthProjectCommand_WhenGameRunning_IsRefused()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        var item = context.ViewModel.ModrinthResults[0];
+        context.ViewModel.IsGameRunning = true;
+
+        await item.InstallCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.ModCatalog.InstallCount);
+        Assert.False(item.IsInstalled);
+        Assert.False(context.ViewModel.IsInstallingModrinthMod);
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("暂不能安装 mod", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SwitchingVersion_ClosesModsPanelAndClearsModrinthState()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        Assert.Single(context.ViewModel.ModrinthResults);
+        Assert.True(context.ViewModel.HasSearchedModrinth);
+        var vanilla = TestData.Version("1.20.1");
+        context.ViewModel.Versions.Add(new VersionOptionViewModel(vanilla));
+
+        context.ViewModel.SelectedVersion = context.ViewModel.Versions.Single(version => version.Id == "1.20.1");
+
+        Assert.False(context.ViewModel.IsModsPanelOpen);
+        Assert.Empty(context.ViewModel.ModrinthResults);
+        Assert.False(context.ViewModel.HasModrinthResults);
+        Assert.False(context.ViewModel.HasSearchedModrinth);
+        Assert.False(context.ViewModel.HasModrinthMessage);
+        Assert.Equal(string.Empty, context.ViewModel.ModrinthSearchText);
+        Assert.Equal(string.Empty, context.ViewModel.ModrinthSearchError);
+        Assert.False(context.ViewModel.IsSearchingModrinth);
+        Assert.False(context.ViewModel.IsModrinthSupported);
+        Assert.False(context.ViewModel.SearchModrinthCommand.CanExecute(null));
+    }
+
     private sealed class HomeContext : IDisposable
     {
         private readonly ScopedSynchronizationContext _syncContext = new();
@@ -1658,6 +1944,7 @@ public sealed class HomePageViewModelTests
                 Launcher,
                 InstallService,
                 InstanceService,
+                ModCatalog,
                 Shell,
                 Java,
                 Settings,
@@ -1673,6 +1960,8 @@ public sealed class HomePageViewModelTests
         public FakeGameInstallService InstallService { get; } = new();
 
         public FakeGameInstanceService InstanceService { get; } = new();
+
+        public FakeModCatalogService ModCatalog { get; } = new();
 
         public FakeExternalShell Shell { get; } = new();
 

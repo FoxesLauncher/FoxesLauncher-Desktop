@@ -21,6 +21,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private readonly IGameLauncher _launcher;
     private readonly IGameInstallService _installService;
     private readonly IGameInstanceService _instanceService;
+    private readonly IModCatalogService _modCatalogService;
     private readonly IExternalShell _externalShell;
     private readonly IJavaRuntimeProvider _javaRuntimeProvider;
     private readonly ISettingsService _settingsService;
@@ -39,11 +40,13 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private bool _acceptRepairProgress;
     private int _modsRequestId;
     private readonly Dictionary<string, VersionLaunchOptions> _versionLaunchOptions = new(StringComparer.OrdinalIgnoreCase);
+    private int _modrinthSearchRequestId;
 
     public HomePageViewModel(
         IGameLauncher launcher,
         IGameInstallService installService,
         IGameInstanceService instanceService,
+        IModCatalogService modCatalogService,
         IExternalShell externalShell,
         IJavaRuntimeProvider javaRuntimeProvider,
         ISettingsService settingsService,
@@ -55,6 +58,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         _launcher = launcher;
         _installService = installService;
         _instanceService = instanceService;
+        _modCatalogService = modCatalogService;
         _externalShell = externalShell;
         _javaRuntimeProvider = javaRuntimeProvider;
         _settingsService = settingsService;
@@ -164,6 +168,12 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(ToggleVersionLaunchPanelCommand))]
     [NotifyCanExecuteChangedFor(nameof(SaveVersionLaunchOptionsCommand))]
     [NotifyCanExecuteChangedFor(nameof(ClearVersionLaunchOverrideCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SearchModrinthCommand))]
+    [NotifyPropertyChangedFor(nameof(IsModrinthSupported))]
+    [NotifyPropertyChangedFor(nameof(IsModrinthUnsupported))]
+    [NotifyPropertyChangedFor(nameof(ModrinthLoaderHint))]
+    [NotifyPropertyChangedFor(nameof(ModrinthFilterHint))]
+    [NotifyPropertyChangedFor(nameof(ShowModrinthEmptyHint))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionMeta))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionStorageLabel))]
     public partial VersionOptionViewModel? SelectedVersion { get; set; }
@@ -248,6 +258,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyPropertyChangedFor(nameof(ModsPanelButtonText))]
     [NotifyPropertyChangedFor(nameof(ShowNoModsHint))]
     [NotifyCanExecuteChangedFor(nameof(ToggleModsPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SearchModrinthCommand))]
     public partial bool IsModsPanelOpen { get; set; }
 
     [ObservableProperty]
@@ -266,6 +277,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowNoModsHint))]
+    [NotifyCanExecuteChangedFor(nameof(SearchModrinthCommand))]
     public partial bool IsLoadingMods { get; set; }
 
     public string ModsPanelButtonText => IsModsPanelOpen ? "收起 mod 列表" : "管理 mod";
@@ -274,6 +286,64 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     /// <summary>预检有可补全错误且开启了启动前自动补全时，在预检卡片中提示会先补全再启动。</summary>
     public bool ShowAutoRepairHint => _settings.AutoRepairBeforeLaunch && PreflightHasErrors && PreflightCanRepair;
+
+    // ── Modrinth 搜索与安装（首页 Mod 管理面板内） ──
+
+    public ObservableCollection<ModrinthProjectViewModel> ModrinthResults { get; } = [];
+
+    [ObservableProperty]
+    public partial string ModrinthSearchText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SearchModrinthCommand))]
+    [NotifyPropertyChangedFor(nameof(ModrinthSearchButtonText))]
+    [NotifyPropertyChangedFor(nameof(ShowModrinthEmptyHint))]
+    public partial bool IsSearchingModrinth { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SearchModrinthCommand))]
+    public partial bool IsInstallingModrinthMod { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowModrinthEmptyHint))]
+    public partial bool HasSearchedModrinth { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowModrinthEmptyHint))]
+    public partial bool HasModrinthResults { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowModrinthEmptyHint))]
+    public partial bool HasModrinthSearchError { get; set; }
+
+    [ObservableProperty]
+    public partial string ModrinthSearchError { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string ModrinthMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasModrinthMessage { get; set; }
+
+    [ObservableProperty]
+    public partial bool ModrinthMessageIsError { get; set; }
+
+    /// <summary>当前版本是否为支持 Modrinth 的加载器实例（Fabric / Quilt / Forge / NeoForge）。</summary>
+    public bool IsModrinthSupported => SelectedVersion is { IsBroken: false } selected && IsSupportedModrinthLoader(selected.Version.Loader);
+
+    public bool IsModrinthUnsupported => !IsModrinthSupported;
+
+    public string ModrinthLoaderHint => IsModrinthSupported
+        ? string.Empty
+        : "当前版本未识别到受支持的 mod 加载器（Fabric / Quilt / Forge / NeoForge）；原版或其它加载器实例无法按加载器筛选并安装 Modrinth mod。";
+
+    public string ModrinthFilterHint => SelectedVersion is { IsBroken: false } selected && IsSupportedModrinthLoader(selected.Version.Loader)
+        ? $"筛选条件：{selected.LoaderLabel} · Minecraft {selected.Version.MinecraftVersion}；安装到 versions/{selected.Id}/mods；不会自动安装依赖 mod，也不会覆盖同名文件。"
+        : string.Empty;
+
+    public string ModrinthSearchButtonText => IsSearchingModrinth ? "搜索中…" : "搜索";
+
+    public bool ShowModrinthEmptyHint => HasSearchedModrinth && !IsSearchingModrinth && !HasModrinthSearchError && !HasModrinthResults && IsModrinthSupported;
 
     public IReadOnlyList<GcModeOption> GcModeOptions { get; } = GcModeOption.CreateDefaults();
 
@@ -603,7 +673,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     private async Task ToggleModAsync(ModItemViewModel item)
     {
-        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || SelectedVersion is null || !_settingsValid)
+        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || SelectedVersion is null || !_settingsValid)
         {
             SetStatus("游戏运行中或正在处理其它操作，暂不能修改 mod。", HomeStatusTone.Warning);
             return;
@@ -648,7 +718,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     private async Task ConfirmDeleteModAsync(ModItemViewModel item)
     {
-        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || SelectedVersion is null || !_settingsValid)
+        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || SelectedVersion is null || !_settingsValid)
         {
             item.IsConfirmingDelete = false;
             SetStatus("游戏运行中或正在处理其它操作，暂不能删除 mod。", HomeStatusTone.Warning);
@@ -712,6 +782,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         IsLoadingMods = false;
         ClearMods();
         ClearModsError();
+        ResetModrinthSearchState();
     }
 
     private void ClearMods()
@@ -732,6 +803,194 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         ModsPanelError = string.Empty;
         HasModsPanelError = false;
     }
+
+    private static bool IsSupportedModrinthLoader(GameLoaderKind loader) =>
+        loader is GameLoaderKind.Fabric or GameLoaderKind.Quilt or GameLoaderKind.Forge or GameLoaderKind.NeoForge;
+
+    private bool CanSearchModrinth() =>
+        IsModsPanelOpen &&
+        IsModrinthSupported &&
+        !IsLoadingMods &&
+        !IsSearchingModrinth &&
+        !IsInstallingModrinthMod &&
+        _settingsValid &&
+        SelectedVersion is { IsBroken: false };
+
+    [RelayCommand(CanExecute = nameof(CanSearchModrinth))]
+    private async Task SearchModrinthAsync()
+    {
+        var version = SelectedVersion;
+        if (version is null || version.IsBroken || !IsModrinthSupported || IsSearchingModrinth || IsInstallingModrinthMod)
+            return;
+
+        var query = (ModrinthSearchText ?? string.Empty).Trim();
+        if (query.Length == 0)
+        {
+            SetModrinthMessage("请输入要搜索的 mod 名称或关键词（英文名通常更准确）。", isError: true);
+            return;
+        }
+
+        if (query.Length > 80)
+            query = query[..80];
+
+        var generation = ++_modrinthSearchRequestId;
+        IsSearchingModrinth = true;
+        HasModrinthSearchError = false;
+        ModrinthSearchError = string.Empty;
+        HasSearchedModrinth = false;
+        ModrinthResults.Clear();
+        HasModrinthResults = false;
+        ClearModrinthMessage();
+
+        try
+        {
+            var projects = await _modCatalogService.SearchModsAsync(
+                query,
+                version.Version.MinecraftVersion,
+                version.Version.Loader,
+                limit: 8);
+            if (generation != _modrinthSearchRequestId || !IsModsPanelOpen || SelectedVersion?.Id != version.Id)
+                return;
+
+            foreach (var project in projects)
+                ModrinthResults.Add(new ModrinthProjectViewModel(project, InstallModrinthProjectAsync));
+
+            HasModrinthResults = ModrinthResults.Count > 0;
+            HasSearchedModrinth = true;
+            _logger.LogInformation(
+                "Modrinth 搜索完成：{Query}，加载器 {Loader}，Minecraft {MinecraftVersion}，结果 {Count} 项",
+                query,
+                version.Version.Loader,
+                version.Version.MinecraftVersion,
+                ModrinthResults.Count);
+        }
+        catch (Exception exception)
+        {
+            if (generation != _modrinthSearchRequestId || !IsModsPanelOpen || SelectedVersion?.Id != version.Id)
+                return;
+
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300);
+            _logger.LogWarning("搜索 Modrinth 失败：{ExceptionType}: {ExceptionMessage}", exception.GetType().Name, safeError);
+            ModrinthSearchError = safeError.StartsWith("搜索 Modrinth", StringComparison.Ordinal)
+                ? safeError
+                : "搜索 Modrinth 失败：" + safeError;
+            HasModrinthSearchError = true;
+            HasSearchedModrinth = false;
+            HasModrinthResults = false;
+        }
+        finally
+        {
+            if (generation == _modrinthSearchRequestId)
+                IsSearchingModrinth = false;
+        }
+    }
+
+    private async Task InstallModrinthProjectAsync(ModrinthProjectViewModel item)
+    {
+        var version = SelectedVersion;
+        if (version is null || version.IsBroken || !IsModrinthSupported || !IsModsPanelOpen)
+            return;
+
+        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod)
+        {
+            SetStatus("游戏运行中或正在处理其它操作，暂不能安装 mod。", HomeStatusTone.Warning);
+            return;
+        }
+
+        if (item.IsInstalling || item.IsInstalled)
+            return;
+
+        item.IsInstalling = true;
+        IsInstallingModrinthMod = true;
+        ClearModrinthMessage();
+        try
+        {
+            var result = await _modCatalogService.InstallLatestAsync(new ModInstallRequest
+            {
+                GameDirectory = _settings.GameDirectory,
+                VersionId = version.Id,
+                MinecraftVersion = version.Version.MinecraftVersion,
+                Loader = version.Version.Loader,
+                ProjectId = item.ProjectId,
+                ProjectTitle = item.Title
+            });
+
+            if (SelectedVersion?.Id != version.Id || !IsModsPanelOpen)
+                return;
+
+            if (!result.Succeeded)
+            {
+                var message = result.ErrorMessage ?? "安装 mod 失败。";
+                SetModrinthMessage($"安装 {item.Title} 失败：{message}", isError: true);
+                AddLog($"安装 Modrinth mod 失败：{item.Title}：{message}", isError: true);
+                SetStatus("安装 mod 失败：" + message, HomeStatusTone.Error);
+                return;
+            }
+
+            item.IsInstalled = true;
+            var summary = result.AlreadyInstalled
+                ? $"mods 目录中已存在相同文件 {result.FileName}，未重复下载。"
+                : $"已安装 {item.Title} {result.VersionNumber}（{result.FileName}，{FormatModByteSize(result.BytesDownloaded)}）。";
+            SetModrinthMessage(summary + " 不会自动安装依赖 mod，请按 mod 说明另行安装依赖。", isError: false);
+            AddLog(result.AlreadyInstalled
+                ? $"Modrinth：{item.Title} 已存在相同文件 {result.FileName}，跳过下载。"
+                : $"已从 Modrinth 安装 mod：{item.Title} {result.VersionNumber}（{result.FileName}，{result.BytesDownloaded} 字节）。");
+            SetStatus(
+                result.AlreadyInstalled
+                    ? $"mod {item.Title} 已存在，未重复下载。"
+                    : $"已安装 mod：{item.Title} {result.VersionNumber}。",
+                HomeStatusTone.Success);
+            await ReloadModsAsync();
+            await RefreshModsCountAsync(version.Id);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(exception, "安装 Modrinth mod 时出现未处理的异常：{ProjectId}", item.ProjectId);
+            SetModrinthMessage($"安装 {item.Title} 失败：{safeError}", isError: true);
+            AddLog("安装 Modrinth mod 失败：" + safeError, isError: true);
+            SetStatus("安装 mod 失败：" + safeError, HomeStatusTone.Error);
+        }
+        finally
+        {
+            item.IsInstalling = false;
+            IsInstallingModrinthMod = false;
+        }
+    }
+
+    private void SetModrinthMessage(string message, bool isError)
+    {
+        ModrinthMessage = SensitiveDataRedactor.RedactAndTruncate(message, 400);
+        ModrinthMessageIsError = isError;
+        HasModrinthMessage = true;
+    }
+
+    private void ClearModrinthMessage()
+    {
+        ModrinthMessage = string.Empty;
+        ModrinthMessageIsError = false;
+        HasModrinthMessage = false;
+    }
+
+    private void ResetModrinthSearchState()
+    {
+        _modrinthSearchRequestId++;
+        ModrinthResults.Clear();
+        HasModrinthResults = false;
+        HasSearchedModrinth = false;
+        HasModrinthSearchError = false;
+        ModrinthSearchError = string.Empty;
+        IsSearchingModrinth = false;
+        ModrinthSearchText = string.Empty;
+        ClearModrinthMessage();
+    }
+
+    private static string FormatModByteSize(long bytes) => bytes switch
+    {
+        >= 1024 * 1024 => $"{bytes / 1024d / 1024d:F1} MB",
+        >= 1024 => $"{bytes / 1024d:F0} KB",
+        _ => $"{bytes} B"
+    };
 
     private bool CanEditVersionLaunchOptions() =>
         !IsLoading &&

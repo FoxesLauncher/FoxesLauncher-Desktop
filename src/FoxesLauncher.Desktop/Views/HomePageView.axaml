@@ -284,6 +284,62 @@
                      Text="这个版本的 mods 目录里还没有 mod。把 mod 的 .jar 放进 mods 目录（可点右上角「打开 mods 目录」），再重新打开此面板即可管理。" />
           <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding IsLoadingMods}"
                      Text="正在读取 mod 列表…" />
+
+          <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,2,0,0" />
+
+          <!-- Modrinth 搜索与安装 -->
+          <StackPanel Spacing="8">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="section-title" Text="从 Modrinth 安装 mod" />
+              <TextBlock Classes="helper" TextWrapping="Wrap"
+                         Text="按当前版本的加载器与 Minecraft 版本筛选 Modrinth 上的 mod，安装其最新兼容版本到 versions/&lt;版本名&gt;/mods。下载会校验 SHA1 与大小；不会自动安装依赖 mod，也不会覆盖已有同名文件。" />
+            </StackPanel>
+            <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding IsModrinthUnsupported}"
+                       Text="{Binding ModrinthLoaderHint}" />
+            <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding IsModrinthSupported}"
+                       Text="{Binding ModrinthFilterHint}" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding IsModrinthSupported}">
+              <TextBox Text="{Binding ModrinthSearchText, Mode=TwoWay}" MaxLength="80"
+                       PlaceholderText="搜索 mod，例如 sodium、lithium、ferritecore" />
+              <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
+                      Command="{Binding SearchModrinthCommand}" Padding="14,8">
+                <TextBlock Text="{Binding ModrinthSearchButtonText}" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="#FFFFFF" />
+              </Button>
+            </Grid>
+            <TextBlock Classes="status" Classes.error="{Binding HasModrinthSearchError}"
+                       Text="{Binding ModrinthSearchError}" IsVisible="{Binding HasModrinthSearchError}" />
+            <TextBlock Classes="helper" IsVisible="{Binding IsSearchingModrinth}" Text="正在搜索 Modrinth…" />
+            <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding ShowModrinthEmptyHint}"
+                       Text="没有找到与当前版本的加载器/游戏版本兼容的 mod。试试英文名称或关键词，并确认该 mod 声明支持当前加载器与 Minecraft 版本。" />
+            <ItemsControl ItemsSource="{Binding ModrinthResults}" IsVisible="{Binding HasModrinthResults}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ModrinthProjectViewModel">
+                  <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                          BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                      <StackPanel Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Description}" FontSize="10.5" LineHeight="15"
+                                   Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                        <TextBlock Text="{Binding MetaLabel}" FontSize="10"
+                                   Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
+                              Command="{Binding InstallCommand}" Padding="10,5" VerticalAlignment="Center"
+                              ToolTip.Tip="下载并安装该 mod 的最新兼容版本到当前实例的 mods 目录（校验 SHA1/大小；不覆盖同名文件）">
+                        <TextBlock Text="{Binding InstallButtonText}" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource AccentTextBrush}" />
+                      </Button>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock Classes="status" Classes.error="{Binding ModrinthMessageIsError}"
+                       Text="{Binding ModrinthMessage}" IsVisible="{Binding HasModrinthMessage}" />
+          </StackPanel>
         </StackPanel>
       </Border>
 

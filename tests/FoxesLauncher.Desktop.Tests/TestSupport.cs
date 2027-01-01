@@ -146,6 +146,56 @@ internal sealed class FakeVersionLaunchOptionsService : IVersionLaunchOptionsSer
     }
 }
 
+internal sealed class FakeModCatalogService : IModCatalogService
+{
+    public List<ModProjectSummary> SearchResults { get; set; } = [];
+
+    public Exception? SearchException { get; set; }
+
+    public int SearchCount { get; private set; }
+
+    public string? LastSearchQuery { get; private set; }
+
+    public string? LastSearchMinecraftVersion { get; private set; }
+
+    public GameLoaderKind? LastSearchLoader { get; private set; }
+
+    public int? LastSearchLimit { get; private set; }
+
+    public Func<ModInstallRequest, Task<ModInstallResult>>? InstallHandler { get; set; }
+
+    public int InstallCount { get; private set; }
+
+    public ModInstallRequest? LastInstallRequest { get; private set; }
+
+    public Task<IReadOnlyList<ModProjectSummary>> SearchModsAsync(
+        string query,
+        string minecraftVersion,
+        GameLoaderKind loader,
+        int limit = 8,
+        CancellationToken cancellationToken = default)
+    {
+        SearchCount++;
+        LastSearchQuery = query;
+        LastSearchMinecraftVersion = minecraftVersion;
+        LastSearchLoader = loader;
+        LastSearchLimit = limit;
+        if (SearchException is not null)
+            throw SearchException;
+
+        return Task.FromResult<IReadOnlyList<ModProjectSummary>>(SearchResults.Take(limit).ToList());
+    }
+
+    public Task<ModInstallResult> InstallLatestAsync(ModInstallRequest request, CancellationToken cancellationToken = default)
+    {
+        InstallCount++;
+        LastInstallRequest = request;
+        return InstallHandler is null
+            ? Task.FromResult(ModInstallResult.Failure("测试未配置 InstallHandler。"))
+            : InstallHandler(request);
+    }
+}
+
 internal sealed class FakeGameLauncher : IGameLauncher
 {
     public List<GameVersion> Versions { get; set; } = [];
