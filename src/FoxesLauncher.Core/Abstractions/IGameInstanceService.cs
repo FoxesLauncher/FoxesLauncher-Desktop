@@ -2,11 +2,32 @@ using FoxesLauncher.Core.Models;
 
 namespace FoxesLauncher.Core.Abstractions;
 
-/// <summary>本地实例管理：统计 mod 数量与删除版本目录。</summary>
+/// <summary>本地实例管理：统计/列出 mod、启用禁用与删除 mod、删除版本目录。</summary>
 public interface IGameInstanceService
 {
-    /// <summary>统计 versions/&lt;versionId&gt;/mods 下的 jar 数量；目录不存在或读取失败时返回 0。</summary>
+    /// <summary>统计 versions/&lt;versionId&gt;/mods 下启用的 jar 数量（不含 .jar.disabled）；目录不存在或读取失败时返回 0。</summary>
     Task<int> CountModsAsync(string gameDirectory, string versionId, CancellationToken cancellationToken = default);
+
+    /// <summary>列出 versions/&lt;versionId&gt;/mods 顶层的 .jar 与 .jar.disabled 文件；目录不存在时返回空列表。</summary>
+    Task<IReadOnlyList<ModFileInfo>> ListModsAsync(string gameDirectory, string versionId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 启用/禁用单个 mod：在 mods 目录内把 &lt;name&gt;.jar 与 &lt;name&gt;.jar.disabled 重命名互换。
+    /// 目标文件已存在、源文件不存在或 mods 目录为链接时失败；不覆盖、不删除任何文件。
+    /// </summary>
+    Task<ModFileOperationResult> SetModEnabledAsync(
+        string gameDirectory,
+        string versionId,
+        string fileName,
+        bool enabled,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>删除 mods 目录顶层的一个 .jar / .jar.disabled 文件（仅该文件，不触及其它 mod 与存档）；mods 目录为链接时拒绝。</summary>
+    Task<ModFileOperationResult> DeleteModAsync(
+        string gameDirectory,
+        string versionId,
+        string fileName,
+        CancellationToken cancellationToken = default);
 
     /// <summary>
     /// 永久删除 versions/&lt;versionId&gt; 目录（含 mods、saves 与配置）。只允许删除游戏目录 versions/ 下的直接子目录，

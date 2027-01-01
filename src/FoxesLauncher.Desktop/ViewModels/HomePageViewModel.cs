@@ -36,6 +36,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private int _preflightRequestId;
     private bool _preflightWarningShown;
     private bool _acceptRepairProgress;
+    private int _modsRequestId;
 
     public HomePageViewModel(
         IGameLauncher launcher,
@@ -66,6 +67,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenInstanceFolderCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleModsPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenModsFolderCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
@@ -76,6 +79,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenInstanceFolderCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleModsPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenModsFolderCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
@@ -86,6 +91,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenInstanceFolderCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleModsPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenModsFolderCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
@@ -95,6 +102,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenInstanceFolderCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleModsPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenModsFolderCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
@@ -105,6 +114,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenInstanceFolderCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleModsPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenModsFolderCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
     [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
@@ -123,6 +134,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenInstanceFolderCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleModsPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenModsFolderCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionMeta))]
@@ -196,9 +209,39 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [ObservableProperty]
     public partial double RepairProgressPercent { get; set; }
 
-    /// <summary>版本目录 mods 下的 jar 数量，例如“mods：53 个”或“mods：无”。</summary>
+    /// <summary>版本目录 mods 下的启用 jar 数量，例如“mods：53 个”或“mods：无”。</summary>
     [ObservableProperty]
     public partial string SelectedVersionModsLabel { get; set; } = string.Empty;
+
+    public ObservableCollection<ModItemViewModel> Mods { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ModsPanelButtonText))]
+    [NotifyPropertyChangedFor(nameof(ShowNoModsHint))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleModsPanelCommand))]
+    public partial bool IsModsPanelOpen { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowNoModsHint))]
+    public partial bool HasMods { get; set; }
+
+    [ObservableProperty]
+    public partial string ModsPanelSummary { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowNoModsHint))]
+    public partial bool HasModsPanelError { get; set; }
+
+    [ObservableProperty]
+    public partial string ModsPanelError { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowNoModsHint))]
+    public partial bool IsLoadingMods { get; set; }
+
+    public string ModsPanelButtonText => IsModsPanelOpen ? "收起 mod 列表" : "管理 mod";
+
+    public bool ShowNoModsHint => IsModsPanelOpen && !HasMods && !IsLoadingMods && !HasModsPanelError;
 
     public string LaunchButtonText => IsRepairing
         ? "正在补全资源…"
@@ -362,6 +405,227 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         }
     }
 
+    [RelayCommand(CanExecute = nameof(CanToggleModsPanel))]
+    private async Task ToggleModsPanelAsync()
+    {
+        if (IsModsPanelOpen)
+        {
+            CloseModsPanel();
+            return;
+        }
+
+        IsModsPanelOpen = true;
+        await ReloadModsAsync();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanOpenModsFolder))]
+    private void OpenModsFolder()
+    {
+        var version = SelectedVersion;
+        if (version is null || !_settingsValid)
+            return;
+
+        var modsDirectory = Path.Combine(_settings.GameDirectory, "versions", version.Id, "mods");
+        try
+        {
+            Directory.CreateDirectory(modsDirectory);
+            _externalShell.OpenDirectory(modsDirectory);
+            _logger.LogInformation("已打开 mods 目录：{Directory}", modsDirectory);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogWarning("打开 mods 目录失败：{ExceptionType}: {ExceptionMessage}", exception.GetType().Name, safeError);
+            SetModsError("打开 mods 目录失败：" + safeError);
+            SetStatus("打开 mods 目录失败：" + safeError, HomeStatusTone.Error);
+        }
+    }
+
+    private bool CanToggleModsPanel() => CanOpenInstanceFolder();
+
+    private bool CanOpenModsFolder() => CanOpenInstanceFolder();
+
+    private async Task ReloadModsAsync()
+    {
+        var version = SelectedVersion;
+        if (version is null || !_settingsValid)
+        {
+            ClearMods();
+            return;
+        }
+
+        var generation = ++_modsRequestId;
+        IsLoadingMods = true;
+        ClearModsError();
+
+        try
+        {
+            var mods = await _instanceService.ListModsAsync(_settings.GameDirectory, version.Id);
+            if (generation != _modsRequestId || !IsModsPanelOpen)
+                return;
+
+            Mods.Clear();
+            foreach (var mod in mods)
+                Mods.Add(new ModItemViewModel(mod, ToggleModAsync, RequestDeleteModAsync, ConfirmDeleteModAsync, CancelDeleteMod));
+
+            HasMods = Mods.Count > 0;
+            var enabled = Mods.Count(mod => mod.IsEnabled);
+            var disabled = Mods.Count - enabled;
+            ModsPanelSummary = Mods.Count == 0
+                ? string.Empty
+                : $"共 {Mods.Count} 个 mod：{enabled} 个已启用，{disabled} 个已禁用。";
+        }
+        catch (Exception exception)
+        {
+            if (generation != _modsRequestId || !IsModsPanelOpen)
+                return;
+
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogWarning("读取 mod 列表失败：{ExceptionType}: {ExceptionMessage}", exception.GetType().Name, safeError);
+            Mods.Clear();
+            HasMods = false;
+            ModsPanelSummary = string.Empty;
+            SetModsError("读取 mod 列表失败：" + safeError);
+        }
+        finally
+        {
+            if (generation == _modsRequestId)
+                IsLoadingMods = false;
+        }
+    }
+
+    private async Task ToggleModAsync(ModItemViewModel item)
+    {
+        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || SelectedVersion is null || !_settingsValid)
+        {
+            SetStatus("游戏运行中或正在处理其它操作，暂不能修改 mod。", HomeStatusTone.Warning);
+            return;
+        }
+
+        var enabled = !item.IsEnabled;
+        var versionId = SelectedVersion.Id;
+        try
+        {
+            var result = await _instanceService.SetModEnabledAsync(_settings.GameDirectory, versionId, item.FileName, enabled);
+            if (!result.Succeeded)
+            {
+                var message = result.ErrorMessage ?? "修改 mod 状态失败。";
+                SetModsError(message);
+                AddLog("修改 mod 失败：" + message, isError: true);
+                SetStatus("修改 mod 失败：" + message, HomeStatusTone.Error);
+                return;
+            }
+
+            ClearModsError();
+            AddLog($"已{(enabled ? "启用" : "禁用")} mod：{item.DisplayName}（{result.FileName}）。");
+            await ReloadModsAsync();
+            await RefreshModsCountAsync(versionId);
+            SetStatus($"已{(enabled ? "启用" : "禁用")} mod {item.DisplayName}。", HomeStatusTone.Success);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(exception, "修改 mod 状态时出现未处理的异常");
+            SetModsError("修改 mod 失败：" + safeError);
+            AddLog("修改 mod 失败：" + safeError, isError: true);
+            SetStatus("修改 mod 失败：" + safeError, HomeStatusTone.Error);
+        }
+    }
+
+    private Task RequestDeleteModAsync(ModItemViewModel item)
+    {
+        foreach (var mod in Mods)
+            mod.IsConfirmingDelete = ReferenceEquals(mod, item);
+        return Task.CompletedTask;
+    }
+
+    private async Task ConfirmDeleteModAsync(ModItemViewModel item)
+    {
+        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || SelectedVersion is null || !_settingsValid)
+        {
+            item.IsConfirmingDelete = false;
+            SetStatus("游戏运行中或正在处理其它操作，暂不能删除 mod。", HomeStatusTone.Warning);
+            return;
+        }
+
+        var versionId = SelectedVersion.Id;
+        try
+        {
+            var result = await _instanceService.DeleteModAsync(_settings.GameDirectory, versionId, item.FileName);
+            if (!result.Succeeded)
+            {
+                item.IsConfirmingDelete = false;
+                var message = result.ErrorMessage ?? "删除 mod 失败。";
+                SetModsError(message);
+                AddLog("删除 mod 失败：" + message, isError: true);
+                SetStatus("删除 mod 失败：" + message, HomeStatusTone.Error);
+                return;
+            }
+
+            ClearModsError();
+            AddLog($"已删除 mod：{item.DisplayName}（{item.FileName}）。");
+            await ReloadModsAsync();
+            await RefreshModsCountAsync(versionId);
+            SetStatus($"已删除 mod {item.DisplayName}。", HomeStatusTone.Success);
+        }
+        catch (Exception exception)
+        {
+            item.IsConfirmingDelete = false;
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(exception, "删除 mod 时出现未处理的异常");
+            SetModsError("删除 mod 失败：" + safeError);
+            AddLog("删除 mod 失败：" + safeError, isError: true);
+            SetStatus("删除 mod 失败：" + safeError, HomeStatusTone.Error);
+        }
+    }
+
+    private void CancelDeleteMod(ModItemViewModel item)
+    {
+        item.IsConfirmingDelete = false;
+    }
+
+    private async Task RefreshModsCountAsync(string versionId)
+    {
+        try
+        {
+            var count = await _instanceService.CountModsAsync(_settings.GameDirectory, versionId);
+            if (SelectedVersion is not null && SelectedVersion.Id == versionId)
+                SelectedVersionModsLabel = count > 0 ? $"mods：{count} 个" : "mods：无";
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _logger.LogDebug("刷新 mod 数量失败：{ErrorType}", exception.GetType().Name);
+        }
+    }
+
+    private void CloseModsPanel()
+    {
+        _modsRequestId++;
+        IsModsPanelOpen = false;
+        IsLoadingMods = false;
+        ClearMods();
+        ClearModsError();
+    }
+
+    private void ClearMods()
+    {
+        Mods.Clear();
+        HasMods = false;
+        ModsPanelSummary = string.Empty;
+    }
+
+    private void SetModsError(string message)
+    {
+        ModsPanelError = SensitiveDataRedactor.RedactAndTruncate(message, 400);
+        HasModsPanelError = true;
+    }
+
+    private void ClearModsError()
+    {
+        ModsPanelError = string.Empty;
+        HasModsPanelError = false;
+    }
+
     private bool CanLaunch() =>
         !IsLoading &&
         !IsLaunching &&
@@ -409,6 +673,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             return;
 
         IsLoading = true;
+        CloseModsPanel();
 
         if (!IsLaunching && !IsGameRunning)
             SetStatus("正在读取本地环境…", HomeStatusTone.Neutral);
@@ -924,6 +1189,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     {
         IsConfirmingDelete = false;
         DeleteConfirmationText = string.Empty;
+        CloseModsPanel();
         UpdateJavaDisplay();
 
         if (!IsLoading)

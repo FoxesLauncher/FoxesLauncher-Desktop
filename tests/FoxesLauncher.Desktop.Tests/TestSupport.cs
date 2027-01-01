@@ -318,6 +318,20 @@ internal sealed class FakeGameInstanceService : IGameInstanceService
 
     public string? LastModCountVersionId { get; private set; }
 
+    public List<ModFileInfo> Mods { get; set; } = [];
+
+    public Func<string, string, IReadOnlyList<ModFileInfo>>? ListModsHandler { get; set; }
+
+    public int ListModsCount { get; private set; }
+
+    public List<(string GameDirectory, string VersionId, string FileName, bool Enabled)> SetModRequests { get; } = [];
+
+    public Func<string, string, string, bool, ModFileOperationResult>? SetModHandler { get; set; }
+
+    public List<(string GameDirectory, string VersionId, string FileName)> DeleteModRequests { get; } = [];
+
+    public Func<string, string, string, ModFileOperationResult>? DeleteModHandler { get; set; }
+
     public Func<string, string, Task<InstanceDeleteResult>>? DeleteHandler { get; set; }
 
     public int DeleteCount { get; private set; }
@@ -332,6 +346,45 @@ internal sealed class FakeGameInstanceService : IGameInstanceService
         LastModCountGameDirectory = gameDirectory;
         LastModCountVersionId = versionId;
         return Task.FromResult(ModCountHandler is null ? ModCount : ModCountHandler(gameDirectory, versionId));
+    }
+
+    public Task<IReadOnlyList<ModFileInfo>> ListModsAsync(string gameDirectory, string versionId, CancellationToken cancellationToken = default)
+    {
+        ListModsCount++;
+        return Task.FromResult(
+            ListModsHandler is null
+                ? (IReadOnlyList<ModFileInfo>)Mods
+                : ListModsHandler(gameDirectory, versionId));
+    }
+
+    public Task<ModFileOperationResult> SetModEnabledAsync(
+        string gameDirectory,
+        string versionId,
+        string fileName,
+        bool enabled,
+        CancellationToken cancellationToken = default)
+    {
+        SetModRequests.Add((gameDirectory, versionId, fileName, enabled));
+        if (SetModHandler is not null)
+            return Task.FromResult(SetModHandler(gameDirectory, versionId, fileName, enabled));
+
+        var target = enabled
+            ? fileName.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase) ? fileName[..^".disabled".Length] : fileName
+            : fileName.EndsWith(".jar.disabled", StringComparison.OrdinalIgnoreCase) ? fileName : fileName + ".disabled";
+        return Task.FromResult(ModFileOperationResult.Success(target));
+    }
+
+    public Task<ModFileOperationResult> DeleteModAsync(
+        string gameDirectory,
+        string versionId,
+        string fileName,
+        CancellationToken cancellationToken = default)
+    {
+        DeleteModRequests.Add((gameDirectory, versionId, fileName));
+        return Task.FromResult(
+            DeleteModHandler is null
+                ? ModFileOperationResult.Success(fileName)
+                : DeleteModHandler(gameDirectory, versionId, fileName));
     }
 
     public Task<InstanceDeleteResult> DeleteVersionAsync(string gameDirectory, string versionId, CancellationToken cancellationToken = default)

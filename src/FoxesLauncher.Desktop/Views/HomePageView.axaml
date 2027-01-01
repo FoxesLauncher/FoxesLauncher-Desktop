@@ -108,17 +108,24 @@
                 <TextBlock Text="{Binding SelectedVersionModsLabel}" FontSize="11"
                            Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis" />
 
-                <!-- 实例操作：打开目录 / 删除版本（带二次确认） -->
-                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                <!-- 实例操作：打开目录 / 管理 mod / 删除版本（带二次确认） -->
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
                   <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding OpenInstanceFolderCommand}"
-                          HorizontalAlignment="Stretch" Padding="8,5"
+                          HorizontalAlignment="Stretch" Padding="6,5"
                           ToolTip.Tip="在文件管理器中打开该版本的目录（含 mods、saves 与配置）">
                     <TextBlock Text="打开实例目录" FontSize="11.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource InkSecondaryBrush}" HorizontalAlignment="Center" />
                   </Button>
                   <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
+                          Command="{Binding ToggleModsPanelCommand}"
+                          HorizontalAlignment="Stretch" Padding="6,5"
+                          ToolTip.Tip="列出、启用/禁用或删除该版本 mods 目录中的 mod">
+                    <TextBlock Text="{Binding ModsPanelButtonText}" FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource InkSecondaryBrush}" HorizontalAlignment="Center" />
+                  </Button>
+                  <Button Grid.Column="2" Theme="{StaticResource GhostButtonTheme}"
                           Command="{Binding RequestDeleteVersionCommand}"
-                          HorizontalAlignment="Stretch" Padding="8,5"
+                          HorizontalAlignment="Stretch" Padding="6,5"
                           ToolTip.Tip="永久删除该版本的目录（含 mods、saves 与配置）；游戏运行中不可删除">
                     <TextBlock Text="删除版本" FontSize="11.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource DangerBrush}" HorizontalAlignment="Center" />
@@ -196,6 +203,75 @@
             </Border>
           </Grid>
         </Grid>
+      </Border>
+
+      <!-- Mod 管理 -->
+      <Border Classes="card" Padding="18,16" IsVisible="{Binding IsModsPanelOpen}">
+        <StackPanel Spacing="10">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="section-title" Text="Mod 管理" />
+              <TextBlock Classes="helper" TextWrapping="Wrap"
+                         Text="禁用会把 mod 重命名为 .jar.disabled（加载器会忽略它）；删除后不可恢复。游戏运行中不可修改。" />
+            </StackPanel>
+            <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
+                    Command="{Binding OpenModsFolderCommand}" Padding="10,6" VerticalAlignment="Top"
+                    ToolTip.Tip="在文件管理器中打开该版本的 mods 目录（不存在时会创建）">
+              <TextBlock Text="打开 mods 目录" FontSize="12" FontWeight="SemiBold"
+                         Foreground="{DynamicResource InkSecondaryBrush}" />
+            </Button>
+          </Grid>
+
+          <TextBlock Text="{Binding ModsPanelSummary}" FontSize="11.5"
+                     Foreground="{DynamicResource InkSecondaryBrush}" IsVisible="{Binding HasMods}" />
+          <TextBlock Classes="status" Classes.error="{Binding HasModsPanelError}"
+                     Text="{Binding ModsPanelError}" IsVisible="{Binding HasModsPanelError}" />
+
+          <ItemsControl ItemsSource="{Binding Mods}" IsVisible="{Binding HasMods}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ModItemViewModel">
+                <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                        BorderThickness="1" CornerRadius="10" Padding="10,7" Margin="0,0,0,6">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <StackPanel Spacing="1" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding DisplayName}" FontSize="12.5" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding DetailLabel}" FontSize="10.5"
+                                 Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                      <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding ToggleCommand}" Padding="8,4"
+                              ToolTip.Tip="重命名 .jar 与 .jar.disabled 来启用或禁用该 mod">
+                        <TextBlock Text="{Binding ToggleButtonText}" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource InkSecondaryBrush}" />
+                      </Button>
+                      <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding RequestDeleteCommand}" Padding="8,4"
+                              IsVisible="{Binding !IsConfirmingDelete}">
+                        <TextBlock Text="删除" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource DangerBrush}" />
+                      </Button>
+                      <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding ConfirmDeleteCommand}" Padding="8,4"
+                              IsVisible="{Binding IsConfirmingDelete}">
+                        <TextBlock Text="确认删除" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource DangerBrush}" />
+                      </Button>
+                      <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding CancelDeleteCommand}" Padding="8,4"
+                              IsVisible="{Binding IsConfirmingDelete}">
+                        <TextBlock Text="取消" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource InkSecondaryBrush}" />
+                      </Button>
+                    </StackPanel>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding ShowNoModsHint}"
+                     Text="这个版本的 mods 目录里还没有 mod。把 mod 的 .jar 放进 mods 目录（可点右上角「打开 mods 目录」），再重新打开此面板即可管理。" />
+          <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding IsLoadingMods}"
+                     Text="正在读取 mod 列表…" />
+        </StackPanel>
       </Border>
 
       <!-- 环境概览 -->

@@ -701,6 +701,245 @@ public sealed class HomePageViewModelTests
         Assert.Equal("已删除版本 1.20.1。", context.ViewModel.StatusMessage);
     }
 
+    [Fact]
+    public async Task ToggleModsPanelCommand_ListsModsAndCloses()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.InstanceService.Mods =
+        [
+            new ModFileInfo { FileName = "sodium.jar", DisplayName = "sodium", IsEnabled = true, SizeBytes = 2048 },
+            new ModFileInfo { FileName = "lithium.jar.disabled", DisplayName = "lithium", IsEnabled = false, SizeBytes = 1024 }
+        ];
+        await context.ViewModel.OnNavigatedToAsync();
+
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+
+        Assert.True(context.ViewModel.IsModsPanelOpen);
+        Assert.Equal("收起 mod 列表", context.ViewModel.ModsPanelButtonText);
+        Assert.True(context.ViewModel.HasMods);
+        Assert.False(context.ViewModel.ShowNoModsHint);
+        Assert.Equal(2, context.ViewModel.Mods.Count);
+        Assert.Equal("共 2 个 mod：1 个已启用，1 个已禁用。", context.ViewModel.ModsPanelSummary);
+        var sodium = context.ViewModel.Mods[0];
+        Assert.Equal("sodium", sodium.DisplayName);
+        Assert.True(sodium.IsEnabled);
+        Assert.Equal("禁用", sodium.ToggleButtonText);
+        Assert.Contains("已启用", sodium.StatusLabel, StringComparison.Ordinal);
+        Assert.Contains("2 KB", sodium.DetailLabel, StringComparison.Ordinal);
+        var lithium = context.ViewModel.Mods[1];
+        Assert.False(lithium.IsEnabled);
+        Assert.Equal("启用", lithium.ToggleButtonText);
+        Assert.Equal("已禁用", lithium.StatusLabel);
+        Assert.Equal(1, context.InstanceService.ListModsCount);
+
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+
+        Assert.False(context.ViewModel.IsModsPanelOpen);
+        Assert.Equal("管理 mod", context.ViewModel.ModsPanelButtonText);
+        Assert.Empty(context.ViewModel.Mods);
+        Assert.False(context.ViewModel.HasMods);
+    }
+
+    [Fact]
+    public async Task ToggleModCommand_DisablesAndReEnablesModAndRefreshesCount()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.InstanceService.ModCount = 1;
+        context.InstanceService.Mods =
+        [
+            new ModFileInfo { FileName = "sodium.jar", DisplayName = "sodium", IsEnabled = true, SizeBytes = 2048 }
+        ];
+        context.InstanceService.SetModHandler = (_, _, _, enabled) =>
+        {
+            context.InstanceService.Mods =
+            [
+                new ModFileInfo
+                {
+                    FileName = enabled ? "sodium.jar" : "sodium.jar.disabled",
+                    DisplayName = "sodium",
+                    IsEnabled = enabled,
+                    SizeBytes = 2048
+                }
+            ];
+            context.InstanceService.ModCount = enabled ? 1 : 0;
+            return ModFileOperationResult.Success(enabled ? "sodium.jar" : "sodium.jar.disabled");
+        };
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+
+        await context.ViewModel.Mods[0].ToggleCommand.ExecuteAsync(null);
+
+        Assert.Equal(
+            [(context.Settings.Settings.GameDirectory, "1.20.1", "sodium.jar", false)],
+            context.InstanceService.SetModRequests);
+        Assert.Single(context.ViewModel.Mods);
+        Assert.False(context.ViewModel.Mods[0].IsEnabled);
+        Assert.Equal("启用", context.ViewModel.Mods[0].ToggleButtonText);
+        Assert.Equal("mods：无", context.ViewModel.SelectedVersionModsLabel);
+        Assert.Equal("已禁用 mod sodium。", context.ViewModel.StatusMessage);
+        Assert.False(context.ViewModel.StatusIsError);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已禁用 mod：sodium", StringComparison.Ordinal));
+
+        await context.ViewModel.Mods[0].ToggleCommand.ExecuteAsync(null);
+
+        Assert.Equal(
+            [
+                (context.Settings.Settings.GameDirectory, "1.20.1", "sodium.jar", false),
+                (context.Settings.Settings.GameDirectory, "1.20.1", "sodium.jar.disabled", true)
+            ],
+            context.InstanceService.SetModRequests);
+        Assert.True(context.ViewModel.Mods[0].IsEnabled);
+        Assert.Equal("mods：1 个", context.ViewModel.SelectedVersionModsLabel);
+        Assert.Equal("已启用 mod sodium。", context.ViewModel.StatusMessage);
+    }
+
+    [Fact]
+    public async Task ToggleModCommand_WhenBackendFails_ShowsErrorAndKeepsList()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.InstanceService.Mods =
+        [
+            new ModFileInfo { FileName = "sodium.jar", DisplayName = "sodium", IsEnabled = true, SizeBytes = 2048 }
+        ];
+        context.InstanceService.SetModHandler = (_, _, _, _) =>
+            ModFileOperationResult.Failure("目标文件已存在：sodium.jar.disabled。");
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+
+        await context.ViewModel.Mods[0].ToggleCommand.ExecuteAsync(null);
+
+        Assert.True(context.ViewModel.HasModsPanelError);
+        Assert.Contains("目标文件已存在", context.ViewModel.ModsPanelError, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("修改 mod 失败", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Single(context.ViewModel.Mods);
+        Assert.True(context.ViewModel.Mods[0].IsEnabled);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("修改 mod 失败", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DeleteModCommand_RequiresInlineConfirmation_CancelsAndDeletes()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.InstanceService.ModCount = 2;
+        context.InstanceService.Mods =
+        [
+            new ModFileInfo { FileName = "sodium.jar", DisplayName = "sodium", IsEnabled = true, SizeBytes = 2048 },
+            new ModFileInfo { FileName = "lithium.jar", DisplayName = "lithium", IsEnabled = true, SizeBytes = 1024 }
+        ];
+        context.InstanceService.DeleteModHandler = (_, _, fileName) =>
+        {
+            context.InstanceService.Mods = context.InstanceService.Mods.Where(mod => mod.FileName != fileName).ToList();
+            context.InstanceService.ModCount = context.InstanceService.Mods.Count;
+            return ModFileOperationResult.Success(fileName);
+        };
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+
+        await context.ViewModel.Mods[0].RequestDeleteCommand.ExecuteAsync(null);
+        Assert.True(context.ViewModel.Mods[0].IsConfirmingDelete);
+        Assert.False(context.ViewModel.Mods[1].IsConfirmingDelete);
+        Assert.Empty(context.InstanceService.DeleteModRequests);
+
+        context.ViewModel.Mods[0].CancelDeleteCommand.Execute(null);
+        Assert.False(context.ViewModel.Mods[0].IsConfirmingDelete);
+
+        await context.ViewModel.Mods[0].RequestDeleteCommand.ExecuteAsync(null);
+        await context.ViewModel.Mods[0].ConfirmDeleteCommand.ExecuteAsync(null);
+
+        Assert.Equal(
+            [(context.Settings.Settings.GameDirectory, "1.20.1", "sodium.jar")],
+            context.InstanceService.DeleteModRequests);
+        Assert.Single(context.ViewModel.Mods);
+        Assert.Equal("lithium", context.ViewModel.Mods[0].DisplayName);
+        Assert.Equal("mods：1 个", context.ViewModel.SelectedVersionModsLabel);
+        Assert.Equal("已删除 mod sodium。", context.ViewModel.StatusMessage);
+        Assert.False(context.ViewModel.StatusIsError);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已删除 mod：sodium", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ModCommands_WhenGameIsRunning_DoNotModifyFiles()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.InstanceService.Mods =
+        [
+            new ModFileInfo { FileName = "sodium.jar", DisplayName = "sodium", IsEnabled = true, SizeBytes = 2048 }
+        ];
+        context.Launcher.LaunchHandler = async (_, _) =>
+        {
+            await Task.Delay(20);
+            return LaunchResult.Success(4242, TimeSpan.FromMilliseconds(10));
+        };
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+        Assert.True(context.ViewModel.IsGameRunning);
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+
+        await context.ViewModel.Mods[0].ToggleCommand.ExecuteAsync(null);
+        Assert.Empty(context.InstanceService.SetModRequests);
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("暂不能修改 mod", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+
+        await context.ViewModel.Mods[0].RequestDeleteCommand.ExecuteAsync(null);
+        await context.ViewModel.Mods[0].ConfirmDeleteCommand.ExecuteAsync(null);
+        Assert.Empty(context.InstanceService.DeleteModRequests);
+        Assert.False(context.ViewModel.Mods[0].IsConfirmingDelete);
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("暂不能删除 mod", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+
+        context.Launcher.LastProgress!.Report(
+            new LaunchLogEntry(DateTimeOffset.Now, LaunchLogKind.GameExited, "游戏进程已退出（退出码 0）。", 0));
+        await AsyncTest.WaitUntilAsync(() => !context.ViewModel.IsGameRunning, "游戏退出后恢复状态");
+    }
+
+    [Fact]
+    public async Task OpenModsFolderCommand_CreatesMissingDirectoryAndOpensIt()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        var modsDir = Path.Combine(context.Settings.Settings.GameDirectory, "versions", "1.20.1", "mods");
+        await context.ViewModel.OnNavigatedToAsync();
+
+        context.ViewModel.OpenModsFolderCommand.Execute(null);
+
+        Assert.True(Directory.Exists(modsDir));
+        Assert.Equal([modsDir], context.Shell.OpenedDirectories);
+    }
+
+    [Fact]
+    public async Task SwitchingVersion_ClosesModsPanel()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1"), TestData.Version("1.20.2")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.InstanceService.Mods =
+        [
+            new ModFileInfo { FileName = "sodium.jar", DisplayName = "sodium", IsEnabled = true, SizeBytes = 2048 }
+        ];
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+        Assert.True(context.ViewModel.IsModsPanelOpen);
+        Assert.NotEmpty(context.ViewModel.Mods);
+
+        context.ViewModel.SelectedVersion = context.ViewModel.Versions.Single(version => version.Id == "1.20.2");
+
+        Assert.False(context.ViewModel.IsModsPanelOpen);
+        Assert.Empty(context.ViewModel.Mods);
+        Assert.Equal("管理 mod", context.ViewModel.ModsPanelButtonText);
+    }
+
     private sealed class HomeContext : IDisposable
     {
         public HomeContext()

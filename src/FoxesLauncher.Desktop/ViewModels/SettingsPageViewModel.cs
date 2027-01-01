@@ -244,9 +244,10 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         JavaDownloadStatusMessage = $"正在准备下载 Java {option.Major} 官方运行时…";
 
         var session = ++_javaDownloadSession;
+        var acceptProgress = true;
         var progress = new Progress<JavaInstallProgress>(entry =>
         {
-            if (!IsDownloadingJava || session != _javaDownloadSession)
+            if (!IsDownloadingJava || !acceptProgress || session != _javaDownloadSession)
                 return;
 
             JavaDownloadProgressPercent = Math.Clamp(entry.Fraction * 100, 0, 100);
@@ -259,6 +260,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         try
         {
             var result = await _javaInstallService.InstallAsync(option.Major, progress);
+            acceptProgress = false;
             if (!result.Succeeded)
             {
                 JavaDownloadProgressPercent = 0;
@@ -294,6 +296,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         }
         finally
         {
+            acceptProgress = false;
             IsDownloadingJava = false;
             ShowJavaDownloadProgress = false;
         }
