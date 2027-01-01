@@ -107,6 +107,66 @@ public sealed class HomePageViewModelTests
     }
 
     [Fact]
+    public async Task OnNavigatedToAsync_InstanceVersionWithAutoMode_ReportsIsolatedLaunchDirectory()
+    {
+        using var context = new HomeContext();
+        var gameDirectory = Path.Combine(context.Temp.Path, ".minecraft");
+        Directory.CreateDirectory(Path.Combine(gameDirectory, "versions", "EndlessMC", "mods"));
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            GameDirectory = gameDirectory,
+            VersionIsolationMode = VersionIsolationMode.Auto
+        };
+        context.Launcher.Versions = [TestData.Version("EndlessMC", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)];
+        context.Java.Runtimes.Add(TestData.Java(21));
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Contains("实例隔离", context.ViewModel.SelectedVersionStorageLabel, StringComparison.Ordinal);
+        Assert.Contains("EndlessMC", context.ViewModel.SelectedVersionStorageLabel, StringComparison.Ordinal);
+
+        context.Launcher.LaunchHandler = (_, _) => Task.FromResult(LaunchResult.Failure("测试失败"));
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+        Assert.Equal(VersionIsolationMode.Auto, context.Launcher.LastRequest?.VersionIsolationMode);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_PlainVersionWithAutoMode_ReportsSharedLaunchDirectory()
+    {
+        using var context = new HomeContext();
+        var gameDirectory = Path.Combine(context.Temp.Path, ".minecraft");
+        Directory.CreateDirectory(Path.Combine(gameDirectory, "versions", "1.20.1"));
+        context.Settings.Settings = context.Settings.Settings with { GameDirectory = gameDirectory };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Contains("共享", context.ViewModel.SelectedVersionStorageLabel, StringComparison.Ordinal);
+        Assert.DoesNotContain("实例隔离", context.ViewModel.SelectedVersionStorageLabel, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_NeverIsolation_KeepsInstanceVersionOnSharedDirectory()
+    {
+        using var context = new HomeContext();
+        var gameDirectory = Path.Combine(context.Temp.Path, ".minecraft");
+        Directory.CreateDirectory(Path.Combine(gameDirectory, "versions", "EndlessMC", "mods"));
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            GameDirectory = gameDirectory,
+            VersionIsolationMode = VersionIsolationMode.Never
+        };
+        context.Launcher.Versions = [TestData.Version("EndlessMC", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)];
+        context.Java.Runtimes.Add(TestData.Java(21));
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Contains("共享", context.ViewModel.SelectedVersionStorageLabel, StringComparison.Ordinal);
+        Assert.Contains("始终共享", context.ViewModel.SelectedVersionStorageLabel, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task LaunchCommand_WhenSucceeds_ShowsRunningThenExitReenablesLaunch()
     {
         using var context = new HomeContext();
@@ -129,6 +189,7 @@ public sealed class HomePageViewModelTests
         Assert.Equal("Foxes", context.Launcher.LastRequest.PlayerName);
         Assert.Equal(512, context.Launcher.LastRequest.MinMemoryMb);
         Assert.Equal(4096, context.Launcher.LastRequest.MaxMemoryMb);
+        Assert.Equal(VersionIsolationMode.Auto, context.Launcher.LastRequest.VersionIsolationMode);
         Assert.True(context.ViewModel.IsGameRunning);
         Assert.False(context.ViewModel.IsLaunching);
         Assert.Equal("游戏运行中", context.ViewModel.LaunchButtonText);

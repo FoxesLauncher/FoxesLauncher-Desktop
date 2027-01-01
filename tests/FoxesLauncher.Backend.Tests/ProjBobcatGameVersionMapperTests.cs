@@ -29,6 +29,42 @@ public sealed class ProjBobcatGameVersionMapperTests
     }
 
     [Fact]
+    public void DetectLoader_SelfContainedFabricInstance_UsesMainClassAndLibraries()
+    {
+        var loader = ProjBobcatGameVersionMapper.DetectLoader(
+            "EndlessMC",
+            inheritsFrom: null,
+            mainClass: "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            libraryNames: ["net.fabricmc:fabric-loader:0.20.1", "net.fabricmc:intermediary:1.21.8"]);
+
+        Assert.Equal(GameLoaderKind.Fabric, loader);
+    }
+
+    [Fact]
+    public void DetectLoader_SelfContainedForgeInstance_UsesMainClassAndLibraries()
+    {
+        var loader = ProjBobcatGameVersionMapper.DetectLoader(
+            "MyPack",
+            inheritsFrom: null,
+            mainClass: "cpw.mods.bootstraplauncher.BootstrapLauncher",
+            libraryNames: ["net.minecraftforge:forge:1.20.1-47.2.0", "cpw.mods:bootstraplauncher:2.0.2"]);
+
+        Assert.Equal(GameLoaderKind.Forge, loader);
+    }
+
+    [Fact]
+    public void DetectLoader_QuiltInstanceWithFabricApiDependency_IsQuilt()
+    {
+        var loader = ProjBobcatGameVersionMapper.DetectLoader(
+            "MyQuiltPack",
+            inheritsFrom: null,
+            mainClass: "org.quiltmc.loader.impl.launch.knot.KnotClient",
+            libraryNames: ["org.quiltmc:quilt-loader:0.26.0", "net.fabricmc.fabric-api:fabric-api:0.100.0"]);
+
+        Assert.Equal(GameLoaderKind.Quilt, loader);
+    }
+
+    [Fact]
     public void FormatBrokenReason_DoesNotReportParentForSimpleMissingJson()
     {
         var reason = ProjBobcatGameVersionMapper.FormatBrokenReason(GameBrokenReason.LackGameJson);

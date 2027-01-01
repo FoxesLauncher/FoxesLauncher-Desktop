@@ -22,19 +22,21 @@
 
 - 解决方案分层：`Core`（领域与抽象）、`Platform`（系统能力）、`Backend`（ProjBobcat 适配）、`Desktop`（Avalonia 界面）。
 - Avalonia 12 / Fluent 2 桌面外壳：自有的狐狸品牌、暖色主题、侧边栏导航，以及首页、游戏版本、设置三个页面。
-- 真实接入 **ProjBobcat 2.1.2**：扫描本地已安装版本、识别加载器、标记损坏版本、离线启动并接收启动进度与游戏日志。
+- 真实接入 **ProjBobcat 2.1.2**：扫描本地已安装版本，结合版本名、继承来源、`mainClass` 与 `libraries` 识别加载器，标记损坏版本，离线启动并接收启动进度与游戏日志。
+- **自动版本隔离**：按版本目录内的实例数据（`mods`、`config`、`saves` 等）自动决定使用 `versions/<版本>` 还是共享 `.minecraft` 根目录；可在设置中选择“自动（推荐）/ 始终隔离 / 始终共享”，首页会显示本次实际启动目录。
+- **启动前检查**：启动前核对客户端 jar、解析后的运行库与本地库（按当前操作系统规则筛选后）以及资源索引，并给出隔离相关的提示；阻断性错误会在日志与界面中直接说明缺少什么。
 - 本机 Java 发现与版本探测（`JAVA_HOME`、`PATH`、常见安装目录、Minecraft 自带运行时），按版本要求自动选择；也支持在设置里手动指定。
 - 设置校验与 JSON 持久化；Serilog 文件日志；启动日志默认隐藏访问令牌等敏感内容。
-- 170 项自动化测试（Core / Platform / Backend / Desktop），以及 Windows、Linux、macOS 三平台构建、测试、发布的 GitHub Actions 工作流。
+- 199 项自动化测试（Core 93 / Platform 35 / Backend 44 / Desktop 27），以及 Windows、Linux、macOS 三平台构建、测试、发布的 GitHub Actions 工作流。
 
 已经验证的内容：
 
 - Windows 上窗口与页面渲染、导航、设置保存与校验、ProjBobcat 本地版本扫描；
 - 使用**合成版本目录 + 模拟 Java 运行时**跑通“离线认证 → 生成参数 → 启动进程 → 转发日志 → 退出并恢复状态”的完整链路；
-- 维护者已在本机用真实游戏目录（`D:\PCL2\.minecraft\versions\EndlessMC`）验证 Windows 真实启动；目前尚未实现版本隔离与加载器注入，因此不会自动加载 modloader（属预期）；
-- **三平台 CI 已通过**：[CI 运行 #53151462854](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/runs/53151462854) 在 Windows / Linux / macOS 上完成构建、170 项测试、自包含发布与产物上传。
+- **真实模组实例端到端验证（Windows）**：把维护者本机的 `EndlessMC`（自包含 Fabric 1.21.8 实例，版本目录中有 53 个 mod jar）复制到临时游戏目录、以只读方式共用 `libraries` 与 `assets`，在默认的“自动”隔离模式下启动。启动器识别为 **Fabric**，首页显示“启动目录：实例隔离（自动）· versions\EndlessMC”；游戏日志出现 `Loading Minecraft 1.21.8 with Fabric Loader 0.20.1` 与 `Loading 148 mods:`，进入标题画面后正常关闭，退出码 0。真实 `D:\PCL2\.minecraft` 的日志时间戳未变，原实例未被写入；
+- **三平台 CI 已通过**：Windows / Linux / macOS 均完成构建、199 项测试、自包含发布与产物上传，最新结果见 [Actions 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)。
 
-**尚未验证**：微软/外置正版账号、Linux/macOS 真机游戏启动、加载器安装/注入与资源自动下载。详见[路线图](docs/roadmap.md)。
+**尚未验证**：微软/外置正版账号、Linux/macOS 真机游戏启动、加载器安装与资源自动下载。已有版本 JSON 自带的 Fabric / Forge 等加载器无需“注入”即可随版本启动（已用 Fabric 验证）；本启动器尚不能安装加载器或补全缺失文件。详见[路线图](docs/roadmap.md)。
 
 ## 界面预览
 
@@ -51,10 +53,11 @@
 | 解决方案分层、集中包版本管理、统一代码规范 | ✅ |
 | Avalonia 12 Fluent 2 外壳与三页导航 | ✅ |
 | 设置读写、校验、原子落盘、`FOXESLAUNCHER_HOME` 便携模式 | ✅ |
-| ProjBobcat 版本扫描、加载器识别、损坏版本提示 | ✅ |
+| ProjBobcat 版本扫描、加载器识别（含自包含实例的 `mainClass`/`libraries` 判断）、损坏版本提示 | ✅ |
 | Java 发现 / 探测 / 按版本要求自动选择 / 手动指定 | ✅ |
-| 离线启动、实时启动与游戏日志、退出码、运行状态恢复 | ✅（合成版本 + 模拟 Java 验证） |
-| 真实 Minecraft 启动（Windows 本机） | ✅ 已验证；版本隔离 / 加载器注入尚未实现 |
+| 离线启动、启动前文件自检、实时启动与游戏日志、退出码、运行状态恢复 | ✅（合成版本 + 模拟 Java 验证；真实实例验证过预检通过） |
+| 自动版本隔离（自动 / 始终隔离 / 始终共享）与旧设置迁移 | ✅（真实 EndlessMC 自动隔离验证） |
+| 真实 Minecraft 启动（Windows 本机） | ✅ 已用 Fabric 1.21.8 模组实例验证；加载器安装、资源补全未实现 |
 | 原版下载、补全、校验与镜像源 | 计划中（阶段 1） |
 | 微软 / 外置登录（Yggdrasil、authlib-injector）与账号库 | 计划中（阶段 1） |
 | Java 自动下载与安装 | 计划中（阶段 1） |
@@ -99,8 +102,11 @@ dotnet run --project src/FoxesLauncher.Desktop
 1. 默认游戏目录为系统 Minecraft 目录（Windows：`%APPDATA%\.minecraft`；macOS：`~/Library/Application Support/minecraft`；Linux：`~/.minecraft`），可在「设置」中修改。
 2. 默认使用自动 Java 选择：启动器会扫描本机 Java，并按版本 JSON 中的 `javaVersion.majorVersion` 选择最合适的运行时。也可以在「设置」中填写 `java.exe` / `java` 的绝对路径。
 3. 首页选择版本后点击「启动游戏」。当前仅支持**离线模式**，玩家名在「设置」中修改（3–16 位字母、数字或下划线）。
+4. 版本隔离默认「自动」：版本目录里存在 `mods`、`config`、`saves`、`resourcepacks`、`shaderpacks`、`options.txt`、`servers.dat`、`.fabric`、`.mixin.out` 之一时，用 `versions/<版本名>` 作为游戏目录；否则共享 `.minecraft` 根目录。首页“快速启动”下方会显示本次实际使用的启动目录。设置中可改为「始终隔离」或「始终共享」。
 
 > 如果默认的 `%APPDATA%\.minecraft` 不存在或其中没有已安装版本，界面仍会正常打开，但会显示“暂无可用版本”，启动按钮不可用。此时请到「设置」把游戏目录改为已有 `.minecraft` 的位置，再回首页点击刷新。
+
+> 版本隔离保存在 `settings.json` 的 `"versionIsolationMode"`（`"auto"` / `"always"` / `"never"`）。旧版本的 `"enableVersionIsolation": true/false` 仅在不存在新字段时迁移：`true` → `"always"`，`false` → `"auto"`（旧默认值是 `false`，因此已有配置会变为自动隔离，实例型版本无需手动切换即可加载自带的 mod 与存档）；两字段同时存在时以新字段为准。
 
 ### 运行后没有看到窗口？
 
@@ -110,6 +116,13 @@ dotnet run --project src/FoxesLauncher.Desktop
 - 直接在终端运行已生成的可执行文件，排除 `dotnet run`/终端环境的影响：`src\FoxesLauncher.Desktop\bin\Debug\net10.0\FoxesLauncher.exe`。
 - Windows 上启动早期失败现在会弹出“FoxesLauncher 启动失败”对话框并显示日志路径；自动化脚本可加 `--no-error-dialog` 让错误只输出到终端与日志。
 - 如果连日志目录都没有产生，说明命令没有实际执行到应用入口（例如终端环境、进程被拦截或命令被中断）；请换一个普通 PowerShell 窗口重试，并反馈终端输出与上述日志。
+
+### Linux 提示（安装 Java 与测试实例）
+
+- **不需要安装官方 `Minecraft.deb`**。在当前的 Debian/Ubuntu 上它可能因 `default-jre`（会拉取较新的 OpenJDK）与已更名的 `libgdk-pixbuf-2.0-0`（包名不再是 `libgdk-pixbuf2.0-0`，见 [MCL-26901](https://bugs.mojang.com/browse/MCL-26901)）而无法安装；这是 Mojang 安装包的依赖过时，与本项目无关。FoxesLauncher 的自包含发布包（`FoxesLauncher-linux-x64`）不需要这些依赖。
+- 游戏需要 Java 21（例如 Minecraft 1.21.8）：`sudo apt update && sudo apt install openjdk-21-jre`，再用 `java -version` 确认。启动器会自动发现常规位置的 Java；也可以把 Adoptium Temurin 21 JRE 解压到 `~/.jdks` 或 `/opt/java/openjdk`，或在设置中手动指定 `java` 路径。
+- **不要用 root 运行启动器或游戏**：root 的默认游戏目录是 `/root/.minecraft`，普通用户看不到；普通用户的目录是 `~/.minecraft`。请以普通用户运行启动器，并确保该目录可写。
+- 目前还不能自动下载资源。测试模组版本时，请准备一份**完整且含 Linux 原生库**的 `.minecraft`（`versions`、`libraries`、`assets` 齐全），或先用其他启动器安装一个实例；不要把只带 Windows 原生库的实例直接复制过来。启动前检查会报告缺少的客户端 jar、运行库/本地库与资源索引。也不要复制账号令牌等文件。
 
 ### 测试与构建
 
@@ -159,10 +172,10 @@ FoxesLauncher-Desktop/
 │  ├─ FoxesLauncher.Backend/       # ProjBobcat 适配器：版本发现、离线启动、日志与退出事件
 │  └─ FoxesLauncher.Desktop/       # Avalonia 应用：组合根、视图、ViewModel、主题、图标
 ├─ tests/
-│  ├─ FoxesLauncher.Core.Tests/    # 设置、校验、Java 选择、版本排序、脱敏：76 项
+│  ├─ FoxesLauncher.Core.Tests/    # 设置（含旧字段迁移与隔离策略）、校验、Java 选择、版本排序、脱敏：93 项
 │  ├─ FoxesLauncher.Platform.Tests/# 路径布局、Java 输出解析：35 项
-│  ├─ FoxesLauncher.Backend.Tests/ # 版本映射、版本发现、启动前置校验、日志脱敏与进程失败路径：36 项
-│  └─ FoxesLauncher.Desktop.Tests/ # 页面 ViewModel、导航、启动状态与日志（含快速退出竞态）：23 项
+│  ├─ FoxesLauncher.Backend.Tests/ # 版本映射/加载器识别、版本发现、启动前文件自检、日志脱敏与进程失败路径：44 项
+│  └─ FoxesLauncher.Desktop.Tests/ # 页面 ViewModel、导航、隔离设置与启动目录显示、启动状态与日志（含快速退出竞态）：27 项
 ├─ docs/
 │  ├─ architecture.md              # 架构、数据流、ProjBobcat 集成要点、扩展指南
 │  ├─ roadmap.md                   # 阶段规划与当前进度
@@ -215,9 +228,12 @@ flowchart LR
 点击「启动游戏」
   └─ 校验启动请求 → 检查版本目录
        └─ 解决 Java：手动探测，或发现后按版本要求选择
-            └─ 构造 DefaultGameCore + LaunchSettings + OfflineAuthenticator
-                 └─ LaunchTaskAsync → 启动进度 / 游戏 stdout+stderr / 退出事件
-                      └─ IProgress<LaunchLogEntry> → 首页日志面板与状态
+            └─ 版本隔离策略（自动 / 始终隔离 / 始终共享）→ 计算本次游戏目录（与首页显示一致）
+                 └─ 启动前检查：解析后的 Libraries/Natives、客户端 jar、资源索引、隔离提示
+                      ├─ 有阻断错误 → 不启动，界面与日志列出缺失项
+                      └─ 通过 → 构造 DefaultGameCore + LaunchSettings + OfflineAuthenticator
+                           └─ LaunchTaskAsync → 启动进度 / 游戏 stdout+stderr / 退出事件
+                                └─ IProgress<LaunchLogEntry> → 首页日志面板与状态
 ```
 
 日志安全：ProjBobcat 会把完整启动参数（含访问令牌）作为一条启动日志发出，`Backend` 会识别并替换为“启动参数已生成（敏感内容已隐藏）”，不会把访问令牌写入界面或 Serilog 文件。
@@ -236,9 +252,9 @@ flowchart LR
 
 - **只支持离线启动**：没有账号系统，不接触微软凭据；离线玩家名只是本地生成的启动档案。骨架阶段账号解析器完全在内存中，不写入 `launcher_accounts.json`。
 - **ProjBobcat 会写入游戏目录**：扫描已有版本时，其 `DefaultVersionLocator` 会创建 `versions/` 并向 `launcher_profiles.json` 写入档案条目。无版本或目录不存在时，本项目的适配层会提前返回，不创建 `versions/`。游戏目录需要可写；如果 `launcher_profiles.json` 损坏或不可读，版本扫描会返回空列表、启动会提示“无法准备启动环境”，具体原因写入日志。后续计划替换档案存储或给出更明确的诊断。
-- **不会补全资源**：当前不下载缺失的 libraries / assets / 游戏 jar。合成或残缺版本可能在启动时失败；用真实完整的版本目录启动。骨架阶段没有做“启动前资源完整性检查与补全”，这是阶段 1 的重点。
+- **不会补全资源**：启动前会检查客户端 jar、解析后的运行库/本地库与资源索引，缺失时给出明确提示（缺客户端 jar 或运行库为阻断错误，资源索引缺失为警告），但**不下载、不修复**任何文件。残缺版本需要先用官方启动器或其他启动器补全；资源自动下载与补全是阶段 1 的重点。启动前检查只在点击启动时由后端执行，首页/版本页尚未提前展示检查结果。
 - **Java 选择是启发式的**：自动模式按版本 JSON 的 `javaVersion.majorVersion` 选择主版本一致或更高的 Java；未匹配到足够新的 Java 时会明确拒绝自动启动并提示。不会自动下载 Java，也没有覆盖全部发行版安装位置；找不到时请在设置中手动指定。
-- **真实启动验证范围**：Windows 上已由维护者用真实游戏目录验证启动链路；但**版本隔离与加载器（Forge/Fabric 等）注入尚未实现**，启动真实模组版本时不会自动带上 modloader，这属于当前阶段的预期限制。Linux/macOS 只在 CI 中验证了构建、测试与发布，尚未做真机游戏启动验证；微软/外置正版账号与资源自动补全也未验证。
+- **加载器与真实启动验证范围**：Windows 上已用真实 Fabric 1.21.8 模组实例验证自动隔离、加载器识别与启动（148 个 mod、退出码 0）。加载器来自版本 JSON 自带的 `mainClass` 与库，启动器**不需要也不执行“注入”**；但 Forge/NeoForge/Fabric/Quilt 等加载器的**安装**尚未实现，因此只能启动已安装好的版本。Linux/macOS 只在 CI 中验证了构建、测试与发布，尚未做真机游戏启动验证；微软/外置正版账号与资源自动补全也未验证。
 - **界面语言为简体中文**；暂未做多语言、深色主题与高对比度主题。当前固定浅色暖色主题。
 - **高 DPI / 小屏**：默认窗口为 1220×800（DIP），最小 1000×620；在 1366×768@150% 这类极小工作区下仍可能需要最大化或滚动，首页主视觉按固定宽度设计，尚未做断点式响应布局。
 - **无障碍**：主要文字对比度已按 WCAG AA 调整，侧边栏条目和仅图标的刷新按钮已提供可读名称；表单标签关联、状态实时播报（live region）与日志复制仍未实现。

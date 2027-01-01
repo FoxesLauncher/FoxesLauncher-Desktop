@@ -1,5 +1,6 @@
 using FoxesLauncher.Core.Abstractions;
 using FoxesLauncher.Core.Models;
+using System.IO.Compression;
 
 namespace FoxesLauncher.Backend.Tests;
 
@@ -127,7 +128,19 @@ internal static class GameFixtures
         if (includeBroken)
             Directory.CreateDirectory(Path.Combine(versionsDirectory, "1.20.1-broken-pack"));
 
+        // 预检要求客户端 jar 与资源索引存在；用最小文件夹具表示一个“文件齐全”的版本。
+        CreateEmptyZip(Path.Combine(versionsDirectory, "1.20.1", "1.20.1.jar"));
+        var assetIndexDirectory = Path.Combine(gameDirectory, "assets", "indexes");
+        Directory.CreateDirectory(assetIndexDirectory);
+        File.WriteAllText(Path.Combine(assetIndexDirectory, "5.json"), "{\"objects\":{}}");
+
         return gameDirectory;
+    }
+
+    public static void CreateEmptyZip(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        using var archive = ZipFile.Open(path, ZipArchiveMode.Create);
     }
 
     public static void WriteVersion(string versionsDirectory, string id, string json, string? folderName = null)

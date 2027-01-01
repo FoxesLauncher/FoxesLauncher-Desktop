@@ -20,7 +20,7 @@ public sealed class JsonSettingsServiceTests
         Assert.Equal(LauncherRules.DefaultMinMemoryMb, settings.MinMemoryMb);
         Assert.Equal(LauncherRules.DefaultMaxMemoryMb, settings.MaxMemoryMb);
         Assert.Null(settings.JavaExecutablePath);
-        Assert.False(settings.EnableVersionIsolation);
+        Assert.Equal(VersionIsolationMode.Auto, settings.VersionIsolationMode);
         Assert.False(File.Exists(paths.SettingsFilePath));
         Assert.Same(settings, service.Current);
     }
@@ -40,7 +40,7 @@ public sealed class JsonSettingsServiceTests
             PlayerName = "Alex_01",
             MinMemoryMb = 1024,
             MaxMemoryMb = 6144,
-            EnableVersionIsolation = true
+            VersionIsolationMode = VersionIsolationMode.Always
         };
 
         using (var service = CreateService(paths))
@@ -53,7 +53,7 @@ public sealed class JsonSettingsServiceTests
         var json = await File.ReadAllTextAsync(paths.SettingsFilePath);
         Assert.Contains("\"gameDirectory\"", json);
         Assert.Contains("\"minMemoryMb\"", json);
-        Assert.Contains("\"enableVersionIsolation\": true", json);
+        Assert.Contains("\"versionIsolationMode\": \"always\"", json);
 
         using var reloadedService = CreateService(paths);
         var reloaded = await reloadedService.LoadAsync();
@@ -147,6 +147,52 @@ public sealed class JsonSettingsServiceTests
         Assert.Equal(paths.SettingsFilePath, files[0]);
         var loaded = await service.LoadAsync();
         Assert.Equal("Alex", loaded.PlayerName);
+    }
+
+    [Theory]
+    [InlineData("true", VersionIsolationMode.Always)]
+    [InlineData("false", VersionIsolationMode.Auto)]
+    public async Task LoadAsync_WhenLegacyIsolationFieldExists_MigratesToNewMode(string legacyValue, VersionIsolationMode expected)
+    {
+        using var paths = new TestAppPaths();
+        Directory.CreateDirectory(paths.ConfigDirectory);
+        await File.WriteAllTextAsync(
+            paths.SettingsFilePath,
+            "{\"gameDirectory\": \"" + paths.DefaultGameDirectory.Replace("\\", "\\\\") + "\", \"enableVersionIsolation\": " + legacyValue + "}");
+
+        using var service = CreateService(paths);
+        var settings = await service.LoadAsync();
+
+        Assert.Equal(expected, settings.VersionIsolationMode);
+    }
+
+    [Fact]
+    public async Task LoadAsync_WhenBothIsolationFieldsExist_PrefersNewField()
+    {
+        using var paths = new TestAppPaths();
+        Directory.CreateDirectory(paths.ConfigDirectory);
+        var gameDirectory = paths.DefaultGameDirectory.Replace("\\", "\\\\");
+        await File.WriteAllTextAsync(
+            paths.SettingsFilePath,
+            "{\"gameDirectory\": \"" + gameDirectory + "\", \"enableVersionIsolation\": true, \"versionIsolationMode\": \"never\"}");
+
+        using var service = CreateService(paths);
+        var settings = await service.LoadAsync();
+
+        Assert.Equal(VersionIsolationMode.Never, settings.VersionIsolationMode);
+    }
+
+    [Fact]
+    public async Task SaveAsync_DefaultIsolationMode_WritesAuto()
+    {
+        using var paths = new TestAppPaths();
+        using var service = CreateService(paths);
+
+        await service.SaveAsync(LauncherSettings.CreateDefault(paths.DefaultGameDirectory));
+
+        var json = await File.ReadAllTextAsync(paths.SettingsFilePath);
+        Assert.Contains("\"versionIsolationMode\": \"auto\"", json);
+        Assert.DoesNotContain("enableVersionIsolation", json);
     }
 
     private static JsonSettingsService CreateService(TestAppPaths paths) =>

@@ -20,8 +20,8 @@ public sealed record LauncherSettings
 
     public int MaxMemoryMb { get; init; } = LauncherRules.DefaultMaxMemoryMb;
 
-    /// <summary>是否启用版本隔离。</summary>
-    public bool EnableVersionIsolation { get; init; }
+    /// <summary>版本隔离策略，默认自动：含实例数据的版本目录会被隔离。</summary>
+    public VersionIsolationMode VersionIsolationMode { get; init; } = FoxesLauncher.Core.Models.VersionIsolationMode.Auto;
 
     public static LauncherSettings CreateDefault(string gameDirectory) => new()
     {

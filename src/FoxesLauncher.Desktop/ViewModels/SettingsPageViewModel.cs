@@ -32,6 +32,23 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         _appPaths = appPaths;
         _logger = logger;
         SettingsFilePath = _appPaths.SettingsFilePath;
+
+        VersionIsolationOptions =
+        [
+            new(
+                VersionIsolationMode.Auto,
+                "自动（推荐）",
+                "检测到 mods、config、saves 等实例数据时使用版本目录启动，否则共享 .minecraft 根目录。"),
+            new(
+                VersionIsolationMode.Always,
+                "始终隔离",
+                "每个版本都使用 versions/<版本名> 作为游戏目录，存档、mods 与配置相互独立。"),
+            new(
+                VersionIsolationMode.Never,
+                "始终共享",
+                "所有版本共用 .minecraft 根目录下的 mods、saves 与配置。")
+        ];
+        SelectedVersionIsolation = VersionIsolationOptions[0];
     }
 
     [ObservableProperty]
@@ -49,8 +66,10 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
     [ObservableProperty]
     public partial decimal MaxMemoryMb { get; set; } = LauncherRules.DefaultMaxMemoryMb;
 
+    public IReadOnlyList<VersionIsolationOption> VersionIsolationOptions { get; }
+
     [ObservableProperty]
-    public partial bool EnableVersionIsolation { get; set; }
+    public partial VersionIsolationOption SelectedVersionIsolation { get; set; } = null!;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
@@ -222,7 +241,8 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         PlayerName = settings.PlayerName;
         MinMemoryMb = settings.MinMemoryMb;
         MaxMemoryMb = settings.MaxMemoryMb;
-        EnableVersionIsolation = settings.EnableVersionIsolation;
+        SelectedVersionIsolation = VersionIsolationOptions.FirstOrDefault(option => option.Mode == settings.VersionIsolationMode)
+                                   ?? VersionIsolationOptions[0];
     }
 
     private LauncherSettings BuildDraft() => new()
@@ -232,7 +252,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         PlayerName = PlayerName,
         MinMemoryMb = ToMemoryInt(MinMemoryMb),
         MaxMemoryMb = ToMemoryInt(MaxMemoryMb),
-        EnableVersionIsolation = EnableVersionIsolation
+        VersionIsolationMode = SelectedVersionIsolation.Mode
     };
 
     private static int ToMemoryInt(decimal value)

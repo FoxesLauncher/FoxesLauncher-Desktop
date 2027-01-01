@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using FoxesLauncher.Core.Abstractions;
 using FoxesLauncher.Core.Models;
 using Microsoft.Extensions.Logging;
@@ -19,7 +20,8 @@ public sealed class JsonSettingsService : ISettingsService, IDisposable
         WriteIndented = true,
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         ReadCommentHandling = JsonCommentHandling.Skip,
-        AllowTrailingCommas = true
+        AllowTrailingCommas = true,
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
 
     private readonly IAppPaths _paths;
@@ -87,11 +89,29 @@ public sealed class JsonSettingsService : ISettingsService, IDisposable
         try
         {
             var json = await File.ReadAllTextAsync(_paths.SettingsFilePath, cancellationToken).ConfigureAwait(false);
+            var legacyVersionIsolation = ReadLegacyVersionIsolation(json);
             var loaded = JsonSerializer.Deserialize<LauncherSettings>(json, SerializerOptions);
             if (loaded is null)
             {
                 _logger.LogWarning("设置文件内容为空，回退到默认设置");
                 return defaults;
+            }
+
+            // 旧版设置使用 bool enableVersionIsolation：true 迁移为 Always，false（旧默认值）迁移为 Auto，
+            // 让已有的实例型版本（版本目录内自带 mods/config/saves）在没有显式设置新模式时自动隔离。
+            if (legacyVersionIsolation.HasValue)
+            {
+                loaded = loaded with
+                {
+                    VersionIsolationMode = legacyVersionIsolation.Value
+                        ? VersionIsolationMode.Always
+                        : VersionIsolationMode.Auto
+                };
+
+                _logger.LogInformation(
+                    "已将旧版版本隔离设置 enableVersionIsolation={Legacy} 迁移为 {Mode}",
+                    legacyVersionIsolation.Value,
+                    loaded.VersionIsolationMode);
             }
 
             loaded = SanitizeMissingFields(loaded, defaults);
@@ -133,6 +153,46 @@ public sealed class JsonSettingsService : ISettingsService, IDisposable
         MinMemoryMb = loaded.MinMemoryMb <= 0 ? defaults.MinMemoryMb : loaded.MinMemoryMb,
         MaxMemoryMb = loaded.MaxMemoryMb <= 0 ? defaults.MaxMemoryMb : loaded.MaxMemoryMb
     };
+
+    /// <summary>
+    /// 读取旧版布尔字段 enableVersionIsolation。仅当新字段 versionIsolationMode 不存在时生效。
+    /// </summary>
+    private static bool? ReadLegacyVersionIsolation(string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var root = document.RootElement;
+
+        if (root.ValueKind != JsonValueKind.Object)
+            return null;
+
+        if (TryGetProperty(root, "versionIsolationMode", out _))
+            return null;
+
+        if (!TryGetProperty(root, "enableVersionIsolation", out var legacy))
+            return null;
+
+        return legacy.ValueKind switch
+        {
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            _ => null
+        };
+    }
+
+    private static bool TryGetProperty(JsonElement element, string name, out JsonElement value)
+    {
+        foreach (var property in element.EnumerateObject())
+        {
+            if (string.Equals(property.Name, name, StringComparison.OrdinalIgnoreCase))
+            {
+                value = property.Value;
+                return true;
+            }
+        }
+
+        value = default;
+        return false;
+    }
 
     private async Task WriteCoreAsync(LauncherSettings settings, CancellationToken cancellationToken)
     {

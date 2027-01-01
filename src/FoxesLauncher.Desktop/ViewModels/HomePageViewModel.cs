@@ -69,6 +69,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionMeta))]
+    [NotifyPropertyChangedFor(nameof(SelectedVersionStorageLabel))]
     public partial VersionOptionViewModel? SelectedVersion { get; set; }
 
     [ObservableProperty]
@@ -120,6 +121,29 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     public bool IsVersionSelectionEnabled => !IsLaunching;
 
     public bool HasNoLogs => !HasLogs;
+
+    /// <summary>向用户说明本次启动实际使用实例目录还是共享 .minecraft 根目录。</summary>
+    public string SelectedVersionStorageLabel
+    {
+        get
+        {
+            if (SelectedVersion is null)
+                return "启动目录：未选择版本";
+
+            var versionDirectory = Path.Combine(_settings.GameDirectory, "versions", SelectedVersion.Id);
+            var isolated = VersionIsolationPolicy.ShouldIsolate(_settings.VersionIsolationMode, versionDirectory);
+            var modeLabel = _settings.VersionIsolationMode switch
+            {
+                VersionIsolationMode.Always => "始终隔离",
+                VersionIsolationMode.Never => "始终共享",
+                _ => "自动"
+            };
+
+            return isolated
+                ? $"启动目录：实例隔离（{modeLabel}）· versions{Path.DirectorySeparatorChar}{SelectedVersion.Id}"
+                : $"启动目录：共享 .minecraft（{modeLabel}）";
+        }
+    }
 
     public string SelectedVersionMeta
     {
@@ -315,7 +339,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             PlayerName = _settings.PlayerName,
             MinMemoryMb = _settings.MinMemoryMb,
             MaxMemoryMb = _settings.MaxMemoryMb,
-            EnableVersionIsolation = _settings.EnableVersionIsolation
+            VersionIsolationMode = _settings.VersionIsolationMode
         };
 
         var progress = new Progress<LaunchLogEntry>(entry => OnLaunchLog(sessionId, entry));

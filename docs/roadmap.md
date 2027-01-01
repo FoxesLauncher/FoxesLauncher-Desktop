@@ -1,7 +1,7 @@
 # 路线图
 
-> 更新日期：2027-01-01
-> 状态：阶段 0 骨架完成；Windows 真实游戏启动已由维护者验证；三平台 CI 已通过（2027-01-01）。版本隔离、加载器注入与 Linux/macOS 真机游戏启动待后续阶段。
+> 更新日期：2027-01-02
+> 状态：阶段 0 骨架完成；自动版本隔离、加载器识别与启动前检查已实现，Windows 真实 Fabric 模组实例启动已验证；三平台 CI 已通过（2027-01-02）。加载器安装、资源补全与 Linux/macOS 真机游戏启动待后续阶段。
 
 技术选型已确定：**.NET 10 / C# / Avalonia 12 / ProjBobcat 2.1.2**，采用 Core / Platform / Backend / Desktop 分层。总规划见团队规划文档；本文件记录本仓库的实际进度与下一步。
 
@@ -15,24 +15,27 @@
 | 组合根、DI、Serilog、设置持久化与校验 | ✅ | `HostApplicationBuilder`、`JsonSettingsService`、便携模式 |
 | 接入 ProjBobcat：扫描本地版本 | ✅ | 原版/Forge/NeoForge/Fabric/Quilt/OptiFine/LiteLoader 识别、损坏版本标记 |
 | 接入 ProjBobcat：离线启动、日志、退出状态 | ✅（合成验证） | 使用合成版本目录 + 模拟 Java 运行时验证了成功、失败、日志与状态恢复 |
-| 170 项自动化测试 | ✅ | Core 76 / Platform 35 / Backend 36 / Desktop 23；含快速退出竞态与多类脱敏回归 |
-| GitHub Actions 三平台构建、测试、发布 | ✅ | [运行 #53151462854](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/runs/53151462854) 在 win-x64 / linux-x64 / osx-arm64 上全部通过，并上传 3 个自包含构建 artifact |
-| 真实游戏启动验证（Windows 本机） | ✅ | 维护者使用 `D:\PCL2\.minecraft\versions\EndlessMC` 验证启动正常；版本隔离与加载器注入尚未实现，modloader 不会自动加载 |
-| Linux / macOS 真机游戏启动 | ⏳ 待进行 | CI 已验证构建、170 项测试与自包含发布；尚未在真机上启动游戏 |
+| 199 项自动化测试 | ✅ | Core 93 / Platform 35 / Backend 44 / Desktop 27；含快速退出竞态、旧设置迁移、隔离策略与启动前检查回归 |
+| 自动版本隔离 | ✅ | `VersionIsolationMode`：自动（按实例数据标记）/ 始终隔离 / 始终共享；旧 `enableVersionIsolation` 设置自动迁移；首页显示实际启动目录 |
+| 加载器识别改进 | ✅ | 同时依据版本目录名、`inheritsFrom`、`mainClass` 与 `libraries`；自包含 Fabric 实例 `EndlessMC` 正确显示为 Fabric |
+| 启动前检查 | ✅ | 检查客户端 jar、ProjBobcat `ResolveGame` 解析后的运行库/本地库与资源索引；缺文件阻断并给出中文错误；资源索引缺失与隔离配置问题仅警告 |
+| GitHub Actions 三平台构建、测试、发布 | ✅ | 见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)：win-x64 / linux-x64 / osx-arm64 全部通过，并上传 3 个自包含构建 artifact（macOS runner 固定为 `macos-15`） |
+| 真实游戏启动验证（Windows 本机 + 真实模组实例） | ✅ | `EndlessMC`（Fabric 1.21.8，53 个 mod jar）的临时副本在默认“自动”隔离下启动：Fabric Loader 0.20.1、加载 148 个 mod、进入标题画面、退出码 0；真实 `D:\PCL2\.minecraft` 未被写入 |
+| Linux / macOS 真机游戏启动 | ⏳ 待进行 | CI 已验证构建、199 项测试与自包含发布；尚未在真机上启动游戏 |
 
-**阶段 0 出口标准**：Windows 真实启动 ✅；三平台 CI ✅；Linux/macOS 真机启动仍待验证。版本隔离与加载器注入应在阶段 1 中补全后再做完整的 modloader 验证。
+**阶段 0 出口标准**：Windows 真实启动（含现有 Fabric 模组实例）✅；三平台 CI ✅；Linux/macOS 真机启动仍待验证。已有版本 JSON 自带的加载器可随版本启动，无需额外“注入”；加载器安装、资源补全与 Linux/macOS 真机验证留待后续阶段。
 
 ## 阶段 1：MVP 启动器
 
 目标：普通玩家可以只用本启动器完成“安装原版 → 选 Java/内存 → 登录 → 启动 → 下载资源”的闭环。
 
-- **资源补全与校验**：启动前检查 libraries / assets / natives / 客户端 jar；缺失时提供补全；复用 ProjBobcat 的 `DefaultResourceCompleter` 与 `IResourceInfoResolver` 实现；下载源可选官方 / BMCLAPI；接入 `IHttpClientFactory`。
+- **资源补全与校验**：在阶段 0 的本地存在性预检基础上增加下载与补全；复用 ProjBobcat 的 `DefaultResourceCompleter` 与 `IResourceInfoResolver` 实现；下载源可选官方 / BMCLAPI；接入 `IHttpClientFactory`。
 - **版本安装**：读取 Mojang version manifest，安装原版版本；随后支持快照与旧版本。
 - **Java 管理**：自动下载/安装合适的 Java（Mojang Runtime Manifest 或 Adoptium API），优先使用系统已装的 Java；按版本要求强制/建议匹配。
 - **账号**：微软 OAuth（设备码/浏览器）、离线账号、外置登录（Yggdrasil / authlib-injector）；多账号；凭据使用系统安全存储；完整审计日志脱敏。
-- **启动设置**：游戏窗口分辨率、JVM 参数、GC 选择、内存推荐（根据系统内存）、版本隔离默认策略与目录说明。
+- **启动设置**：游戏窗口分辨率、JVM 参数、GC 选择、内存推荐（根据系统内存）；版本隔离三态、自动判定与首页目录说明已在阶段 0 完成。
 - **实例管理（基础）**：重命名、删除（带确认）、打开实例目录；解析版本继承与加载器。
-- **错误体验**：启动前检查失败项；常见错误（Java 版本、资源缺失、内存过大）给出可操作提示；日志导出前做敏感信息清理。
+- **错误体验**：在阶段 0 的预检错误（缺客户端 jar / 运行库 / 本地库）基础上，把检查结果在启动前就展示给用户，并为 Java 版本、资源缺失、内存过大等常见错误给出可操作提示；日志导出前做敏感信息清理。
 - **真实客户端验证**：Windows 原版 1.20.x + 一个现代加载器；Linux 至少一次启动。
 
 ## 阶段 2：加载器与资源下载
@@ -66,10 +69,10 @@
 
 按优先级：
 
-1. **版本隔离、加载器注入与启动前检查**：真实游戏已可在 Windows 启动，但尚未按实例隔离游戏目录，也不会自动加载 Forge/Fabric 等 modloader；需补齐实例隔离与加载器参数，并增加“启动前 classpath/资源完整性”提示。Linux/macOS 真机启动验证排在其后。
+1. **加载器安装、资源补全与真机验证**：自动版本隔离、加载器识别与启动前本地存在性检查已完成，真实 Fabric 1.21.8 实例验证通过；下一步是加载器安装（Forge/NeoForge/Fabric/Quilt/OptiFine）、资源自动下载与补全、把预检结果提前展示，以及 Linux/macOS 真机启动验证。
 2. **CI 持续维护**：三平台工作流已通过并上传自包含产物；后续按需增加签名/Release 发布、依赖锁定、缓存与覆盖率，PR 检查保持开启。
 3. **提升后端健壮性**：
-   - 启动前检查 Java 可执行文件、版本目录 JSON、客户端 jar/libraries 是否存在；
+   - 预检已覆盖客户端 jar、解析后的运行库/本地库与资源索引，但错误文案仍是中文字符串、结果只在点击启动后可见；后续结构化为错误码/参数并在首页提前展示，补充 Java 版本过低、内存不足、原生库与平台不匹配等诊断；
    - 把内部 `LaunchSession` 提升为 Core 的 `IGameSession`（Exited/Kill/状态），并增加后端级重复启动互斥；
    - 为游戏进程退出与 App 退出顺序补充集成测试；
    - 评估替换 ProjBobcat 的档案存储 / 版本定位器：当前 locator 构造器仍会读写 `launcher_profiles.json`，只读目录或损坏档案缺少可操作的 UI 诊断，扫描与启动准备并发写档案也有风险；
@@ -97,3 +100,6 @@
 | 设置 | JSON 文件 + 校验 + 原子写入 | 透明、可手工修复；不存敏感凭据；后续账号数据另用安全存储 |
 | 离线账号 | 进程内解析器，不落盘 | 避免 2.1.2 默认解析器缺陷与对游戏目录的写入；骨架阶段足够 |
 | 测试 | xunit.v3 + 分层单测 | 轻量、跨平台；避免骨架阶段引入 UI 自动化复杂度 |
+| 版本隔离 | `Auto` / `Always` / `Never` 三态，默认 `Auto`；Auto 依据版本目录里的实例数据标记判定 | 兼容共享根目录与实例隔离两类常见布局；旧布尔设置迁移：`true` → Always，`false` → Auto |
+| 启动前检查 | 基于 ProjBobcat `ResolveGame` 解析结果做本地存在性检查，不直接读原始 JSON | 平台规则过滤/去重后判断，避免把被当前 OS 排除的库误报为缺失；只提示、不自动下载 |
+| 加载器识别 | 版本名 + `inheritsFrom` + `mainClass` + `libraries` 启发式 | 自包含整合包的目录名可能不含加载器字样；顺序 NeoForge→Forge、Quilt→Fabric |

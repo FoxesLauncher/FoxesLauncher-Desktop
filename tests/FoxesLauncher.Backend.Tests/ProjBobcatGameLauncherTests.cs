@@ -197,6 +197,159 @@ public sealed class ProjBobcatGameLauncherTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => launcher.GetInstalledVersionsAsync(gameDirectory, cts.Token));
     }
 
+    [Fact]
+    public async Task LaunchAsync_WhenClientJarIsMissing_FailsPreflightWithClearMessage()
+    {
+        using var temp = new TempDirectory();
+        var gameDirectory = GameFixtures.CreateGame(temp);
+        File.Delete(Path.Combine(gameDirectory, "versions", "1.20.1", "1.20.1.jar"));
+        var javaProvider = new FakeJavaRuntimeProvider();
+        javaProvider.Runtimes.Add(GameFixtures.Java(Path.Combine(temp.Path, "jdk17", "bin", "java"), 17));
+        using var launcher = CreateLauncher(javaProvider);
+        var progress = new RecordingProgress<LaunchLogEntry>();
+
+        var result = await launcher.LaunchAsync(CreateRequest(gameDirectory), progress);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("启动前检查未通过", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("缺少客户端 jar", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("1.20.1.jar", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("游戏启动失败", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains(progress.Values, entry => entry.Message.Contains("启动前检查未通过", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task LaunchAsync_WhenRequiredLibraryIsMissing_FailsPreflight()
+    {
+        using var temp = new TempDirectory();
+        var gameDirectory = GameFixtures.CreateGame(temp);
+        var versionsDirectory = Path.Combine(gameDirectory, "versions");
+        const string json = """
+            {
+              "id": "1.20.1",
+              "type": "release",
+              "mainClass": "net.minecraft.client.main.Main",
+              "minecraftArguments": "--username Foxes --version 1.20.1",
+              "assets": "5",
+              "assetIndex": { "id": "5", "url": "https://example.invalid/5.json" },
+              "libraries": [
+                {
+                  "name": "com.example:missing:1.0",
+                  "downloads": {
+                    "artifact": {
+                      "path": "com/example/missing/1.0/missing-1.0.jar",
+                      "url": "https://example.invalid/missing-1.0.jar"
+                    }
+                  }
+                }
+              ],
+              "javaVersion": { "component": "java-runtime-gamma", "majorVersion": 17 }
+            }
+            """;
+        GameFixtures.WriteVersion(versionsDirectory, "1.20.1", json);
+        var javaProvider = new FakeJavaRuntimeProvider();
+        javaProvider.Runtimes.Add(GameFixtures.Java(Path.Combine(temp.Path, "jdk17", "bin", "java"), 17));
+        using var launcher = CreateLauncher(javaProvider);
+
+        var result = await launcher.LaunchAsync(CreateRequest(gameDirectory));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("启动前检查未通过", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("缺少运行库/本地库：com/example/missing/1.0/missing-1.0.jar", result.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LaunchAsync_WhenLibraryIsFilteredOutForCurrentOs_DoesNotBlockPreflight()
+    {
+        using var temp = new TempDirectory();
+        var gameDirectory = GameFixtures.CreateGame(temp);
+        var versionsDirectory = Path.Combine(gameDirectory, "versions");
+        var otherOs = OperatingSystem.IsWindows() ? "osx" : "windows";
+        var json = $$"""
+            {
+              "id": "1.20.1",
+              "type": "release",
+              "mainClass": "net.minecraft.client.main.Main",
+              "minecraftArguments": "--username Foxes --version 1.20.1",
+              "assets": "5",
+              "assetIndex": { "id": "5", "url": "https://example.invalid/5.json" },
+              "libraries": [
+                {
+                  "name": "com.example:other-os:1.0",
+                  "rules": [ { "action": "allow", "os": { "name": "{{otherOs}}" } } ],
+                  "downloads": {
+                    "artifact": {
+                      "path": "com/example/other-os/1.0/other-os-1.0.jar",
+                      "url": "https://example.invalid/other-os-1.0.jar"
+                    }
+                  }
+                }
+              ],
+              "javaVersion": { "component": "java-runtime-gamma", "majorVersion": 17 }
+            }
+            """;
+        GameFixtures.WriteVersion(versionsDirectory, "1.20.1", json);
+        var missingJava = Path.Combine(temp.Path, "custom", "missing-java");
+        var javaProvider = new FakeJavaRuntimeProvider { ProbeResult = GameFixtures.Java(missingJava, 17) };
+        using var launcher = CreateLauncher(javaProvider);
+        var progress = new RecordingProgress<LaunchLogEntry>();
+
+        var result = await launcher.LaunchAsync(
+            CreateRequest(gameDirectory) with { JavaExecutablePath = missingJava },
+            progress);
+
+        Assert.False(result.Succeeded);
+        Assert.DoesNotContain("启动前检查未通过", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("游戏启动失败", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains(progress.Values, entry => entry.Message.Contains("使用 Java 17", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task LaunchAsync_WithInstanceDataAndIsolationDisabled_WarnsButContinues()
+    {
+        using var temp = new TempDirectory();
+        var gameDirectory = GameFixtures.CreateGame(temp);
+        var versionDirectory = Path.Combine(gameDirectory, "versions", "1.20.1");
+        Directory.CreateDirectory(Path.Combine(versionDirectory, "mods"));
+        var missingJava = Path.Combine(temp.Path, "custom", "missing-java");
+        var javaProvider = new FakeJavaRuntimeProvider { ProbeResult = GameFixtures.Java(missingJava, 17) };
+        using var launcher = CreateLauncher(javaProvider);
+        var progress = new RecordingProgress<LaunchLogEntry>();
+        var request = CreateRequest(gameDirectory) with
+        {
+            JavaExecutablePath = missingJava,
+            VersionIsolationMode = VersionIsolationMode.Never
+        };
+
+        var result = await launcher.LaunchAsync(request, progress);
+
+        Assert.False(result.Succeeded);
+        Assert.DoesNotContain("启动前检查未通过", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("游戏启动失败", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains(progress.Values, entry => entry.Kind == LaunchLogKind.Launcher && entry.Message.Contains("启动前检查：", StringComparison.Ordinal) && entry.Message.Contains("实例数据", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task LaunchAsync_WhenAssetIndexIsMissing_WarnsButContinues()
+    {
+        using var temp = new TempDirectory();
+        var gameDirectory = GameFixtures.CreateGame(temp);
+        File.Delete(Path.Combine(gameDirectory, "assets", "indexes", "5.json"));
+        var missingJava = Path.Combine(temp.Path, "custom", "missing-java");
+        var javaProvider = new FakeJavaRuntimeProvider { ProbeResult = GameFixtures.Java(missingJava, 17) };
+        using var launcher = CreateLauncher(javaProvider);
+        var progress = new RecordingProgress<LaunchLogEntry>();
+
+        var result = await launcher.LaunchAsync(
+            CreateRequest(gameDirectory) with { JavaExecutablePath = missingJava },
+            progress);
+
+        Assert.False(result.Succeeded);
+        Assert.DoesNotContain("启动前检查未通过", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("游戏启动失败", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains(progress.Values, entry => entry.Message.Contains("资源索引", StringComparison.Ordinal));
+    }
+
     private static ProjBobcatGameLauncher CreateLauncher(FakeJavaRuntimeProvider javaProvider) =>
         new(javaProvider, NullLogger<ProjBobcatGameLauncher>.Instance);
 

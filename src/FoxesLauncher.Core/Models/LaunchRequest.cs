@@ -20,6 +20,6 @@ public sealed record LaunchRequest
 
     public int MaxMemoryMb { get; init; } = LauncherRules.DefaultMaxMemoryMb;
 
-    /// <summary>是否启用版本隔离（每个版本使用独立的 saves / mods 等目录）。</summary>
-    public bool EnableVersionIsolation { get; init; }
+    /// <summary>版本隔离策略。决定使用版本目录还是共享 .minecraft 根目录作为游戏目录。</summary>
+    public VersionIsolationMode VersionIsolationMode { get; init; } = FoxesLauncher.Core.Models.VersionIsolationMode.Auto;
 }

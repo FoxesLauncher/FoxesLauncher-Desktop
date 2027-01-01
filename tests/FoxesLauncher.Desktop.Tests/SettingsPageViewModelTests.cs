@@ -1,3 +1,4 @@
+using FoxesLauncher.Core.Models;
 using FoxesLauncher.Core.Settings;
 using FoxesLauncher.Desktop.Services;
 using FoxesLauncher.Desktop.ViewModels;
@@ -17,7 +18,7 @@ public sealed class SettingsPageViewModelTests
             PlayerName = "Alex_01",
             MinMemoryMb = 1024,
             MaxMemoryMb = 6144,
-            EnableVersionIsolation = true
+            VersionIsolationMode = VersionIsolationMode.Always
         };
         context.Settings.Settings = settings;
 
@@ -27,7 +28,7 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal("Alex_01", context.ViewModel.PlayerName);
         Assert.Equal(1024m, context.ViewModel.MinMemoryMb);
         Assert.Equal(6144m, context.ViewModel.MaxMemoryMb);
-        Assert.True(context.ViewModel.EnableVersionIsolation);
+        Assert.Equal(VersionIsolationMode.Always, context.ViewModel.SelectedVersionIsolation.Mode);
         Assert.Equal(string.Empty, context.ViewModel.JavaExecutablePath);
         Assert.Contains("已检测到 2 个 Java 运行时", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
         Assert.Equal(context.Paths.SettingsFilePath, context.ViewModel.SettingsFilePath);
@@ -46,7 +47,7 @@ public sealed class SettingsPageViewModelTests
         context.ViewModel.PlayerName = "Alex_01";
         context.ViewModel.MinMemoryMb = 2048m;
         context.ViewModel.MaxMemoryMb = 8192m;
-        context.ViewModel.EnableVersionIsolation = true;
+        context.ViewModel.SelectedVersionIsolation = context.ViewModel.VersionIsolationOptions.Single(option => option.Mode == VersionIsolationMode.Always);
 
         await context.ViewModel.SaveCommand.ExecuteAsync(null);
 
@@ -56,7 +57,7 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal("Alex_01", context.Settings.LastSaved.PlayerName);
         Assert.Equal(2048, context.Settings.LastSaved.MinMemoryMb);
         Assert.Equal(8192, context.Settings.LastSaved.MaxMemoryMb);
-        Assert.True(context.Settings.LastSaved.EnableVersionIsolation);
+        Assert.Equal(VersionIsolationMode.Always, context.Settings.LastSaved.VersionIsolationMode);
         Assert.Null(context.Settings.LastSaved.JavaExecutablePath);
         Assert.True(context.ViewModel.HasSaveStatus);
         Assert.True(context.ViewModel.SaveStatusIsSuccess);
@@ -118,6 +119,24 @@ public sealed class SettingsPageViewModelTests
         Assert.True(context.ViewModel.HasSaveStatus);
         Assert.True(context.ViewModel.SaveStatusIsSuccess);
         Assert.Contains("已还原", context.ViewModel.SaveStatusMessage, StringComparison.Ordinal);
+        Assert.Equal(0, context.Settings.SaveCount);
+    }
+
+    [Fact]
+    public async Task VersionIsolationOptions_DefaultToAutoAndExposeDescriptions()
+    {
+        using var context = new SettingsContext();
+
+        Assert.Equal(3, context.ViewModel.VersionIsolationOptions.Count);
+        Assert.Equal(VersionIsolationMode.Auto, context.ViewModel.SelectedVersionIsolation.Mode);
+        Assert.All(context.ViewModel.VersionIsolationOptions, option =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(option.Label));
+            Assert.False(string.IsNullOrWhiteSpace(option.Description));
+        });
+
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.Equal(VersionIsolationMode.Auto, context.ViewModel.SelectedVersionIsolation.Mode);
         Assert.Equal(0, context.Settings.SaveCount);
     }
 

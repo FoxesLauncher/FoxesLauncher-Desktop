@@ -76,9 +76,17 @@
             </StackPanel>
             <StackPanel Grid.Column="1" Spacing="6">
               <TextBlock Classes="field-label" Text="版本隔离" />
-              <CheckBox IsChecked="{Binding EnableVersionIsolation, Mode=TwoWay}"
-                        Content="每个版本使用独立的 saves、mods 等目录" />
-              <TextBlock Classes="helper" Text="关闭时，所有版本共享 .minecraft 下的存档与资源。" />
+              <ComboBox ItemsSource="{Binding VersionIsolationOptions}"
+                        SelectedItem="{Binding SelectedVersionIsolation, Mode=TwoWay}"
+                        HorizontalAlignment="Stretch">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="vm:VersionIsolationOption">
+                    <TextBlock Text="{Binding Label}" FontSize="14"
+                               Foreground="{DynamicResource InkBrush}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <TextBlock Classes="helper" Text="{Binding SelectedVersionIsolation.Description}" />
             </StackPanel>
           </Grid>
 

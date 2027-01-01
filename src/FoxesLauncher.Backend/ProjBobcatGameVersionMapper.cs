@@ -34,7 +34,11 @@ internal static class ProjBobcatGameVersionMapper
             Id = id,
             Name = string.IsNullOrWhiteSpace(version.Name) ? id : version.Name,
             MinecraftVersion = string.IsNullOrWhiteSpace(version.GameBaseVersion) ? id : version.GameBaseVersion,
-            Loader = DetectLoader(version.DirName, version.InheritsFrom),
+            Loader = DetectLoader(
+                version.DirName,
+                version.InheritsFrom,
+                version.RawVersion?.MainClass,
+                version.RawVersion?.Libraries?.Select(library => library.Name)),
             RequiredJavaMajor = requiredJava is > 0 ? requiredJava : null,
             IsBroken = false
         };
@@ -55,19 +59,31 @@ internal static class ProjBobcatGameVersionMapper
         };
     }
 
-    internal static GameLoaderKind DetectLoader(string? versionId, string? inheritsFrom = null)
+    /// <summary>
+    /// 识别加载器类型：既检查版本目录名/继承来源，也检查 mainClass 与 libraries。
+    /// 自包含实例（例如名为 EndlessMC 的 Fabric 整合包）不含 fabric/forge 字样时，必须依赖后两者识别。
+    /// </summary>
+    internal static GameLoaderKind DetectLoader(
+        string? versionId,
+        string? inheritsFrom = null,
+        string? mainClass = null,
+        IEnumerable<string?>? libraryNames = null)
     {
-        // 检查版本目录名与继承来源；NeoForge 必须先于 Forge 判断。
-        var text = $"{versionId} {inheritsFrom}".ToLowerInvariant();
+        var hints = new List<string?> { versionId, inheritsFrom, mainClass };
+        if (libraryNames is not null)
+            hints.AddRange(libraryNames);
+
+        // NeoForge 必须先于 Forge，Quilt 必须先于 Fabric（Quilt 实例可能同时带 Fabric API 库）。
+        var text = string.Join(' ', hints.Where(hint => !string.IsNullOrWhiteSpace(hint))).ToLowerInvariant();
 
         if (text.Contains("neoforge", StringComparison.Ordinal))
             return GameLoaderKind.NeoForge;
         if (text.Contains("forge", StringComparison.Ordinal))
             return GameLoaderKind.Forge;
-        if (text.Contains("fabric", StringComparison.Ordinal))
-            return GameLoaderKind.Fabric;
         if (text.Contains("quilt", StringComparison.Ordinal))
             return GameLoaderKind.Quilt;
+        if (text.Contains("fabric", StringComparison.Ordinal))
+            return GameLoaderKind.Fabric;
         if (text.Contains("optifine", StringComparison.Ordinal))
             return GameLoaderKind.OptiFine;
         if (text.Contains("liteloader", StringComparison.Ordinal))

@@ -102,6 +102,9 @@
 
                 <TextBlock Text="{Binding SelectedVersionMeta}" FontSize="11.5"
                            Foreground="{DynamicResource InkSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding SelectedVersionStorageLabel}" FontSize="11"
+                           Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding SelectedVersionStorageLabel}" />
 
                 <Button Theme="{StaticResource PrimaryButtonTheme}"
                         Command="{Binding LaunchCommand}"

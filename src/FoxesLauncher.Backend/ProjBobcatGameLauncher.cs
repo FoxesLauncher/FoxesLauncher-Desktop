@@ -126,7 +126,8 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
         }
 
         var versionId = request.VersionId;
-        if (!Directory.Exists(Path.Combine(root, "versions", versionId)))
+        var versionDirectory = Path.Combine(root, "versions", versionId);
+        if (!Directory.Exists(versionDirectory))
         {
             return Fail(
                 $"未找到版本“{versionId}”。请确认游戏目录正确，并在「游戏版本」页刷新。",
@@ -170,6 +171,33 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
             var java = javaResult.Runtime;
             cancellationToken.ThrowIfCancellationRequested();
 
+            // Auto：版本目录里带 mods/config/saves 等实例数据时隔离；Always/Never 按用户选择。
+            // 与界面使用同一个 Core 策略，避免显示与实际启动目录不一致。
+            var useVersionIsolation = VersionIsolationPolicy.ShouldIsolate(
+                request.VersionIsolationMode,
+                versionDirectory);
+            var javaInfo = CreateJavaRuntimeInfo(java);
+
+            // 启动前检查放在 Java 解析之后、创建启动会话之前：缺 Java 仍先报 Java 错误；
+            // 缺少客户端 jar / 运行库 / 本地库时给出明确的中文错误，而不是把残缺版本交给 JVM。
+            var preflight = await Task.Run(
+                () => LaunchPreflight.Inspect(
+                    root,
+                    versionInfo,
+                    locator,
+                    javaInfo,
+                    useVersionIsolation),
+                cancellationToken).ConfigureAwait(false);
+
+            if (!preflight.CanLaunch)
+            {
+                var errorSummary = string.Join(" ", preflight.Errors.Take(4));
+                if (preflight.Errors.Count > 4)
+                    errorSummary += $"（另有 {preflight.Errors.Count - 4} 项）";
+
+                return Fail("启动前检查未通过：" + errorSummary, stopwatch, progress);
+            }
+
             var core = new DefaultGameCore
             {
                 RootPath = root,
@@ -181,12 +209,13 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
             var session = new LaunchSession(this, core, progress);
             _sessions[session.Id] = session;
 
+            foreach (var warning in preflight.Warnings)
+                Report(progress, LaunchLogKind.Launcher, "启动前检查：" + warning);
+
             Report(progress, LaunchLogKind.Launcher, $"正在启动 {versionInfo.Name}（{versionId}）…");
             Report(progress, LaunchLogKind.Launcher, $"使用 Java {java.MajorVersion}：{java.ExecutablePath}");
 
-            var gamePath = request.EnableVersionIsolation
-                ? Path.Combine(root, "versions", versionId)
-                : root;
+            var gamePath = useVersionIsolation ? versionDirectory : root;
 
             var launchSettings = new LaunchSettings
             {
@@ -203,7 +232,7 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
                     LauncherAccountParser = locator.LauncherAccountParser
                         ?? throw new InvalidOperationException("ProjBobcat 账号解析器未初始化。")
                 },
-                VersionInsulation = request.EnableVersionIsolation,
+                VersionInsulation = useVersionIsolation,
                 LauncherName = LauncherName,
                 EnableXmlLoggingOutput = false,
                 WindowTitle = null,
@@ -211,7 +240,7 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
                 SelectedProfile = null,
                 GameArguments = new GameArguments
                 {
-                    Java = CreateJavaRuntimeInfo(java),
+                    Java = javaInfo,
                     MinMemory = (uint)request.MinMemoryMb,
                     MaxMemory = (uint)request.MaxMemoryMb,
                     GcType = GcType.G1Gc,

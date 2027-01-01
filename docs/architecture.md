@@ -61,7 +61,9 @@ FoxesLauncher Desktop 是一个全新的 Minecraft 启动器，不基于 PCL2 �
 
 ### 4.2 设置模型与持久化
 
-- 模型：`Core/Settings/LauncherSettings.cs`，不可变 `record`：`GameDirectory`、`JavaExecutablePath`、`PlayerName`、`MinMemoryMb`、`MaxMemoryMb`、`EnableVersionIsolation`。
+- 模型：`Core/Settings/LauncherSettings.cs`，不可变 `record`：`GameDirectory`、`JavaExecutablePath`、`PlayerName`、`MinMemoryMb`、`MaxMemoryMb`、`VersionIsolationMode`（`Auto` / `Always` / `Never`，默认 `Auto`；JSON 中为 `"versionIsolationMode": "auto" | "always" | "never"`）。
+- 旧设置迁移：`JsonSettingsService` 仅在 JSON 不存在 `versionIsolationMode` 时读取旧布尔字段 `enableVersionIsolation`：`true` → `Always`，`false` → `Auto`（旧默认值）；新字段优先，不覆盖已保存的三态设置。迁移只发生在读取时，用户下次保存设置才会以新格式写回。
+- 隔离策略：`Core/Services/VersionIsolationPolicy.cs` 的 `ShouldIsolate(mode, versionDirectory)` 是唯一判定入口，界面（首页启动目录说明）与后端启动共用。`Always` / `Never` 直接返回；`Auto` 检查版本目录下是否存在实例数据标记（`mods`、`config`、`saves`、`resourcepacks`、`shaderpacks`、`options.txt`、`servers.dat`、`.fabric`、`.mixin.out`）。
 - 校验：`LauncherSettingsValidator` 与 `LauncherRules` 共享同一套规则，界面与写入层使用同一校验器。允许环境变量（例如 `%APPDATA%\.minecraft`），规范化后展开并去除末尾分隔符。
 - 持久化：`JsonSettingsService` 使用 camelCase、UTF-8 无 BOM、缩进输出；写入时先写同目录临时文件，再 `File.Move(..., overwrite: true)`，避免半写文件。
 - 损坏处理：JSON 解析失败或读取失败时记录警告并回退默认设置，不静默删除原文件；首次运行的文件缺失只返回默认值，不强行创建文件。
@@ -93,7 +95,7 @@ gameDirectory
 
 要点：
 
-- **加载器识别**是启发式：按 `neoforge → forge → fabric → quilt → optifine → liteloader` 的顺序检查版本目录名与 `inheritsFrom`。NeoForge 必须先于 Forge 判断，因为字符串包含 `forge`。未知或原版归为 `Vanilla`。
+- **加载器识别**是启发式：把版本目录名、`inheritsFrom`、`RawVersion.MainClass` 与 `RawVersion.Libraries[].Name` 合并为提示文本，按 `neoforge → forge → quilt → fabric → optifine → liteloader` 的顺序判断（NeoForge 必须先于 Forge、Quilt 必须先于 Fabric，因为库名可能包含 `forge` / `fabric`）。自包含实例（如 `EndlessMC`：目录名不含加载器字样，`mainClass` 为 `net.fabricmc.loader.impl.launch.knot.KnotClient`）必须靠 `mainClass` 与库名识别；只检查目录名的旧逻辑会把它误标为“原版”。未知或原版归为 `Vanilla`。
 - **损坏版本**仍会列出，方便用户看到问题；UI 对损坏版本显示“已损坏”标签、原因面板与“无法启动/版本文件不完整”，并确保首页不会默认选中它。
 - **ProjBobcat 的写入行为**：`DefaultVersionLocator` 的构造器会创建/读取 `launcher_profiles.json`（即使随后在对象初始化器中替换解析器，构造器也已经访问过该文件）；只要存在真实版本，`GetAllGames()` 还会为每个版本调用 `ProcessProfile` 写回档案。这是启动核心的既有行为。若目录中没有 `versions` 或版本目录不存在，适配器会提前返回/失败，不会创建目录；如果游戏目录只读或档案损坏，构造器/枚举会抛异常，扫描返回空列表并记录日志，启动会以“无法准备启动环境”失败。
 - **损坏原因修复**：`GameBrokenReason.ParentVersionNotFound` 的枚举值是 `0`，`HasFlag(0)` 恒为 `true`，因此不能使用它判断父版本问题；映射器只检查 `Parent` 标志位。相关回归测试在 `Backend.Tests/ProjBobcatGameVersionMapperTests.cs`。
@@ -155,17 +157,23 @@ gameDirectory
 2. 检查 `versions/<versionId>` 是否存在；否则返回“未找到版本…”。
 3. 在 `Task.Run` 中创建 `DefaultVersionLocator`（绑定内存账号解析器，`ClientToken` 为稳定的启动器常量）并调用 `GetGame(versionId)` 解析版本与档案；locator 构造会读写 `launcher_profiles.json`，因此不能放在 UI 线程。
 4. 解决 Java（见第 6 节）。
-5. 创建 `DefaultGameCore`（`GameLogResolver = DefaultGameLogResolver`）、`LaunchSession` 并登记到会话字典，然后才启动进程（避免进程退出事件早于登记而丢失清理）。
-6. 构造 `LaunchSettings`：
+5. 计算版本隔离：`VersionIsolationPolicy.ShouldIsolate(request.VersionIsolationMode, versions/<versionId>)` → `useVersionIsolation`，游戏目录为 `versions/<versionId>` 或游戏根。与首页“启动目录”说明使用同一个 Core 策略。
+6. 启动前检查（`LaunchPreflight.Inspect`，在 `Task.Run` 中）：调用 `locator.ResolveGame(versionInfo, NativeReplacementPolicy.Disabled, javaInfo)`，用**解析后**的 `Libraries` / `Natives` 检查文件是否存在（已按平台规则过滤并去重，避免直接检查原始 JSON 造成误报）；检查根版本客户端 jar；资源索引缺失只记为警告。Errors 阻断启动（最多列出 4 条并附其余数量），Warnings 通过启动进度报告后继续。检查放在 Java 解析之后、创建会话之前：缺 Java 仍然先报 Java 错误，缺文件时不会把残缺版本交给 JVM。
+   - 另有两类隔离提示（均为警告）：版本含实例数据但本次为共享启动；已隔离但 mod 只在根 `mods` 而版本目录没有。
+7. 创建 `DefaultGameCore`（`GameLogResolver = DefaultGameLogResolver`）、`LaunchSession` 并登记到会话字典，然后才启动进程（避免进程退出事件早于登记而丢失清理）。
+8. 构造 `LaunchSettings`：
    - `GameName = versionInfo.Name`（用于从 `launcher_profiles.json` 查档案）；`Version = versionId`（版本目录名）；
-   - `GamePath` 为隔离目录（如启用）或游戏根；`GameResourcePath = root`；
-   - `UseShellExecute = false` 以捕获 stdout/stderr；`VersionInsulation = request.EnableVersionIsolation`；
+   - `VersionInsulation = useVersionIsolation`：这是 ProjBobcat 2.1.2 实际决定 `--gameDir` 与进程工作目录的字段（见第 11 节）；
+   - `GamePath` 为隔离目录（如启用）或游戏根；`GameResourcePath = root`（2.1.2 中两者仅出现在启动参数日志里，不参与路径计算；因是 `required` 仍按语义填写）；
+   - `UseShellExecute = false` 以捕获 stdout/stderr；
    - `NativeReplacementPolicy = Disabled`（骨架阶段最安全，不替换本地原生库）；
    - `GameArguments`：`Java = JavaRuntimeInfo(path, OSPlatform, Architecture, false, false)`、内存、`GcType.G1Gc`、无自定义分辨率/JVM 参数；
    - `Authenticator = OfflineAuthenticator { Username = PlayerName, LauncherAccountParser = locator.LauncherAccountParser }`；
    - `GameEnvironmentVariables = []`、`UseV4NetworkingStack = false`、`PreferUtf8Encoding = true`、`AutoApplyFixForOldMultiPlayerGame = false`、`OldGameTrustStorePath = null`。
-7. 在 `Task.Run` 中调用 `core.LaunchTaskAsync(settings)`（避免阻塞 UI 线程，也避免在 Avalonia 同步上下文上死锁）。
-8. 成功：返回 PID 与耗时；失败：释放会话，把 `ErrorType` 与 `ErrorModel` 组合成面向用户的中文错误。进程启动后，游戏的生命周期由会话事件继续跟踪。
+9. 在 `Task.Run` 中调用 `core.LaunchTaskAsync(settings)`（避免阻塞 UI 线程，也避免在 Avalonia 同步上下文上死锁）。
+10. 成功：返回 PID 与耗时；失败：释放会话，把 `ErrorType` 与 `ErrorModel` 组合成面向用户的中文错误。进程启动后，游戏的生命周期由会话事件继续跟踪。
+
+> **真实实例验证（2027-01-02）**：把 `D:\PCL2\.minecraft\versions\EndlessMC` 复制到临时游戏目录（`libraries` / `assets` 用只读 junction 共享，`mods` 与 `config` 复制），使用默认 `auto` 设置启动。启动器识别为 Fabric，首页显示“启动目录：实例隔离（自动）· versions\EndlessMC”；预检通过；游戏日志出现 `Loading Minecraft 1.21.8 with Fabric Loader 0.20.1` 与 `Loading 148 mods:`，进入标题画面；优雅关闭后退出码 0，原实例日志时间戳未变。Fabric 的入口来自版本 JSON 自身的 `mainClass` 与库，不需要额外启动参数。
 
 ### 7.2 会话与事件
 
@@ -237,10 +245,10 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 
 | 测试项目 | 覆盖重点 | 数量 |
 | --- | --- | --- |
-| `FoxesLauncher.Core.Tests` | 设置读写/损坏回退/校验/规范化、启动请求校验、Java 选择策略、版本自然排序、凭据脱敏 | 76 |
+| `FoxesLauncher.Core.Tests` | 设置读写/损坏回退/校验/规范化、旧布尔字段迁移、版本隔离策略、启动请求校验、Java 选择策略、版本自然排序、凭据脱敏 | 93 |
 | `FoxesLauncher.Platform.Tests` | 便携与默认路径布局、Java 输出解析、版本号/架构映射、探测健壮性 | 35 |
-| `FoxesLauncher.Backend.Tests` | 加载器/损坏原因映射、真实 ProjBobcat 版本扫描与数字排序、启动前置校验、显式 Java 探测、进程启动失败路径、启动/错误/退出日志脱敏 | 36 |
-| `FoxesLauncher.Desktop.Tests` | 首页环境加载/状态机/启动日志/错误重试/快速退出竞态、设置保存与还原、版本页状态、导航 | 23 |
+| `FoxesLauncher.Backend.Tests` | 加载器/损坏原因映射（含自包含实例的 `mainClass`/`libraries` 识别）、真实 ProjBobcat 版本扫描与数字排序、启动前自检（缺 jar/运行库、平台规则过滤、隔离提示）、显式 Java 探测、进程启动失败路径、启动/错误/退出日志脱敏 | 44 |
+| `FoxesLauncher.Desktop.Tests` | 首页环境加载/状态机/启动日志/错误重试/快速退出竞态、首页启动目录显示、设置（隔离三态保存与还原）、版本页状态、导航 | 27 |
 
 测试项目统一使用 **xunit.v3 3.2.2**。`.editorconfig` 对 `tests/**/*.cs` 关闭了 `xUnit1051`（测试中的临时文件调用无需逐一传取消令牌）；生产代码仍启用 `TreatWarningsAsErrors`。
 
@@ -250,9 +258,9 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 restore → build (Release) → test (Release, --no-build) → publish self-contained (win-x64 / linux-x64 / osx-arm64) → upload artifact (7 天)
 ```
 
-2027-01-01 的 [运行 #53151462854](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/runs/53151462854) 中，三个平台任务全部通过（构建、170 项测试、自包含发布、artifact 上传），产物为 `FoxesLauncher-win-x64`、`FoxesLauncher-linux-x64`、`FoxesLauncher-osx-arm64`。
+2027-01-02 的 `main` 运行（见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)）中，三个平台任务全部通过（构建、199 项测试、自包含发布、artifact 上传），产物为 `FoxesLauncher-win-x64`、`FoxesLauncher-linux-x64`、`FoxesLauncher-osx-arm64`。macOS runner 固定为 `macos-15`，避免 `macos-latest` 短暂排队波动。
 
-**验证边界**：应用窗口、设置、真实游戏启动由维护者在 Windows 本机验证（`D:\PCL2\.minecraft\versions\EndlessMC`，启动正常；版本隔离与加载器注入尚未实现，因此不会自动加载 modloader）。Linux/macOS 已由 CI 验证构建、测试与自包含发布，但尚未做真机游戏启动验证；微软/外置正版账号与资源自动补全未验证。Backend 的启动成功路径没有自动化测试（需要真实 Minecraft 或可控制的模拟 JVM）；骨架通过手工的合成版本目录 + 模拟 Java 运行时验证了成功、失败、日志与退出恢复。
+**验证边界**：应用窗口、设置、真实游戏启动由维护者在 Windows 本机验证（2027-01-02：`EndlessMC` 的临时副本在自动隔离下以 Fabric Loader 0.20.1 启动，加载 148 个 mod，退出码 0；真实 `D:\PCL2\.minecraft` 未被写入）。三态版本隔离、旧设置迁移、加载器识别与启动前检查由单元测试覆盖；真实实例只验证了 `auto` 隔离与预检通过。Linux/macOS 已由 CI 验证构建、测试与自包含发布，但尚未做真机游戏启动验证；微软/外置正版账号、加载器安装与资源自动补全未验证。Backend 的启动成功路径没有自动化测试（需要真实 Minecraft 或可控制的模拟 JVM）；本轮通过临时夹具完成了真实进程的手工 E2E。
 
 ## 11. ProjBobcat 2.1.2 集成备忘
 
@@ -267,7 +275,8 @@ restore → build (Release) → test (Release, --no-build) → publish self-cont
 7. **Java**：`GameArguments.Java` 是 `JavaRuntimeInfo(JavaPath, JavaPlatform, JavaArch, UseSystemGlfwOnLinux, UseSystemOpenAlOnLinux)`；Java 路径为空只会在启动阶段返回 `NoJava`，所以本适配器在进入 ProjBobcat 之前自行解析 Java。ProjBobcat 不检测 Java 版本，也不自动下载 Java。
 8. **版本扫描要求**：版本目录需要包含可解析的 JSON（`mainClass` 非空，且 `minecraftArguments` 或 `arguments` 至少有一个）；继承版本的父版本必须存在。缺少 JSON 的目录会产生 `BrokenVersionInfo`。
 9. **平台注意**：ProjBobcat 包为 `net10.0`（非 Windows 专用 TFM），但部分辅助 API 依赖 Windows 组件；骨架使用的路径未调用这些 API。真正的 Linux/macOS 启动仍需 CI 与真机验证。
-10. **合成版本启动失败的典型原因**：若版本没有 libraries/jar，生成的 `-cp` 后直接跟主类，Java 会把主类当作 classpath 值并把后续参数当作 JVM 选项（例如出现 `Unrecognized option: --username`）。这不是启动器参数映射错误，而是资源不完整；阶段 1 的资源补全要解决这一点。
+10. **合成版本启动失败的典型原因**：若版本没有 libraries/jar，生成的 `-cp` 后直接跟主类，Java 会把主类当作 classpath 值并把后续参数当作 JVM 选项（例如出现 `Unrecognized option: --username`）。这不是启动器参数映射错误，而是资源不完整；现在启动前检查会先报“缺少客户端 jar / 运行库”，不会再把这样的版本交给 JVM，资源自动补全仍是阶段 1 的工作。
+11. **版本隔离与 `GamePath`**：`LaunchSettings.VersionInsulation` 是 2.1.2 中决定游戏目录的字段：`DefaultLaunchArgumentParser` 据此选择 `--gameDir`（`versions/<Version>` 或根目录），`DefaultGameCore` 据此选择进程工作目录；`libraries` / `assets` / `natives` 仍在根目录解析。自包含的 Fabric / Forge 版本不需要额外参数，`VersionInsulation=true` 即可加载版本目录下的 `mods` / `config` / `saves`。`GamePath` / `GameResourcePath` 在 2.1.2 中只被打印到启动参数日志，不参与路径计算；只改它们不会切换游戏目录。升级 ProjBobcat 时需重新核对该行为。
 
 ## 12. 如何扩展
 
@@ -302,11 +311,11 @@ Core 的 `IGameLauncher` 是唯一入口。新增 Backend 实现（如 CmlLib �
 
 ## 13. 已知技术债与后续优先级
 
-1. **版本隔离与加载器注入**（优先）：Windows 上真实版本已可启动，但尚未实现实例目录隔离与 Forge/Fabric 等 modloader 的自动加载；Linux/macOS 真机游戏启动仍待验证。
-2. **启动前资源校验/补全**：把“缺 jar/libraries 导致 JVM 参数错位”的错误变成明确的启动前提示或自动补全。
+1. **加载器安装与资源补全**（优先）：已有版本自带的 Fabric 等加载器可随版本启动（Windows 已用真实 1.21.8 Fabric 实例验证自动隔离生效）；加载器安装（Forge/NeoForge/Fabric/Quilt/OptiFine）与资源自动下载/补全尚未实现；Linux/macOS 真机游戏启动仍待验证。
+2. **启动前检查的补全与前置展示**：预检当前只做本地存在性检查，错误仅在点击启动后由后端报告；后续在首页/版本页提前展示、增加资源自动补全与更细的诊断（如内存不足、原生库与平台不匹配）。
 3. **账号持久化与安全**：当前只支持离线；引入真实账号时使用系统凭据库。
 4. **UI 自动化与无障碍**：已补侧边栏可读名称与图标按钮名称、主要文字对比度；仍需表单标签关联、live region、日志复制、键盘导航测试与 headless 渲染测试。当前 UI 验证依赖手工操作。
-5. **CI 产物与覆盖**：三平台 CI 已通过（run #53151462854），自包含产物保留 7 天；后续可增加 NuGet lock、代码覆盖率、构建签名与基于 tag 的 Release 发布。
+5. **CI 产物与覆盖**：三平台 CI 已通过（见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)），自包含产物保留 7 天；后续可增加 NuGet lock、代码覆盖率、构建签名与基于 tag 的 Release 发布。
 6. **本地化与主题**：当前固定简体中文与浅色主题；后续抽出资源字典与主题切换。
 7. **单实例、自更新、崩溃报告**：产品化前必须补齐。
 8. **版本扫描性能**：每次进入首页/版本页都会重新扫描版本与 Java；后续可引入缓存与失效通知（当前 Java 探测是主要耗时）。
