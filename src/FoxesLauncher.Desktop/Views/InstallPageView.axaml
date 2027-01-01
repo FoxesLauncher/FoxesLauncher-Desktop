@@ -13,7 +13,7 @@
           <TextBlock Classes="eyebrow" Text="INSTALL" />
           <TextBlock Classes="page-title" Text="安装版本" />
           <TextBlock Classes="page-subtitle" MaxWidth="620"
-                     Text="安装 Minecraft 原版，或为已安装的原版添加 Fabric 加载器。游戏目录与下载源取自设置；已存在的完整文件会被跳过。" />
+                     Text="安装 Minecraft 原版，或为已安装的原版添加 Fabric / Forge 加载器。游戏目录与下载源取自设置；已存在的完整文件会被跳过。" />
         </StackPanel>
         <Button Grid.Column="1" Theme="{StaticResource SecondaryButtonTheme}"
                 Command="{Binding RefreshCommand}" VerticalAlignment="Bottom" Padding="14,9">
@@ -204,6 +204,65 @@
 
           <TextBlock IsVisible="{Binding ShowFabricNoBaseHint}" Classes="helper" TextWrapping="Wrap"
                      Text="还没有可用的原版版本。请先在上方安装一个原版版本；安装完成后这里会自动出现可选的原版版本与 Fabric 版本列表。" />
+        </StackPanel>
+      </Border>
+
+      <!-- 安装 Forge 加载器 -->
+      <Border Classes="card" Padding="18,16">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="3">
+            <TextBlock Classes="section-title" Text="安装 Forge 加载器" />
+            <TextBlock Classes="helper" Text="通过 Forge 官方安装器创建实例：需要已安装原版与可用 Java；安装器会下载 Forge 库并运行处理器，首次安装通常需要几十秒到数分钟，且需要网络。不会删除已有实例或存档。" />
+          </StackPanel>
+
+          <StackPanel Spacing="8" IsVisible="{Binding HasForgeBaseVersions}">
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+              <StackPanel Spacing="5">
+                <TextBlock Classes="field-label" Text="Minecraft 原版版本" />
+                <ComboBox ItemsSource="{Binding ForgeBaseVersions}"
+                          SelectedItem="{Binding SelectedForgeBaseVersion, Mode=TwoWay}"
+                          HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:VersionOptionViewModel">
+                      <TextBlock Text="{Binding Headline}" FontSize="14" Foreground="{DynamicResource InkBrush}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="5">
+                <TextBlock Classes="field-label" Text="Forge 版本" />
+                <ComboBox ItemsSource="{Binding ForgeLoaderVersions}"
+                          SelectedItem="{Binding SelectedForgeLoaderVersion, Mode=TwoWay}"
+                          HorizontalAlignment="Stretch"
+                          PlaceholderText="正在读取 Forge 版本…">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LoaderVersionOptionViewModel">
+                      <TextBlock Text="{Binding DisplayLabel}" FontSize="14" Foreground="{DynamicResource InkBrush}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+            </Grid>
+            <TextBlock Text="{Binding ForgeLoaderHint}" IsVisible="{Binding HasForgeLoaderHint}"
+                       Classes="helper" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+              <TextBlock Text="{Binding ForgeTargetLabel}" FontSize="12.5" VerticalAlignment="Center"
+                         Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+              <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
+                      Command="{Binding InstallForgeCommand}" VerticalAlignment="Center" Padding="18,10">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Path Data="{StaticResource IconDownload}" Width="15" Height="15" Stretch="Uniform"
+                        Stroke="#FFFFFF" StrokeThickness="1.9"
+                        StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding InstallForgeButtonText}" FontSize="13.5" FontWeight="SemiBold"
+                             Foreground="#FFFFFF" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </Grid>
+          </StackPanel>
+
+          <TextBlock IsVisible="{Binding ShowForgeNoBaseHint}" Classes="helper" TextWrapping="Wrap"
+                     Text="还没有可用的原版版本。请先在上方安装一个原版版本；安装完成后这里会自动出现可选的原版版本与 Forge 版本列表。" />
         </StackPanel>
       </Border>
 

@@ -31,6 +31,8 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     private bool _acceptInstallProgress;
     private int _fabricLoaderRequestId;
     private bool _suppressFabricReload;
+    private int _forgeLoaderRequestId;
+    private bool _suppressForgeReload;
 
     public InstallPageViewModel(
         IGameInstallService installService,
@@ -55,25 +57,39 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
 
     public ObservableCollection<LoaderVersionOptionViewModel> FabricLoaderVersions { get; } = [];
 
+    public ObservableCollection<VersionOptionViewModel> ForgeBaseVersions { get; } = [];
+
+    public ObservableCollection<LoaderVersionOptionViewModel> ForgeLoaderVersions { get; } = [];
+
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
     [NotifyPropertyChangedFor(nameof(ShowFabricNoBaseHint))]
+    [NotifyPropertyChangedFor(nameof(ShowForgeNoBaseHint))]
     public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
     [NotifyPropertyChangedFor(nameof(InstallButtonText))]
     public partial bool IsInstalling { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(InstallFabricButtonText))]
+    [NotifyPropertyChangedFor(nameof(InstallButtonText))]
     public partial bool IsInstallingFabric { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(InstallForgeButtonText))]
+    [NotifyPropertyChangedFor(nameof(InstallButtonText))]
+    public partial bool IsInstallingForge { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
     public partial bool IsGameDirectoryValid { get; set; }
 
     [ObservableProperty]
@@ -94,11 +110,36 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     public partial LoaderVersionOptionViewModel? SelectedFabricLoaderVersion { get; set; }
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
+    [NotifyPropertyChangedFor(nameof(ForgeTargetLabel))]
+    public partial VersionOptionViewModel? SelectedForgeBaseVersion { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
+    [NotifyPropertyChangedFor(nameof(ForgeTargetLabel))]
+    [NotifyPropertyChangedFor(nameof(InstallForgeButtonText))]
+    public partial LoaderVersionOptionViewModel? SelectedForgeLoaderVersion { get; set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowFabricNoBaseHint))]
     public partial bool HasFabricBaseVersions { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowForgeNoBaseHint))]
+    public partial bool HasForgeBaseVersions { get; set; }
+
+    [ObservableProperty]
     public partial bool IsLoadingFabricLoaders { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoadingForgeLoaders { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasForgeLoaderHint { get; set; }
+
+    [ObservableProperty]
+    public partial string ForgeLoaderHint { get; set; } = string.Empty;
+
 
     [ObservableProperty]
     public partial bool HasFabricLoaderHint { get; set; }
@@ -160,21 +201,34 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
 
     public bool ShowFabricNoBaseHint => !HasFabricBaseVersions && !IsLoading;
 
+    public bool ShowForgeNoBaseHint => !HasForgeBaseVersions && !IsLoading;
+
     public string SelectedVersionSummary => SelectedVersion is null
         ? "请选择一个要安装的版本。"
         : SelectedVersion.IsInstalled
             ? $"{SelectedVersion.Id} · 已安装，可回到首页启动"
             : $"{SelectedVersion.Id} · {SelectedVersion.RowMeta}";
 
-    public string InstallButtonText => IsInstallingFabric
-        ? SelectedVersion is { IsInstalled: true } ? "已安装" : "安装所选版本"
-        : IsInstalling
+    public string InstallButtonText => SelectedVersion is { IsInstalled: true }
+        ? "已安装"
+        : IsInstalling && !IsInstallingFabric && !IsInstallingForge
             ? "正在安装…"
-            : SelectedVersion is { IsInstalled: true }
-                ? "已安装"
-                : "安装所选版本";
+            : "安装所选版本";
 
     public string InstallFabricButtonText => IsInstallingFabric ? "正在安装…" : "安装 Fabric";
+
+    public string InstallForgeButtonText => IsInstallingForge ? "正在安装…" : "安装 Forge";
+
+    public string ForgeTargetLabel
+    {
+        get
+        {
+            if (SelectedForgeBaseVersion is null || SelectedForgeLoaderVersion is null)
+                return "请选择要安装的原版版本与 Forge 版本。";
+
+            return $"将创建版本：{SelectedForgeBaseVersion.Id}-forge-{SelectedForgeLoaderVersion.Version}（由 Forge 官方安装器创建）";
+        }
+    }
 
     public string FabricTargetLabel
     {
@@ -220,6 +274,13 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         SelectedFabricBaseVersion is { IsBroken: false } &&
         SelectedFabricLoaderVersion is not null;
 
+    private bool CanInstallForge() =>
+        !IsLoading &&
+        !IsInstalling &&
+        IsGameDirectoryValid &&
+        SelectedForgeBaseVersion is { IsBroken: false } &&
+        SelectedForgeLoaderVersion is not null;
+
     private async Task LoadAsync()
     {
         if (IsLoading || IsInstalling)
@@ -263,6 +324,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
                 SetStatus("请先在设置中填写有效的游戏目录，再安装版本。", InstallStatusTone.Error);
 
             await LoadFabricLoadersAsync();
+            await LoadForgeLoadersAsync();
         }
         catch (Exception exception)
         {
@@ -299,20 +361,28 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
             .ToList();
 
         FabricBaseVersions.Clear();
+        ForgeBaseVersions.Clear();
         foreach (var version in bases)
+        {
             FabricBaseVersions.Add(version);
+            ForgeBaseVersions.Add(new VersionOptionViewModel(version.Version));
+        }
 
         HasFabricBaseVersions = bases.Count > 0;
+        HasForgeBaseVersions = bases.Count > 0;
 
         // 这里只更新选择；加载器列表由调用方显式刷新，避免属性变化触发重复请求。
         _suppressFabricReload = true;
+        _suppressForgeReload = true;
         try
         {
-            SelectedFabricBaseVersion = bases.FirstOrDefault(version => version.Id == previousBaseId) ?? bases.FirstOrDefault();
+            SelectedFabricBaseVersion = FabricBaseVersions.FirstOrDefault(version => version.Id == previousBaseId) ?? FabricBaseVersions.FirstOrDefault();
+            SelectedForgeBaseVersion = ForgeBaseVersions.FirstOrDefault(version => version.Id == previousBaseId) ?? ForgeBaseVersions.FirstOrDefault();
         }
         finally
         {
             _suppressFabricReload = false;
+            _suppressForgeReload = false;
         }
     }
 
@@ -374,7 +444,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         }
     }
 
-    private async Task RefreshInstalledAndFabricAsync(string? preferBaseId)
+    private async Task RefreshInstalledAndLoadersAsync(string? preferBaseId)
     {
         if (!IsGameDirectoryValid)
             return;
@@ -384,6 +454,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
             var installed = await _launcher.GetInstalledVersionsAsync(GameDirectory);
             ApplyInstalledVersions(installed, preferBaseId);
             await LoadFabricLoadersAsync();
+            await LoadForgeLoadersAsync();
         }
         catch (Exception exception)
         {
@@ -391,6 +462,64 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
                 "刷新已安装版本失败：{ExceptionType}: {ExceptionMessage}",
                 exception.GetType().Name,
                 SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
+        }
+    }
+
+    private async Task LoadForgeLoadersAsync()
+    {
+        var baseVersion = SelectedForgeBaseVersion;
+        var generation = ++_forgeLoaderRequestId;
+
+        ForgeLoaderVersions.Clear();
+        SelectedForgeLoaderVersion = null;
+        HasForgeLoaderHint = false;
+        ForgeLoaderHint = string.Empty;
+
+        if (baseVersion is null || baseVersion.IsBroken || !IsGameDirectoryValid)
+            return;
+
+        IsLoadingForgeLoaders = true;
+        HasForgeLoaderHint = true;
+        ForgeLoaderHint = "正在读取 Forge 版本…";
+
+        try
+        {
+            var options = await _loaderInstallService.GetLoaderVersionsAsync(baseVersion.Id, GameLoaderKind.Forge);
+            if (generation != _forgeLoaderRequestId)
+                return;
+
+            foreach (var option in options)
+                ForgeLoaderVersions.Add(new LoaderVersionOptionViewModel(option));
+
+            if (ForgeLoaderVersions.Count == 0)
+            {
+                HasForgeLoaderHint = true;
+                ForgeLoaderHint = $"Minecraft {baseVersion.Id} 没有可用的 Forge 版本。";
+                return;
+            }
+
+            SelectedForgeLoaderVersion = ForgeLoaderVersions.FirstOrDefault(option => option.Option.IsStable)
+                                         ?? ForgeLoaderVersions[0];
+            HasForgeLoaderHint = true;
+            ForgeLoaderHint = $"共 {ForgeLoaderVersions.Count} 个 Forge 版本（默认选择最新版本）。";
+        }
+        catch (Exception exception)
+        {
+            if (generation != _forgeLoaderRequestId)
+                return;
+
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogWarning(
+                "获取 Forge 版本失败：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                safeError);
+            HasForgeLoaderHint = true;
+            ForgeLoaderHint = "获取 Forge 版本失败：" + safeError;
+        }
+        finally
+        {
+            if (generation == _forgeLoaderRequestId)
+                IsLoadingForgeLoaders = false;
         }
     }
 
@@ -485,7 +614,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
             _installedVersionIds.Add(string.IsNullOrWhiteSpace(result.VersionId) ? selected.Id : result.VersionId);
             ApplyFilter();
             // 刷新已安装版本，让新装的原版立即出现在 Fabric “原版版本”下拉框中。
-            await RefreshInstalledAndFabricAsync(selected.Id);
+            await RefreshInstalledAndLoadersAsync(selected.Id);
             SetStatus(
                 $"已安装 {selected.Id}：新增 {result.DownloadedFiles} 个文件，跳过 {result.SkippedFiles} 个已有文件。可回到首页启动，也可以继续为它安装 Fabric。",
                 InstallStatusTone.Success);
@@ -634,10 +763,128 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         }
     }
 
+    [RelayCommand(CanExecute = nameof(CanInstallForge))]
+    private async Task InstallForgeAsync()
+    {
+        var baseVersion = SelectedForgeBaseVersion;
+        var loaderVersion = SelectedForgeLoaderVersion;
+        if (baseVersion is null || loaderVersion is null || IsInstalling || !IsGameDirectoryValid)
+            return;
+
+        IsInstalling = true;
+        IsInstallingForge = true;
+        ShowInstallProgress = true;
+        InstallProgressPercent = 0;
+        InstallProgressMessage = "正在准备安装 Forge…";
+        HasStatus = false;
+        StatusMessage = string.Empty;
+
+        int installSessionId;
+        lock (_progressGate)
+        {
+            installSessionId = ++_installSessionId;
+            _acceptInstallProgress = true;
+        }
+
+        var progress = new Progress<InstallProgress>(entry =>
+        {
+            lock (_progressGate)
+            {
+                if (installSessionId != _installSessionId || !_acceptInstallProgress || !IsInstalling)
+                    return;
+
+                InstallProgressPercent = Math.Clamp(entry.Fraction * 100, 0, 100);
+                InstallProgressMessage = entry.Message;
+            }
+        });
+
+        try
+        {
+            var result = await _loaderInstallService.InstallLoaderAsync(
+                new LoaderInstallRequest
+                {
+                    GameDirectory = _settings.GameDirectory,
+                    MinecraftVersion = baseVersion.Id,
+                    Loader = GameLoaderKind.Forge,
+                    LoaderVersion = loaderVersion.Version,
+                    JavaExecutablePath = _settings.JavaExecutablePath,
+                    DownloadSource = _settings.DownloadSource
+                },
+                progress);
+            lock (_progressGate)
+            {
+                _acceptInstallProgress = false;
+            }
+
+            if (!result.Succeeded)
+            {
+                InstallProgressMessage = "安装未完成";
+                SetStatus("安装 Forge 失败：" + (result.ErrorMessage ?? "未知错误。"), InstallStatusTone.Error);
+                _logger.LogWarning(
+                    "安装 Forge {LoaderVersion}（Minecraft {MinecraftVersion}）失败：{ErrorMessage}",
+                    loaderVersion.Version,
+                    baseVersion.Id,
+                    SensitiveDataRedactor.RedactAndTruncate(result.ErrorMessage ?? string.Empty, 300));
+                return;
+            }
+
+            InstallProgressPercent = 100;
+            InstallProgressMessage = "Forge 安装完成";
+            var installedId = string.IsNullOrWhiteSpace(result.VersionId)
+                ? $"{baseVersion.Id}-forge-{loaderVersion.Version}"
+                : result.VersionId;
+            _installedVersionIds.Add(installedId);
+            ApplyFilter();
+            SetStatus(
+                $"已安装 Forge {loaderVersion.Version}（版本 {installedId}）：新增 {result.DownloadedFiles} 个文件，跳过 {result.SkippedFiles} 个已有文件。可回到首页启动。",
+                InstallStatusTone.Success);
+            _logger.LogInformation(
+                "已安装 Forge {LoaderVersion}（{VersionId}）：新增 {DownloadedFiles} 个文件，跳过 {SkippedFiles} 个文件",
+                loaderVersion.Version,
+                installedId,
+                result.DownloadedFiles,
+                result.SkippedFiles);
+        }
+        catch (OperationCanceledException)
+        {
+            InstallProgressMessage = "安装已取消";
+            SetStatus("安装 Forge 已取消。", InstallStatusTone.Error);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(
+                "安装 Forge 时出现未处理的异常：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                safeError);
+            InstallProgressMessage = "安装未完成";
+            SetStatus("安装 Forge 失败：" + safeError, InstallStatusTone.Error);
+        }
+        finally
+        {
+            lock (_progressGate)
+            {
+                _acceptInstallProgress = false;
+            }
+
+            IsInstallingForge = false;
+            IsInstalling = false;
+            InstallCommand.NotifyCanExecuteChanged();
+            InstallFabricCommand.NotifyCanExecuteChanged();
+            InstallForgeCommand.NotifyCanExecuteChanged();
+        }
+    }
+
     partial void OnSelectedFabricBaseVersionChanged(VersionOptionViewModel? value)
     {
         if (!_suppressFabricReload && !IsLoading)
             _ = LoadFabricLoadersAsync();
+    }
+
+    partial void OnSelectedForgeBaseVersionChanged(VersionOptionViewModel? value)
+    {
+        if (!_suppressForgeReload && !IsLoading)
+            _ = LoadForgeLoadersAsync();
     }
 
     partial void OnFilterTextChanged(string value)

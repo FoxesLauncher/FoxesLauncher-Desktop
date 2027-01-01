@@ -14,7 +14,10 @@ public static class BackendServiceCollectionExtensions
 
         services.AddSingleton<IGameLauncher, ProjBobcatGameLauncher>();
         services.AddSingleton<IGameInstallService, GameInstallService>();
-        services.AddSingleton<ILoaderInstallService, FabricLoaderInstallService>();
+        services.AddSingleton<FabricLoaderInstallService>();
+        services.AddSingleton<IForgeInstallerRunner, ProcessForgeInstallerRunner>();
+        services.AddSingleton<ForgeLoaderInstallService>();
+        services.AddSingleton<ILoaderInstallService, CompositeLoaderInstallService>();
         services.AddSingleton<IGameInstanceService, GameInstanceService>();
 
         // 安装与补全自行用取消令牌控制每次请求的超时；HttpClient 默认的 100 秒总超时会截断慢速大文件。

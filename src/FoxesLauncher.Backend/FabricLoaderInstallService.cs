@@ -132,6 +132,9 @@ public sealed class FabricLoaderInstallService : ILoaderInstallService
         if (validationErrors.Count > 0)
             return InstallResult.Failure(string.Join(" ", validationErrors), request.VersionId ?? string.Empty);
 
+        if (request.Loader != GameLoaderKind.Fabric)
+            return InstallResult.Failure("此服务只支持 Fabric 加载器。", request.VersionId ?? string.Empty);
+
         cancellationToken.ThrowIfCancellationRequested();
 
         var targetId = request.ResolveVersionId();

@@ -3,7 +3,7 @@ using FoxesLauncher.Core.Models;
 namespace FoxesLauncher.Core.Abstractions;
 
 /// <summary>
-/// 为已安装的 Minecraft 版本安装加载器。当前只支持 Fabric；Forge/NeoForge 等需要运行安装器处理器，留待后续阶段。
+/// 为已安装的 Minecraft 版本安装加载器。当前支持 Fabric（官方 Meta profile）与 Forge（官方安装器）；Quilt/NeoForge 等留待后续阶段。
 /// </summary>
 public interface ILoaderInstallService
 {

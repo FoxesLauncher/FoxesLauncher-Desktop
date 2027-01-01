@@ -12,24 +12,26 @@ public sealed record LoaderInstallRequest
 
     public string LoaderVersion { get; init; } = string.Empty;
 
-    /// <summary>目标版本 ID；为空时使用 “{Minecraft 版本}-fabric-{加载器版本}”。</summary>
+    /// <summary>目标版本 ID；为空时使用默认版本名（Fabric：{mc}-fabric-{loader}；Forge：{mc}-forge-{loader}）。</summary>
     public string? VersionId { get; init; }
 
     public DownloadSource DownloadSource { get; init; } = DownloadSource.Official;
 
-    /// <summary>解析最终写入的版本目录名。</summary>
-    public string ResolveVersionId()
+    /// <summary>可选的 Java 可执行文件；Forge 官方安装器需要 Java，留空时自动选择。</summary>
+    public string? JavaExecutablePath { get; init; }
+
+    /// <summary>默认版本目录名（未指定 VersionId 时使用）。</summary>
+    public string DefaultVersionId => $"{MinecraftVersion.Trim()}-{LoaderSuffix}-{LoaderVersion.Trim()}";
+
+    /// <summary>解析最终写入/期望的版本目录名。</summary>
+    public string ResolveVersionId() =>
+        string.IsNullOrWhiteSpace(VersionId) ? DefaultVersionId : VersionId.Trim();
+
+    private string LoaderSuffix => Loader switch
     {
-        if (!string.IsNullOrWhiteSpace(VersionId))
-            return VersionId.Trim();
-
-        var suffix = Loader switch
-        {
-            GameLoaderKind.Fabric => "fabric",
-            GameLoaderKind.Quilt => "quilt",
-            _ => "loader"
-        };
-
-        return $"{MinecraftVersion.Trim()}-{suffix}-{LoaderVersion.Trim()}";
-    }
+        GameLoaderKind.Fabric => "fabric",
+        GameLoaderKind.Quilt => "quilt",
+        GameLoaderKind.Forge => "forge",
+        _ => "loader"
+    };
 }

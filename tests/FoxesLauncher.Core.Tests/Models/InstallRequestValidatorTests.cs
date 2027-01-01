@@ -100,19 +100,52 @@ public sealed class InstallRequestValidatorTests
     }
 
     [Fact]
-    public void ValidateLoader_WithNonFabricLoader_ReturnsError()
+    public void ValidateLoader_WithUnsupportedLoader_ReturnsError()
+    {
+        var request = new LoaderInstallRequest
+        {
+            GameDirectory = Path.Combine(Path.GetTempPath(), ".minecraft"),
+            MinecraftVersion = "1.21.8",
+            Loader = GameLoaderKind.Quilt,
+            LoaderVersion = "0.30.2"
+        };
+
+        var errors = InstallRequestValidator.Validate(request);
+
+        Assert.Contains(errors, error => error.Contains("Fabric", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ValidateLoader_WithForgeRequest_HasNoErrorsAndResolvesDefaultVersionId()
     {
         var request = new LoaderInstallRequest
         {
             GameDirectory = Path.Combine(Path.GetTempPath(), ".minecraft"),
             MinecraftVersion = "1.21.8",
             Loader = GameLoaderKind.Forge,
-            LoaderVersion = "47.2.0"
+            LoaderVersion = "58.1.26"
+        };
+
+        Assert.Empty(InstallRequestValidator.Validate(request));
+        Assert.Equal("1.21.8-forge-58.1.26", request.ResolveVersionId());
+        Assert.Equal("1.21.8-forge-58.1.26", request.DefaultVersionId);
+    }
+
+    [Fact]
+    public void ValidateLoader_WithForgeCustomVersionId_ReturnsError()
+    {
+        var request = new LoaderInstallRequest
+        {
+            GameDirectory = Path.Combine(Path.GetTempPath(), ".minecraft"),
+            MinecraftVersion = "1.21.8",
+            Loader = GameLoaderKind.Forge,
+            LoaderVersion = "58.1.26",
+            VersionId = "MyForge"
         };
 
         var errors = InstallRequestValidator.Validate(request);
 
-        Assert.Contains(errors, error => error.Contains("Fabric", StringComparison.Ordinal));
+        Assert.Contains(errors, error => error.Contains("固定的版本名", StringComparison.Ordinal));
     }
 
     [Theory]

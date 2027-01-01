@@ -206,9 +206,15 @@ internal sealed class FakeLoaderInstallService : ILoaderInstallService
 {
     public List<LoaderVersionOption> LoaderVersions { get; set; } = [];
 
+    public List<LoaderVersionOption> ForgeLoaderVersions { get; set; } = [];
+
     public Func<string, GameLoaderKind, IReadOnlyList<LoaderVersionOption>>? LoaderVersionsHandler { get; set; }
 
     public Exception? LoaderVersionsException { get; set; }
+
+    public Exception? ForgeLoaderVersionsException { get; set; }
+
+    public List<(string MinecraftVersion, GameLoaderKind Loader)> LoaderVersionRequests { get; } = [];
 
     public int LoaderVersionsRequestCount { get; private set; }
 
@@ -230,12 +236,25 @@ internal sealed class FakeLoaderInstallService : ILoaderInstallService
         LoaderVersionsRequestCount++;
         LastLoaderMinecraftVersion = minecraftVersion;
         LastLoaderKind = loader;
+        LoaderVersionRequests.Add((minecraftVersion, loader));
 
-        if (LoaderVersionsException is not null)
+        if (loader == GameLoaderKind.Forge)
+        {
+            if (ForgeLoaderVersionsException is not null)
+                throw ForgeLoaderVersionsException;
+        }
+        else if (LoaderVersionsException is not null)
+        {
             throw LoaderVersionsException;
+        }
+
+        if (LoaderVersionsHandler is not null)
+            return Task.FromResult(LoaderVersionsHandler(minecraftVersion, loader));
 
         return Task.FromResult<IReadOnlyList<LoaderVersionOption>>(
-            LoaderVersionsHandler is null ? LoaderVersions : LoaderVersionsHandler(minecraftVersion, loader));
+            loader == GameLoaderKind.Forge
+                ? ForgeLoaderVersions.Select(option => option with { Loader = GameLoaderKind.Forge, MinecraftVersion = minecraftVersion }).ToList()
+                : LoaderVersions);
     }
 
     public Task<InstallResult> InstallLoaderAsync(

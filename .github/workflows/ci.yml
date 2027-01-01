@@ -31,7 +31,9 @@ jobs:
             rid: win-x64
           - os: ubuntu-latest
             rid: linux-x64
-          - os: macos-15
+          # GitHub 的 macOS arm64 池偶发长时间排队，改用 Intel 池运行构建/测试，
+          # 并在其上交叉发布 osx-arm64 自包含产物；测试本身与架构无关。
+          - os: macos-15-intel
             rid: osx-arm64
 
     steps:

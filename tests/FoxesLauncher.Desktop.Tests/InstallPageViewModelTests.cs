@@ -251,9 +251,9 @@ public sealed class InstallPageViewModelTests
         Assert.True(context.ViewModel.HasFabricBaseVersions);
         Assert.Single(context.ViewModel.FabricBaseVersions);
         Assert.Equal("1.21.8", context.ViewModel.SelectedFabricBaseVersion?.Id);
-        Assert.Equal(1, context.Loader.LoaderVersionsRequestCount);
-        Assert.Equal("1.21.8", context.Loader.LastLoaderMinecraftVersion);
-        Assert.Equal(GameLoaderKind.Fabric, context.Loader.LastLoaderKind);
+        Assert.Equal(2, context.Loader.LoaderVersionsRequestCount);
+        Assert.Contains(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.Fabric && request.MinecraftVersion == "1.21.8");
+        Assert.Contains(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.Forge && request.MinecraftVersion == "1.21.8");
         Assert.Equal(3, context.ViewModel.FabricLoaderVersions.Count);
         // 列表第一个不是稳定版；默认应选择最新的稳定版。
         Assert.Equal("0.20.1", context.ViewModel.SelectedFabricLoaderVersion?.Version);
@@ -421,11 +421,160 @@ public sealed class InstallPageViewModelTests
 
         Assert.True(context.ViewModel.HasFabricBaseVersions);
         Assert.Equal("1.21.8", context.ViewModel.SelectedFabricBaseVersion?.Id);
-        Assert.Equal(1, context.Loader.LoaderVersionsRequestCount);
+        Assert.Equal(2, context.Loader.LoaderVersionsRequestCount);
         Assert.Equal(3, context.ViewModel.FabricLoaderVersions.Count);
         Assert.Equal("0.20.1", context.ViewModel.SelectedFabricLoaderVersion?.Version);
         Assert.True(context.ViewModel.InstallFabricCommand.CanExecute(null));
         Assert.Contains("继续为它安装 Fabric", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.HasForgeBaseVersions);
+        Assert.Equal("1.21.8", context.ViewModel.SelectedForgeBaseVersion?.Id);
+        Assert.Equal(2, context.ViewModel.ForgeLoaderVersions.Count);
+        Assert.Equal("58.1.26", context.ViewModel.SelectedForgeLoaderVersion?.Version);
+        Assert.True(context.ViewModel.InstallForgeCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WithInstalledVanilla_LoadsForgeVersions()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.HasForgeBaseVersions);
+        Assert.Single(context.ViewModel.ForgeBaseVersions);
+        Assert.Equal("1.21.8", context.ViewModel.SelectedForgeBaseVersion?.Id);
+        Assert.Equal(2, context.ViewModel.ForgeLoaderVersions.Count);
+        Assert.Equal("58.1.26", context.ViewModel.SelectedForgeLoaderVersion?.Version);
+        Assert.Equal("将创建版本：1.21.8-forge-58.1.26（由 Forge 官方安装器创建）", context.ViewModel.ForgeTargetLabel);
+        Assert.True(context.ViewModel.InstallForgeCommand.CanExecute(null));
+        Assert.False(context.ViewModel.ShowForgeNoBaseHint);
+        Assert.True(context.ViewModel.HasForgeLoaderHint);
+        Assert.Contains("共 2 个 Forge 版本", context.ViewModel.ForgeLoaderHint, StringComparison.Ordinal);
+        Assert.Contains(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.Forge && request.MinecraftVersion == "1.21.8");
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WithoutVanilla_ShowsForgeNoBaseHintAndSkipsRequest()
+    {
+        using var context = new InstallContext();
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.False(context.ViewModel.HasForgeBaseVersions);
+        Assert.True(context.ViewModel.ShowForgeNoBaseHint);
+        Assert.Empty(context.ViewModel.ForgeLoaderVersions);
+        Assert.Null(context.ViewModel.SelectedForgeBaseVersion);
+        Assert.Null(context.ViewModel.SelectedForgeLoaderVersion);
+        Assert.False(context.ViewModel.InstallForgeCommand.CanExecute(null));
+        Assert.DoesNotContain(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.Forge);
+    }
+
+    [Fact]
+    public async Task InstallForgeCommand_InstallsForgeAndShowsSuccess()
+    {
+        using var context = new InstallContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            DownloadSource = DownloadSource.Bmclapi,
+            JavaExecutablePath = "C:\\fake\\java21\\bin\\java.exe"
+        };
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.InstallHandler = (request, progress) =>
+        {
+            progress?.Report(new InstallProgress
+            {
+                Stage = InstallStage.Preparing,
+                Message = "Forge 安装器：Successfully installed client into launcher.",
+                Fraction = 0
+            });
+            return Task.FromResult(InstallResult.Success("1.21.8-forge-58.1.26", 2, 5, 2048));
+        };
+
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.InstallForgeCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.Loader.InstallCount);
+        Assert.Equal(context.GameDirectory, context.Loader.LastInstallRequest?.GameDirectory);
+        Assert.Equal("1.21.8", context.Loader.LastInstallRequest?.MinecraftVersion);
+        Assert.Equal(GameLoaderKind.Forge, context.Loader.LastInstallRequest?.Loader);
+        Assert.Equal("58.1.26", context.Loader.LastInstallRequest?.LoaderVersion);
+        Assert.Equal("C:\\fake\\java21\\bin\\java.exe", context.Loader.LastInstallRequest?.JavaExecutablePath);
+        Assert.Equal(DownloadSource.Bmclapi, context.Loader.LastInstallRequest?.DownloadSource);
+        Assert.Equal("1.21.8-forge-58.1.26", context.Loader.LastInstallRequest?.ResolveVersionId());
+        Assert.False(context.ViewModel.IsInstalling);
+        Assert.False(context.ViewModel.IsInstallingForge);
+        Assert.Equal(100, context.ViewModel.InstallProgressPercent);
+        Assert.Equal("Forge 安装完成", context.ViewModel.InstallProgressMessage);
+        Assert.True(context.ViewModel.ShowInstallProgress);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("已安装 Forge 58.1.26", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("1.21.8-forge-58.1.26", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal("安装 Forge", context.ViewModel.InstallForgeButtonText);
+        Assert.Equal("安装 Fabric", context.ViewModel.InstallFabricButtonText);
+        // 原版 1.21.8 已安装（Forge 的前提），因此原版按钮显示“已安装”。
+        Assert.Equal("已安装", context.ViewModel.InstallButtonText);
+        Assert.True(context.ViewModel.InstallForgeCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task InstallForgeCommand_WhenFails_ShowsErrorAndAllowsRetry()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.InstallHandler = (_, _) => Task.FromResult(
+            InstallResult.Failure("Forge 安装器运行失败（退出码 1）：There was an error during installation", "1.21.8-forge-58.1.26"));
+
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.InstallForgeCommand.ExecuteAsync(null);
+
+        Assert.False(context.ViewModel.IsInstalling);
+        Assert.False(context.ViewModel.IsInstallingForge);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("安装 Forge 失败", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("Forge 安装器运行失败", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal("安装未完成", context.ViewModel.InstallProgressMessage);
+        Assert.Equal("安装 Forge", context.ViewModel.InstallForgeButtonText);
+        Assert.True(context.ViewModel.InstallForgeCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WhenForgeVersionListFails_ShowsHintWithoutFailingPage()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.ForgeLoaderVersionsException = new InvalidOperationException("Forge 元数据不可用");
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.False(context.ViewModel.HasError);
+        Assert.True(context.ViewModel.HasVersions);
+        Assert.True(context.ViewModel.HasForgeBaseVersions);
+        Assert.True(context.ViewModel.HasForgeLoaderHint);
+        Assert.Contains("获取 Forge 版本失败", context.ViewModel.ForgeLoaderHint, StringComparison.Ordinal);
+        Assert.Contains("Forge 元数据不可用", context.ViewModel.ForgeLoaderHint, StringComparison.Ordinal);
+        Assert.Empty(context.ViewModel.ForgeLoaderVersions);
+        Assert.Null(context.ViewModel.SelectedForgeLoaderVersion);
+        Assert.False(context.ViewModel.InstallForgeCommand.CanExecute(null));
+        // Fabric 列表不受影响。
+        Assert.Equal(3, context.ViewModel.FabricLoaderVersions.Count);
+        Assert.Equal("0.20.1", context.ViewModel.SelectedFabricLoaderVersion?.Version);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WhenNoForgeVersions_ShowsHint()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.ForgeLoaderVersions = [];
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Empty(context.ViewModel.ForgeLoaderVersions);
+        Assert.Null(context.ViewModel.SelectedForgeLoaderVersion);
+        Assert.True(context.ViewModel.HasForgeLoaderHint);
+        Assert.Contains("没有可用的 Forge 版本", context.ViewModel.ForgeLoaderHint, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.InstallForgeCommand.CanExecute(null));
     }
 
     private sealed class InstallContext : IDisposable
@@ -446,6 +595,11 @@ public sealed class InstallPageViewModelTests
                 new LoaderVersionOption { Version = "0.20.2", IsStable = false, MinecraftVersion = "1.21.8" },
                 new LoaderVersionOption { Version = "0.20.1", IsStable = true, MinecraftVersion = "1.21.8" },
                 new LoaderVersionOption { Version = "0.20.0", IsStable = false, MinecraftVersion = "1.21.8" }
+            ];
+            Loader.ForgeLoaderVersions =
+            [
+                new LoaderVersionOption { Version = "58.1.26", IsStable = false, MinecraftVersion = "1.21.8" },
+                new LoaderVersionOption { Version = "58.1.10", IsStable = false, MinecraftVersion = "1.21.8" }
             ];
             ViewModel = new InstallPageViewModel(
                 Install,
