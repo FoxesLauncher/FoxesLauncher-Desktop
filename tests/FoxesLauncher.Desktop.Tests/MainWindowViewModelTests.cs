@@ -33,7 +33,15 @@ public sealed class MainWindowViewModelTests
         var navigation = new NavigationService();
         var paths = AppPaths.CreatePortable(temp.Path);
 
-        var home = new HomePageViewModel(launcher, install, java, settings, navigation, NullLogger<HomePageViewModel>.Instance);
+        var home = new HomePageViewModel(
+            launcher,
+            install,
+            new FakeGameInstanceService(),
+            new FakeExternalShell(),
+            java,
+            settings,
+            navigation,
+            NullLogger<HomePageViewModel>.Instance);
         var versions = new VersionsPageViewModel(launcher, settings, navigation, NullLogger<VersionsPageViewModel>.Instance);
         var loaderInstall = new FakeLoaderInstallService();
         var installPage = new InstallPageViewModel(install, loaderInstall, launcher, settings, navigation, NullLogger<InstallPageViewModel>.Instance);

@@ -266,6 +266,16 @@ ProjBobcat 2.1.2 的 `DefaultLauncherAccountParser` 构造函数会初始化 `La
 
 **边界**：只支持 Fabric（Quilt 可复用同管线，但需适配 Meta v3 与不同的库字段；Forge/NeoForge 需运行安装处理器，后续单独设计）；不提供自定义版本名；Fabric Meta 无镜像回退；旧版原版若缺少标准目录/JSON 的 `id` 不匹配会被拒绝。
 
+### 7.9 实例管理（`Backend/GameInstanceService.cs`、`Platform/SystemExternalShell.cs`）
+
+Core：`IGameInstanceService`（`CountModsAsync`、`DeleteVersionAsync`）、`InstanceDeleteResult`、`IExternalShell`。Backend 的 `GameInstanceService` 负责只读统计与删除版本目录；Platform 的 `SystemExternalShell` 用系统文件管理器打开目录（Windows 资源管理器 / macOS Finder / Linux xdg-open，`UseShellExecute=true`），界面层只依赖 `IExternalShell` 以便测试。
+
+- **mod 统计**：只统计 `versions/<id>/mods` 顶层的 `*.jar`；目录不存在或读取失败返回 0；在 `Task.Run` 中执行。
+- **删除版本**：仅当版本 ID 安全、游戏目录为绝对路径、目标 `versions/<id>` 是 `versions/` 的直接子目录时执行；目标必须是实际目录，若带 `ReparsePoint`（junction/符号链接）则拒绝，避免误删链接指向的位置；使用 `Directory.Delete(recursive: true)`；失败（文件占用/权限）返回中文原因；不修改其它版本、assets 或 `launcher_profiles.json`。
+- **首页交互**：选中版本后与预检并行统计 mod 数，显示“mods：N 个 / 无”。「打开实例目录」优先打开版本目录，不存在时打开游戏根目录并记录日志；「删除版本」先进入内联二次确认（显示版本名、将删除的目录与“无法恢复”），确认期间禁用启动、补全与版本切换；游戏运行中（`IsGameRunning`）、启动中、补全中、加载中均不可删除；确认后调用服务、写日志、重新加载环境并提示“已删除版本 X。”。取消直接关闭确认；切换版本也会收起确认。
+- **限制**：运行状态只来自本启动器当前会话，无法检测外部进程启动的游戏（删除可能因占用失败并提示）；不提供重命名、备份/回收站；不清理残留的 profile 条目；共享模式（`Never`）下存档位于根 `.minecraft/saves`，删除版本目录不会删除它们。
+
+
 ## 8. 线程模型
 
 | 场景 | 线程 | 说明 |
@@ -288,6 +298,7 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 - **应用壳**：`MainWindow.axaml` 左侧深咖色侧边栏（品牌、`ListBox` 导航、核心信息卡、版本信息），右侧为 `ContentControl` + `DataTemplate` 选页；四个页面（首页、游戏版本、安装版本、设置）的 ViewModel 与 View 通过 `App.axaml` 的隐式 `DataTemplate` 绑定。
 - **安装版本页**：搜索 + “显示快照与旧版本”筛选远程版本；`ListBox` 虚拟化显示（默认只显示正式版）；选中版本后安装，显示进度条、状态与“已安装”标记；游戏目录与下载源取自设置。同一页的「安装 Fabric 加载器」区域列出已安装的原版版本（仅 Vanilla、非损坏）与 Fabric 版本（默认最新稳定版）；原版安装成功后会刷新并选中新版本，便于紧接着安装 Fabric。进度与结果在底部统一显示；安装期间禁用按钮，避免并发安装。
 - **首页预检**：选中版本后异步调用 `CheckPreflightAsync`；通过/警告/错误分别展示，缺失可修复文件时显示「补全资源」；修复进度使用同一 `InstallProgress`。预检结果不阻塞版本切换；过期结果用请求编号丢弃。
+- **首页实例操作**：快捷启动卡显示 mod 数量，并提供「打开实例目录」「删除版本」；删除使用内联二次确认，失败原因显示在状态与日志中。
 - **MVVM**：CommunityToolkit.Mvvm 的 partial 属性与 `[RelayCommand]`；页面 VM 通过构造函数注入接口。项目启用 Avalonia 12 的编译绑定，每个 View / DataTemplate 都声明 `x:DataType`。
 - **图标**：界面内联图标是 `Styles/Icons.axaml` 的 `StreamGeometry`；侧边栏图标以 SVG 路径字符串放在 VM 中，由视图层 `GeometryConverter` 解析，使 VM 单元测试不依赖 Avalonia 平台初始化。
 - **主题**：`Styles/Palette.axaml` 定义暖纸色 + 深咖 + 狐狸橙的色板，并覆盖 Fluent 2 的 `SystemAccentColor`；按钮与侧边栏导航使用自定义 `ControlTheme`（不依赖 Fluent 2 内部模板），普通输入控件复用 Fluent 2 并调整密度与圆角。
@@ -302,8 +313,8 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 | --- | --- | --- |
 | `FoxesLauncher.Core.Tests` | 设置读写/损坏回退/校验/规范化、旧布尔字段迁移、版本隔离策略、启动/安装/加载器请求校验、Java 选择策略、版本自然排序、凭据脱敏 | 124 |
 | `FoxesLauncher.Platform.Tests` | 便携与默认路径布局、Java 输出解析、版本号/架构映射、探测健壮性 | 35 |
-| `FoxesLauncher.Backend.Tests` | 加载器/损坏原因映射（含自包含实例的 `mainClass`/`libraries` 识别）、真实 ProjBobcat 版本扫描与数字排序、启动前自检与可修复标记、原版安装/资源补全（版本清单、客户端/运行库/索引/资源下载、SHA1 校验、可重入、镜像优先与回退、429 回退、路径防护）、Fabric 安装（Meta 列表与 profile 保真、版本目录保护、幂等、镜像库、集成预检）、显式 Java 探测、进程启动失败路径、启动/错误/退出日志脱敏 | 82 |
-| `FoxesLauncher.Desktop.Tests` | 首页环境加载/状态机/启动日志/错误重试/快速退出竞态、首页启动目录显示、首页预检与补全流程、安装页（原版列表/筛选/安装进度/错误 + Fabric 版本选择/安装/错误）、设置（隔离三态与下载源保存还原）、版本页状态、导航 | 53 |
+| `FoxesLauncher.Backend.Tests` | 加载器/损坏原因映射（含自包含实例的 `mainClass`/`libraries` 识别）、真实 ProjBobcat 版本扫描与数字排序、启动前自检与可修复标记、原版安装/资源补全（版本清单、客户端/运行库/索引/资源下载、SHA1 校验、可重入、镜像优先与回退、429 回退、路径防护）、Fabric 安装（Meta 列表与 profile 保真、版本目录保护、幂等、镜像库、集成预检）、实例统计与安全删除（顶层 jar、仅删目标版本、链接拒绝、非法 ID）、显式 Java 探测、进程启动失败路径、启动/错误/退出日志脱敏 | 92 |
+| `FoxesLauncher.Desktop.Tests` | 首页环境加载/状态机/启动日志/错误重试/快速退出竞态、首页启动目录与 mod 数量显示、首页预检/补全、打开实例目录、删除二次确认/取消/失败/运行中禁用、安装页（原版列表/筛选/安装进度/错误 + Fabric 版本选择/安装/错误）、设置（隔离三态与下载源保存还原）、版本页状态、导航 | 62 |
 
 测试项目统一使用 **xunit.v3 3.2.2**。`.editorconfig` 对 `tests/**/*.cs` 关闭了 `xUnit1051`（测试中的临时文件调用无需逐一传取消令牌）；生产代码仍启用 `TreatWarningsAsErrors`。
 
@@ -313,9 +324,9 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 restore → build (Release) → test (Release, --no-build) → publish self-contained (win-x64 / linux-x64 / osx-arm64) → upload artifact (7 天)
 ```
 
-2027-01-02 的 `main` 运行（见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)）中，三个平台任务全部通过（构建、294 项测试、自包含发布、artifact 上传），产物为 `FoxesLauncher-win-x64`、`FoxesLauncher-linux-x64`、`FoxesLauncher-osx-arm64`。macOS runner 固定为 `macos-15`，避免 `macos-latest` 短暂排队波动。
+2027-01-02 的 `main` 运行（见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)）中，三个平台任务全部通过（构建、313 项测试、自包含发布、artifact 上传），产物为 `FoxesLauncher-win-x64`、`FoxesLauncher-linux-x64`、`FoxesLauncher-osx-arm64`。macOS runner 固定为 `macos-15`，避免 `macos-latest` 短暂排队波动。
 
-**验证边界**：应用窗口、设置、真实游戏安装/预检/补全/启动由维护者在 Windows 本机验证（2027-01-02：在全新目录通过安装页以 BMCLAPI 安装原版 1.21.8，4359 个文件、约 530 MB；删除一个运行库后预检阻断并只补全该文件；启动到标题画面、退出码 0。随后在同一页安装 Fabric 0.20.1（8 个文件、约 4.7 MB；4357 个已有文件跳过），放入 4 个 mod 后在自动隔离实例中启动，日志显示 Fabric Loader 0.20.1 与 `Loading 50 mods:`，退出码 0。另用 `EndlessMC` 临时副本验证自动隔离下加载 148 个 mod、退出码 0；真实 `D:\PCL2\.minecraft` 未被写入）。三态版本隔离、旧设置迁移、加载器识别、启动前检查、原版安装/补全、Fabric 安装（Meta、profile 保真、目录保护、幂等、镜像回退）、SHA1 校验与路径防护由单元测试覆盖（网络用本地 HTTP 桩离线测试）；真实网络只验证了 BMCLAPI 路径，Fabric Meta 为官方源。Linux/macOS 已由 CI 验证构建、测试与自包含发布，但尚未做真机游戏启动验证；微软/外置正版账号、Quilt/Forge/NeoForge 安装、旧版原版与整合包未验证。Backend 的启动成功路径没有自动化测试（需要真实 Minecraft 或可控制的模拟 JVM）；真实进程的手工 E2E 已覆盖原版与 Fabric 实例。
+**验证边界**：应用窗口、设置、真实游戏安装/预检/补全/启动由维护者在 Windows 本机验证（2027-01-02：在全新目录通过安装页以 BMCLAPI 安装原版 1.21.8，4359 个文件、约 530 MB；删除一个运行库后预检阻断并只补全该文件；启动到标题画面、退出码 0。随后在同一页安装 Fabric 0.20.1（8 个文件、约 4.7 MB；4357 个已有文件跳过），放入 4 个 mod 后在自动隔离实例中启动，日志显示 Fabric Loader 0.20.1 与 `Loading 50 mods:`，退出码 0。另用 `EndlessMC` 临时副本验证自动隔离下加载 148 个 mod、退出码 0；真实 `D:\PCL2\.minecraft` 未被写入）。三态版本隔离、旧设置迁移、加载器识别、启动前检查、原版安装/补全、Fabric 安装（Meta、profile 保真、目录保护、幂等、镜像回退）、SHA1 校验与路径防护由单元测试覆盖（网络用本地 HTTP 桩离线测试）；真实网络只验证了 BMCLAPI 路径，Fabric Meta 为官方源。Linux/macOS 已由 CI 验证构建、测试与自包含发布，但尚未做真机游戏启动验证；微软/外置正版账号、Quilt/Forge/NeoForge 安装、旧版原版与整合包未验证。Backend 的启动成功路径没有自动化测试（需要真实 Minecraft 或可控制的模拟 JVM）；真实进程的手工 E2E 已覆盖原版与 Fabric 实例。另用含 2 个版本与 3 个 mod 的临时夹具验证实例操作：首页显示“mods：3 个”、资源管理器打开版本目录、删除可取消、确认后仅目标版本目录被删除且同级版本与 assets 保留。
 
 ## 11. ProjBobcat 2.1.2 集成备忘
 
@@ -376,3 +387,12 @@ Core 的 `IGameLauncher` 是唯一入口。新增 Backend 实现（如 CmlLib �
 4. **UI 自动化与无障碍**：已补侧边栏可读名称与图标按钮名称、主要文字对比度；仍需表单标签关联、live region、日志复制、键盘导航测试与 headless 渲染测试。当前 UI 验证依赖手工操作。
 5. **CI 产物与覆盖**：三平台 CI 已通过（见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)），自包含产物保留 7 天；后续可增加 NuGet lock、代码覆盖率、构建签名与基于 tag 的 Release 发布。
 6. **本地化与主题**：当前固定简体中文与浅色主题；后续抽出资源字典与主题切换。
+7. **单实例、自更新、崩溃报告**：产品化前必须补齐。
+8. **版本扫描性能**：每次进入首页/版本页都会重新扫描版本与 Java；后续可引入缓存与失效通知（当前 Java 探测是主要耗时）。
+9. **日志增长**：首页日志限 400 行，但 Serilog 文件默认可保留 14 天 × 10 MB；发布前评估诊断导出与用户可选关闭。
+10. **重复启动保护**：UI 禁用按钮，但后端没有进程级互斥；后续支持多实例前需要设计。
+11. **ProjBobcat 档案存储健壮性**：`DefaultVersionLocator` 构造器会访问 `launcher_profiles.json`；只读目录/损坏档案目前仅记录日志并在 UI 表现为“无版本/准备失败”。安装、补全与预检同样依赖 locator，损坏的档案会让它们以解析失败告终。后续应替换 profile 解析器（在不触发默认构造器 I/O 的前提下）、返回结构化诊断并考虑自愈/重建档案，同时避免扫描、启动与补全并发写档案。
+12. **会话边界与错误结构化**：把内部 `LaunchSession` 提升为 Core 的 `IGameSession`（Exited/Kill/状态）以根治快速退出竞态与重复启动问题；错误码与参数化文案替代 Core/Backend 直接产出中文文本。为下载、账号、实例模块预留 `IResourceInstaller`、`IAccountService`、`IInstanceStore`、`IJavaManager`。
+13. **实例管理范围**：已支持打开实例目录、mod 数量统计与带确认的删除；重命名、备份/恢复、回收站、批量操作、跨进程运行检测与删除后清理 profile 条目尚未实现。删除版本目录不会删除共享根 `.minecraft/saves`（共享模式）或整合包外部的存档；用户需理解删除的只是版本目录。
+
+以上内容在 [roadmap.md](roadmap.md) 中按阶段展开。

@@ -20,6 +20,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     private readonly IGameLauncher _launcher;
     private readonly IGameInstallService _installService;
+    private readonly IGameInstanceService _instanceService;
+    private readonly IExternalShell _externalShell;
     private readonly IJavaRuntimeProvider _javaRuntimeProvider;
     private readonly ISettingsService _settingsService;
     private readonly INavigationService _navigation;
@@ -38,6 +40,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     public HomePageViewModel(
         IGameLauncher launcher,
         IGameInstallService installService,
+        IGameInstanceService instanceService,
+        IExternalShell externalShell,
         IJavaRuntimeProvider javaRuntimeProvider,
         ISettingsService settingsService,
         INavigationService navigation,
@@ -46,6 +50,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     {
         _launcher = launcher;
         _installService = installService;
+        _instanceService = instanceService;
+        _externalShell = externalShell;
         _javaRuntimeProvider = javaRuntimeProvider;
         _settingsService = settingsService;
         _navigation = navigation;
@@ -59,6 +65,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenInstanceFolderCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionMeta))]
     public partial bool IsLoading { get; set; }
@@ -66,6 +75,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenInstanceFolderCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
     [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
     public partial bool IsLaunching { get; set; }
@@ -73,12 +85,18 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenInstanceFolderCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
     public partial bool IsGameRunning { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenInstanceFolderCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
     [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
     public partial bool IsRepairing { get; set; }
@@ -86,6 +104,27 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenInstanceFolderCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
+    [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
+    public partial bool IsDeletingVersion { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
+    public partial bool IsConfirmingDelete { get; set; }
+
+    [ObservableProperty]
+    public partial string DeleteConfirmationText { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(OpenInstanceFolderCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionMeta))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionStorageLabel))]
     public partial VersionOptionViewModel? SelectedVersion { get; set; }
@@ -157,6 +196,10 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [ObservableProperty]
     public partial double RepairProgressPercent { get; set; }
 
+    /// <summary>版本目录 mods 下的 jar 数量，例如“mods：53 个”或“mods：无”。</summary>
+    [ObservableProperty]
+    public partial string SelectedVersionModsLabel { get; set; } = string.Empty;
+
     public string LaunchButtonText => IsRepairing
         ? "正在补全资源…"
         : IsLaunching
@@ -165,7 +208,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
                 ? "游戏运行中"
                 : "启动游戏";
 
-    public bool IsVersionSelectionEnabled => !IsLaunching && !IsRepairing;
+    public bool IsVersionSelectionEnabled => !IsLaunching && !IsRepairing && !IsDeletingVersion;
 
     public bool HasNoLogs => !HasLogs;
 
@@ -228,11 +271,104 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         HasLogs = false;
     }
 
+    [RelayCommand(CanExecute = nameof(CanOpenInstanceFolder))]
+    private void OpenInstanceFolder()
+    {
+        var version = SelectedVersion;
+        if (version is null || !_settingsValid)
+            return;
+
+        var versionDirectory = Path.Combine(_settings.GameDirectory, "versions", version.Id);
+        var target = Directory.Exists(versionDirectory) ? versionDirectory : _settings.GameDirectory;
+
+        try
+        {
+            _externalShell.OpenDirectory(target);
+            _logger.LogInformation("已打开实例目录：{Directory}", target);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogWarning("打开实例目录失败：{ExceptionType}: {ExceptionMessage}", exception.GetType().Name, safeError);
+            AddLog("打开实例目录失败：" + safeError, isError: true);
+            SetStatus("打开实例目录失败：" + safeError, HomeStatusTone.Error);
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRequestDelete))]
+    private void RequestDeleteVersion()
+    {
+        var version = SelectedVersion;
+        if (version is null)
+            return;
+
+        DeleteConfirmationText = $"确定删除版本“{version.Name}”吗？将永久删除 versions/{version.Id} 目录（含 mods、saves 与配置），无法恢复。";
+        IsConfirmingDelete = true;
+    }
+
+    [RelayCommand]
+    private void CancelDeleteVersion()
+    {
+        IsConfirmingDelete = false;
+        DeleteConfirmationText = string.Empty;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanConfirmDelete))]
+    private async Task ConfirmDeleteVersionAsync()
+    {
+        var version = SelectedVersion;
+        if (version is null || version.IsBroken)
+            return;
+
+        IsDeletingVersion = true;
+        IsConfirmingDelete = false;
+        DeleteConfirmationText = string.Empty;
+        AddLog($"正在删除版本 {version.Id} 的版本目录…");
+
+        try
+        {
+            var result = await _instanceService.DeleteVersionAsync(_settings.GameDirectory, version.Id);
+            if (!result.Succeeded)
+            {
+                var message = result.ErrorMessage ?? "删除版本失败。";
+                AddLog("删除版本失败：" + message, isError: true);
+                SetStatus("删除版本失败：" + message, HomeStatusTone.Error);
+                return;
+            }
+
+            AddLog($"已删除版本 {version.Id} 的版本目录（含 mods、saves 与配置）。");
+            await LoadAsync(isManualRefresh: false);
+            SetStatus($"已删除版本 {version.Id}。", HomeStatusTone.Success);
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus("删除版本已取消。", HomeStatusTone.Warning);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(
+                "删除版本时出现未处理的异常：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                safeError);
+            AddLog("删除版本失败：" + safeError, isError: true);
+            SetStatus("删除版本失败：" + safeError, HomeStatusTone.Error);
+        }
+        finally
+        {
+            IsDeletingVersion = false;
+            LaunchCommand.NotifyCanExecuteChanged();
+            RepairResourcesCommand.NotifyCanExecuteChanged();
+        }
+    }
+
     private bool CanLaunch() =>
         !IsLoading &&
         !IsLaunching &&
         !IsGameRunning &&
         !IsRepairing &&
+        !IsDeletingVersion &&
+        !IsConfirmingDelete &&
         _settingsValid &&
         !PreflightHasErrors &&
         SelectedVersion is { IsBroken: false };
@@ -242,9 +378,30 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         !IsLaunching &&
         !IsGameRunning &&
         !IsRepairing &&
+        !IsDeletingVersion &&
+        !IsConfirmingDelete &&
         _settingsValid &&
         PreflightCanRepair &&
         SelectedVersion is { IsBroken: false };
+
+    private bool CanOpenInstanceFolder() =>
+        !IsLoading &&
+        !IsLaunching &&
+        !IsRepairing &&
+        !IsDeletingVersion &&
+        _settingsValid &&
+        SelectedVersion is not null;
+
+    private bool CanRequestDelete() =>
+        !IsLoading &&
+        !IsLaunching &&
+        !IsGameRunning &&
+        !IsRepairing &&
+        !IsDeletingVersion &&
+        _settingsValid &&
+        SelectedVersion is { IsBroken: false };
+
+    private bool CanConfirmDelete() => CanRequestDelete() && IsConfirmingDelete;
 
     private async Task LoadAsync(bool isManualRefresh)
     {
@@ -382,6 +539,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             IsLoading = false;
             LaunchCommand.NotifyCanExecuteChanged();
             RepairResourcesCommand.NotifyCanExecuteChanged();
+            OpenInstanceFolderCommand.NotifyCanExecuteChanged();
+            RequestDeleteVersionCommand.NotifyCanExecuteChanged();
+            ConfirmDeleteVersionCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -514,6 +674,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         PreflightHeadline = "正在检查启动环境…";
         PreflightDetail = "核对客户端、运行库与资源索引";
 
+        var modsTask = _instanceService.CountModsAsync(_settings.GameDirectory, version.Id);
+
         try
         {
             var result = await _launcher.CheckPreflightAsync(new LaunchPreflightRequest
@@ -560,8 +722,21 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         }
         finally
         {
+            var modCount = 0;
+            try
+            {
+                modCount = await modsTask;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+                _logger.LogDebug("统计 mod 数量失败：{ErrorType}", exception.GetType().Name);
+            }
+
             if (generation == _preflightRequestId)
+            {
+                SelectedVersionModsLabel = modCount > 0 ? $"mods：{modCount} 个" : "mods：无";
                 PreflightIsChecking = false;
+            }
         }
     }
 
@@ -625,6 +800,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         PreflightCanRepair = false;
         PreflightHeadline = string.Empty;
         PreflightDetail = string.Empty;
+        SelectedVersionModsLabel = string.Empty;
     }
 
     [RelayCommand(CanExecute = nameof(CanLaunch))]
@@ -742,6 +918,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     partial void OnSelectedVersionChanged(VersionOptionViewModel? value)
     {
+        IsConfirmingDelete = false;
+        DeleteConfirmationText = string.Empty;
         UpdateJavaDisplay();
 
         if (!IsLoading)

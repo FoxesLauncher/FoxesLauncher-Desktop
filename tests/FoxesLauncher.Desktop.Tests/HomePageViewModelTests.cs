@@ -494,6 +494,188 @@ public sealed class HomePageViewModelTests
         Assert.True(context.ViewModel.PreflightHasErrors == false);
     }
 
+    [Fact]
+    public async Task OnNavigatedToAsync_CountsModsForSelectedVersion()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.InstanceService.ModCount = 53;
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Equal("mods：53 个", context.ViewModel.SelectedVersionModsLabel);
+        Assert.Equal(1, context.InstanceService.ModCountRequestCount);
+        Assert.Equal(context.Settings.Settings.GameDirectory, context.InstanceService.LastModCountGameDirectory);
+        Assert.Equal("1.20.1", context.InstanceService.LastModCountVersionId);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WithoutMods_ShowsNoModsLabel()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Equal("mods：无", context.ViewModel.SelectedVersionModsLabel);
+    }
+
+    [Fact]
+    public async Task OpenInstanceFolderCommand_OpensSelectedVersionDirectory()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        var versionDir = Path.Combine(context.Settings.Settings.GameDirectory, "versions", "1.20.1");
+        Directory.CreateDirectory(versionDir);
+
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.OpenInstanceFolderCommand.Execute(null);
+
+        Assert.Equal([versionDir], context.Shell.OpenedDirectories);
+    }
+
+    [Fact]
+    public async Task OpenInstanceFolderCommand_WhenShellFails_ShowsError()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.Shell.Exception = new InvalidOperationException("无法打开文件管理器");
+
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.OpenInstanceFolderCommand.Execute(null);
+
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("打开实例目录失败", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("无法打开文件管理器", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("打开实例目录失败", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task RequestDeleteVersionCommand_ShowsConfirmationAndBlocksLaunch()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+
+        context.ViewModel.RequestDeleteVersionCommand.Execute(null);
+
+        Assert.True(context.ViewModel.IsConfirmingDelete);
+        Assert.Contains("1.20.1", context.ViewModel.DeleteConfirmationText, StringComparison.Ordinal);
+        Assert.Contains("无法恢复", context.ViewModel.DeleteConfirmationText, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
+        Assert.True(context.ViewModel.ConfirmDeleteVersionCommand.CanExecute(null));
+
+        context.ViewModel.CancelDeleteVersionCommand.Execute(null);
+
+        Assert.False(context.ViewModel.IsConfirmingDelete);
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+        Assert.False(context.ViewModel.ConfirmDeleteVersionCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ConfirmDeleteVersionCommand_Success_DeletesRefreshesAndSelectsNextVersion()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions =
+        [
+            TestData.Version("1.20.1"),
+            TestData.Version("1.20.1-forge-47.2.0", loader: GameLoaderKind.Forge)
+        ];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.InstanceService.DeleteHandler = (_, versionId) =>
+        {
+            context.Launcher.Versions.RemoveAll(version => version.Id == versionId);
+            return Task.FromResult(InstanceDeleteResult.Success(versionId));
+        };
+
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.RequestDeleteVersionCommand.Execute(null);
+        await context.ViewModel.ConfirmDeleteVersionCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.InstanceService.DeleteCount);
+        Assert.Equal(context.Settings.Settings.GameDirectory, context.InstanceService.LastDeleteGameDirectory);
+        Assert.Equal("1.20.1", context.InstanceService.LastDeleteVersionId);
+        Assert.Equal(2, context.Launcher.VersionRequestCount);
+        Assert.Single(context.ViewModel.Versions);
+        Assert.Equal("1.20.1-forge-47.2.0", context.ViewModel.SelectedVersion?.Id);
+        Assert.False(context.ViewModel.IsConfirmingDelete);
+        Assert.False(context.ViewModel.IsDeletingVersion);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("已删除版本 1.20.1", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已删除版本 1.20.1", StringComparison.Ordinal));
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ConfirmDeleteVersionCommand_WhenFails_ShowsErrorAndKeepsList()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.InstanceService.DeleteHandler = (_, _) =>
+            Task.FromResult(InstanceDeleteResult.Failure("版本目录是链接（junction/符号链接），已取消删除。"));
+
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.RequestDeleteVersionCommand.Execute(null);
+        await context.ViewModel.ConfirmDeleteVersionCommand.ExecuteAsync(null);
+
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("删除版本失败", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("链接", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Single(context.ViewModel.Versions);
+        Assert.Equal("1.20.1", context.ViewModel.SelectedVersion?.Id);
+        Assert.False(context.ViewModel.IsDeletingVersion);
+        Assert.False(context.ViewModel.IsConfirmingDelete);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("删除版本失败", StringComparison.Ordinal));
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ConfirmDeleteVersionCommand_WhenGameRunning_CannotDelete()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.Launcher.LaunchHandler = (_, _) => Task.FromResult(LaunchResult.Success(1234, TimeSpan.FromMilliseconds(5)));
+
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+
+        Assert.True(context.ViewModel.IsGameRunning);
+        Assert.False(context.ViewModel.RequestDeleteVersionCommand.CanExecute(null));
+        Assert.False(context.ViewModel.ConfirmDeleteVersionCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ConfirmDeleteVersionCommand_WhenLastVersion_ShowsEmptyState()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.InstanceService.DeleteHandler = (_, versionId) =>
+        {
+            context.Launcher.Versions.RemoveAll(version => version.Id == versionId);
+            return Task.FromResult(InstanceDeleteResult.Success(versionId));
+        };
+
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.RequestDeleteVersionCommand.Execute(null);
+        await context.ViewModel.ConfirmDeleteVersionCommand.ExecuteAsync(null);
+
+        Assert.Empty(context.ViewModel.Versions);
+        Assert.Null(context.ViewModel.SelectedVersion);
+        Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
+        Assert.False(context.ViewModel.HasPreflightInfo);
+        Assert.Equal("已删除版本 1.20.1。", context.ViewModel.StatusMessage);
+    }
+
     private sealed class HomeContext : IDisposable
     {
         public HomeContext()
@@ -502,6 +684,8 @@ public sealed class HomePageViewModelTests
             ViewModel = new HomePageViewModel(
                 Launcher,
                 InstallService,
+                InstanceService,
+                Shell,
                 Java,
                 Settings,
                 Navigation,
@@ -513,6 +697,10 @@ public sealed class HomePageViewModelTests
         public FakeGameLauncher Launcher { get; } = new();
 
         public FakeGameInstallService InstallService { get; } = new();
+
+        public FakeGameInstanceService InstanceService { get; } = new();
+
+        public FakeExternalShell Shell { get; } = new();
 
         public FakeJavaRuntimeProvider Java { get; } = new();
 

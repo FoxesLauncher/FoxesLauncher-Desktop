@@ -251,6 +251,60 @@ internal sealed class FakeLoaderInstallService : ILoaderInstallService
     }
 }
 
+
+internal sealed class FakeGameInstanceService : IGameInstanceService
+{
+    public int ModCount { get; set; }
+
+    public Func<string, string, int>? ModCountHandler { get; set; }
+
+    public int ModCountRequestCount { get; private set; }
+
+    public string? LastModCountGameDirectory { get; private set; }
+
+    public string? LastModCountVersionId { get; private set; }
+
+    public Func<string, string, Task<InstanceDeleteResult>>? DeleteHandler { get; set; }
+
+    public int DeleteCount { get; private set; }
+
+    public string? LastDeleteGameDirectory { get; private set; }
+
+    public string? LastDeleteVersionId { get; private set; }
+
+    public Task<int> CountModsAsync(string gameDirectory, string versionId, CancellationToken cancellationToken = default)
+    {
+        ModCountRequestCount++;
+        LastModCountGameDirectory = gameDirectory;
+        LastModCountVersionId = versionId;
+        return Task.FromResult(ModCountHandler is null ? ModCount : ModCountHandler(gameDirectory, versionId));
+    }
+
+    public Task<InstanceDeleteResult> DeleteVersionAsync(string gameDirectory, string versionId, CancellationToken cancellationToken = default)
+    {
+        DeleteCount++;
+        LastDeleteGameDirectory = gameDirectory;
+        LastDeleteVersionId = versionId;
+        return DeleteHandler is null
+            ? Task.FromResult(InstanceDeleteResult.Success(Path.Combine(gameDirectory, "versions", versionId)))
+            : DeleteHandler(gameDirectory, versionId);
+    }
+}
+
+internal sealed class FakeExternalShell : IExternalShell
+{
+    public List<string> OpenedDirectories { get; } = [];
+
+    public Exception? Exception { get; set; }
+
+    public void OpenDirectory(string path)
+    {
+        OpenedDirectories.Add(path);
+        if (Exception is not null)
+            throw Exception;
+    }
+}
+
 internal static class TestData
 {
     public static GameVersion Version(

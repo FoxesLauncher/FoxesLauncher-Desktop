@@ -27,9 +27,10 @@
 - **启动前检查与补全**：选中版本后即检查客户端 jar、解析后的运行库与本地库（按当前操作系统规则筛选后）以及资源索引，并给出隔离提示；缺文件时首页直接显示缺失项、禁用启动并可一键「补全资源」——只下载缺失或校验失败的文件并做 SHA1 校验。真正启动前后端还会再检查一次。
 - **原版版本安装**：在「安装版本」页浏览版本清单（默认只看正式版，可显示快照与旧版本、搜索版本号），安装原版版本：版本 JSON、客户端 jar、运行库、本地库、资源索引与资源对象。下载源可在设置中选择 **Mojang 官方源**或 **BMCLAPI 镜像**（镜像失败按文件回退官方源）；已存在且校验通过的文件会跳过。
 - **Fabric 加载器安装**：在「安装版本」页为已安装的原版版本安装 Fabric：从官方 Fabric Meta 读取版本列表（默认最新稳定版）与 profile JSON，保留官方 JVM 参数，写入新版本目录并补全 Fabric 运行库；不会修改原版目录、删除已有实例，也不覆盖同名非 Fabric 版本。目标版本名为 `<Minecraft 版本>-fabric-<加载器版本>`。
+- **实例管理**：首页显示选中版本的 mod 数量（`mods` 下的 jar，例如“mods：3 个”），提供「打开实例目录」与「删除版本」。删除需要二次确认，只删除 `versions/<版本名>` 目录（含 mods、saves 与配置），拒绝删除链接形式的目录，不触碰其它版本与 assets；游戏运行中不可删除。
 - 本机 Java 发现与版本探测（`JAVA_HOME`、`PATH`、常见安装目录、Minecraft 自带运行时），按版本要求自动选择；也支持在设置里手动指定。
 - 设置校验与 JSON 持久化；Serilog 文件日志；启动日志默认隐藏访问令牌等敏感内容。
-- 294 项自动化测试（Core 124 / Platform 35 / Backend 82 / Desktop 53），以及 Windows、Linux、macOS 三平台构建、测试、发布的 GitHub Actions 工作流。
+- 313 项自动化测试（Core 124 / Platform 35 / Backend 92 / Desktop 62），以及 Windows、Linux、macOS 三平台构建、测试、发布的 GitHub Actions 工作流。
 
 已经验证的内容：
 
@@ -38,7 +39,8 @@
 - **真实模组实例端到端验证（Windows）**：把维护者本机的 `EndlessMC`（自包含 Fabric 1.21.8 实例，版本目录中有 53 个 mod jar）复制到临时游戏目录、以只读方式共用 `libraries` 与 `assets`，在默认的“自动”隔离模式下启动。启动器识别为 **Fabric**，首页显示“启动目录：实例隔离（自动）· versions\EndlessMC”；游戏日志出现 `Loading Minecraft 1.21.8 with Fabric Loader 0.20.1` 与 `Loading 148 mods:`，进入标题画面后正常关闭，退出码 0。真实 `D:\PCL2\.minecraft` 的日志时间戳未变，原实例未被写入；
 - **全新目录安装 → 预检 → 补全 → 启动端到端验证（Windows）**：在全新游戏目录中通过「安装版本」页（BMCLAPI 镜像）安装原版 1.21.8，下载 4359 个文件、约 530 MB（约 46 秒），首页预检通过并启动到标题画面（退出码 0）。随后删除一个 lwjgl 运行库，首页预检显示“发现 1 个问题，可补全资源”并禁用启动；点击「补全资源」后只重新下载该文件（跳过 4357 个已有文件），预检恢复通过并重新启用启动。测试目录、进程与临时配置已清理；
 - **安装 Fabric 并加载 mod 的端到端验证（Windows）**：在全新目录中通过安装页（BMCLAPI）依次安装原版 1.21.8 与 Fabric 0.20.1（Fabric 新增 8 个文件、约 4.7 MB，其余 4357 个已有文件被跳过）；版本 JSON 保留了官方 `arguments.jvm`。向 `versions\1.21.8-fabric-0.20.1\mods` 放入 4 个 mod（Fabric API、Sodium、Lithium、FerriteCore）后，首页显示 **Fabric** 与“启动目录：实例隔离（自动）”；游戏日志出现 `Loading Minecraft 1.21.8 with Fabric Loader 0.20.1` 与 `Loading 50 mods:`（Fabric API 的模块也会计入），进入标题画面后优雅关闭，退出码 0；
-- **三平台 CI 已通过**：Windows / Linux / macOS 均完成构建、294 项测试、自包含发布与产物上传，最新结果见 [Actions 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)。
+- **实例操作端到端验证（Windows）**：在含 2 个版本与 3 个 mod 的临时夹具中，首页显示 `mods：3 个`；「打开实例目录」在资源管理器中打开了该版本目录；删除二次确认可以取消，确认后仅 `versions/TestInstance`（含 mods、saves、配置）被删除，同级版本与 assets 保留，首页自动切换到剩余版本并显示“已删除版本 TestInstance。”。夹具与打开的窗口已清理；
+- **三平台 CI 已通过**：Windows / Linux / macOS 均完成构建、313 项测试、自包含发布与产物上传，最新结果见 [Actions 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)。
 
 **尚未验证**：微软/外置正版账号、Linux/macOS 真机游戏启动、Forge / NeoForge / Quilt / OptiFine 加载器安装、旧版原版与整合包，以及后台自动修复。已有版本 JSON 自带的 Fabric / Forge 等加载器无需“注入”即可随版本启动（已用 Fabric 验证）；目前可安装的加载器只有 Fabric。详见[路线图](docs/roadmap.md)。
 
@@ -70,6 +72,7 @@
 | 下载源选择（Mojang 官方 / BMCLAPI 镜像）与逐文件回退 | ✅（设置中切换；镜像失败回退官方） |
 | Fabric 加载器安装（官方 Meta profile、保留 JVM 参数、库下载） | ✅（真实 1.21.8 + Fabric 0.20.1 安装并加载 50 个 mod 启动） |
 | 真实 Minecraft 启动（Windows 本机） | ✅ 已用 Fabric 1.21.8 模组实例、全新安装的原版 1.21.8 与自制 Fabric 实例验证；其它加载器安装未实现 |
+| 实例管理（mod 数量、打开实例目录、删除版本二次确认） | ✅（真实夹具验证；删除仅限版本目录，不触碰其它版本与 assets） |
 | 微软 / 外置登录（Yggdrasil、authlib-injector）与账号库 | 计划中（阶段 1） |
 | Java 自动下载与安装 | 计划中（阶段 1） |
 | Quilt / Forge / NeoForge / OptiFine 安装 | 计划中（阶段 2；Quilt 可复用 Fabric 管线，Forge/NeoForge 需处理器执行） |
@@ -185,13 +188,13 @@ FoxesLauncher-Desktop/
 ├─ src/
 │  ├─ FoxesLauncher.Core/          # 领域模型、接口、设置、校验、Java 选择策略；不依赖 UI 或启动核心
 │  ├─ FoxesLauncher.Platform/      # 跨平台应用目录、Java 发现与探测
-│  ├─ FoxesLauncher.Backend/       # ProjBobcat 适配器、原版安装/资源补全、Fabric 安装、下载源与镜像、启动前检查
+│  ├─ FoxesLauncher.Backend/       # ProjBobcat 适配器、原版安装/资源补全、Fabric 安装、实例管理、下载源与镜像、启动前检查
 │  └─ FoxesLauncher.Desktop/       # Avalonia 应用：组合根、视图、ViewModel、主题、图标
 ├─ tests/
 │  ├─ FoxesLauncher.Core.Tests/    # 设置（含旧字段迁移与隔离策略）、启动/安装/加载器请求校验、Java 选择、版本排序、脱敏：124 项
 │  ├─ FoxesLauncher.Platform.Tests/# 路径布局、Java 输出解析：35 项
-│  ├─ FoxesLauncher.Backend.Tests/ # 版本映射/加载器识别、版本发现、启动前自检、原版安装与资源补全、Fabric 安装（HTTP 桩）、日志脱敏与进程失败路径：82 项
-│  └─ FoxesLauncher.Desktop.Tests/ # 页面 ViewModel、导航、首页预检与补全、安装页（原版 + Fabric）、隔离与下载源设置、启动状态与日志：53 项
+│  ├─ FoxesLauncher.Backend.Tests/ # 版本映射/加载器识别、版本发现、启动前自检、原版安装与资源补全、Fabric 安装（HTTP 桩）、实例统计与安全删除、日志脱敏与进程失败路径：92 项
+│  └─ FoxesLauncher.Desktop.Tests/ # 页面 ViewModel、导航、首页预检/补全/实例操作、安装页（原版 + Fabric）、隔离与下载源设置、启动状态与日志：62 项
 ├─ docs/
 │  ├─ architecture.md              # 架构、数据流、ProjBobcat 集成要点、扩展指南
 │  ├─ roadmap.md                   # 阶段规划与当前进度
@@ -242,6 +245,9 @@ flowchart LR
   │    └─ ILoaderInstallService.InstallLoaderAsync（Fabric）→ Fabric Meta profile JSON（保留 JVM 参数，仅改写 id）
   │         → 写入新的版本目录 → 复用资源补全下载 Fabric 运行库
   └─ 首页选中版本：IGameLauncher.CheckPreflightAsync → 通过 / 提示 / 缺失项（「补全资源」）
+       ├─ IGameInstanceService.CountModsAsync → mod 数量
+       ├─ 「打开实例目录」→ IExternalShell.OpenDirectory
+       └─ 「删除版本」→ 二次确认 → IGameInstanceService.DeleteVersionAsync（仅 versions/<id>）→ 重新扫描
        └─ 「补全资源」：IGameInstallService.CompleteResourcesAsync
             └─ 校验已有文件 SHA1，只下载缺失或校验失败的客户端 jar、运行库/本地库、资源索引与资源
 
@@ -276,6 +282,7 @@ flowchart LR
 - **下载与补全需要手动操作**：版本安装只在「安装版本」页点击安装时发生；缺失文件只在首页点击「补全资源」时下载。启动本身不会自动修复，也没有后台校验、断点续传或多源测速。补全只处理客户端 jar、运行库/本地库、资源索引与资源对象，不修复存档/配置，也不处理旧版 virtual assets 与 logging 配置。BMCLAPI 可能限流或重置连接，失败时会重试并回退官方源。原版安装目前仅支持带 `downloads.client` 与 `assetIndex` 的现代版本（正式版/快照）；更老的版本会返回明确错误。
 - **Java 选择是启发式的**：自动模式按版本 JSON 的 `javaVersion.majorVersion` 选择主版本一致或更高的 Java；未匹配到足够新的 Java 时会明确拒绝自动启动并提示。不会自动下载 Java，也没有覆盖全部发行版安装位置；找不到时请在设置中手动指定。
 - **加载器与真实启动验证范围**：Windows 上已用真实 Fabric 1.21.8 模组实例验证自动隔离、加载器识别与启动（148 个 mod、退出码 0），用全新安装的原版 1.21.8 验证了安装、预检、补全与启动，并在启动器内安装 Fabric 0.20.1 后加载 4 个 mod（共 50 个 mod 条目）正常启动。加载器来自版本 JSON 自带的 `mainClass` 与库，启动器**不需要也不执行“注入”**；目前**只能安装 Fabric**：Quilt、Forge、NeoForge、OptiFine 等安装尚未实现，Linux/macOS 只在 CI 中验证了构建、测试与发布，尚未做真机游戏启动验证；微软/外置正版账号、旧版原版/整合包与后台自动修复也未验证。
+- **实例管理的边界**：可以打开版本目录、显示 mod 数量、删除版本；删除不可恢复（含 mods、saves 与配置），不会备份，也不会清理 `launcher_profiles.json` 中残留的档案条目。版本重命名、备份/恢复与批量管理尚未实现。删除仅在本启动器认为“游戏未运行”时允许；如果游戏由其它进程启动，删除可能因文件占用而失败并给出提示。不要用「始终共享」模式下删除版本来清理共享目录的存档——共享模式下存档在 `.minecraft/saves`，不属于版本目录，不会被删除。
 - **Fabric 安装的边界**：元数据（加载器列表与 profile JSON）来自官方 `meta.fabricmc.net`，没有镜像回退；Fabric 库在 BMCLAPI 下载源下可走镜像并回退官方。版本名固定为 `<Minecraft 版本>-fabric-<加载器版本>`，安装页不提供自定义名称；若同名目录已存在且不是对应的 Fabric 实例，会拒绝覆盖以避免破坏已有实例（可用「游戏版本」页确认目录状态）。需要先安装对应的原版版本；原版目录、存档与 mods 不会被修改。
 - **界面语言为简体中文**；暂未做多语言、深色主题与高对比度主题。当前固定浅色暖色主题。
 - **高 DPI / 小屏**：默认窗口为 1220×800（DIP），最小 1000×620；在 1366×768@150% 这类极小工作区下仍可能需要最大化或滚动，首页主视觉按固定宽度设计，尚未做断点式响应布局。

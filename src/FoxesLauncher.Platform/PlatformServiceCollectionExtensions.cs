@@ -15,6 +15,7 @@ public static class PlatformServiceCollectionExtensions
 
         services.TryAddSingleton<IAppPaths>(_ => AppPaths.Create());
         services.TryAddSingleton<IJavaRuntimeProvider, JavaRuntimeProvider>();
+        services.TryAddSingleton<IExternalShell, SystemExternalShell>();
 
         return services;
     }

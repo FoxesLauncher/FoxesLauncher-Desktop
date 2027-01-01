@@ -105,6 +105,44 @@
                 <TextBlock Text="{Binding SelectedVersionStorageLabel}" FontSize="11"
                            Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis"
                            ToolTip.Tip="{Binding SelectedVersionStorageLabel}" />
+                <TextBlock Text="{Binding SelectedVersionModsLabel}" FontSize="11"
+                           Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis" />
+
+                <!-- 实例操作：打开目录 / 删除版本（带二次确认） -->
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                  <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding OpenInstanceFolderCommand}"
+                          HorizontalAlignment="Stretch" Padding="8,5"
+                          ToolTip.Tip="在文件管理器中打开该版本的目录（含 mods、saves 与配置）">
+                    <TextBlock Text="打开实例目录" FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource InkSecondaryBrush}" HorizontalAlignment="Center" />
+                  </Button>
+                  <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
+                          Command="{Binding RequestDeleteVersionCommand}"
+                          HorizontalAlignment="Stretch" Padding="8,5"
+                          ToolTip.Tip="永久删除该版本的目录（含 mods、saves 与配置）；游戏运行中不可删除">
+                    <TextBlock Text="删除版本" FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource DangerBrush}" HorizontalAlignment="Center" />
+                  </Button>
+                </Grid>
+
+                <Border IsVisible="{Binding IsConfirmingDelete}"
+                        Background="{DynamicResource DangerSoftBrush}"
+                        BorderBrush="#F2C9C2" BorderThickness="1" CornerRadius="10" Padding="10,8">
+                  <StackPanel Spacing="6">
+                    <TextBlock Text="{Binding DeleteConfirmationText}" FontSize="11" LineHeight="16"
+                               Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding ConfirmDeleteVersionCommand}" Padding="8,4">
+                        <TextBlock Text="确认删除" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource DangerBrush}" />
+                      </Button>
+                      <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding CancelDeleteVersionCommand}" Padding="8,4">
+                        <TextBlock Text="取消" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource InkSecondaryBrush}" />
+                      </Button>
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
 
                 <!-- 启动前检查：缺文件时可补全，避免启动后才发现 -->
                 <Border IsVisible="{Binding HasPreflightInfo}"
