@@ -251,9 +251,10 @@ public sealed class InstallPageViewModelTests
         Assert.True(context.ViewModel.HasFabricBaseVersions);
         Assert.Single(context.ViewModel.FabricBaseVersions);
         Assert.Equal("1.21.8", context.ViewModel.SelectedFabricBaseVersion?.Id);
-        Assert.Equal(2, context.Loader.LoaderVersionsRequestCount);
+        Assert.Equal(3, context.Loader.LoaderVersionsRequestCount);
         Assert.Contains(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.Fabric && request.MinecraftVersion == "1.21.8");
         Assert.Contains(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.Forge && request.MinecraftVersion == "1.21.8");
+        Assert.Contains(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.Quilt && request.MinecraftVersion == "1.21.8");
         Assert.Equal(3, context.ViewModel.FabricLoaderVersions.Count);
         // 列表第一个不是稳定版；默认应选择最新的稳定版。
         Assert.Equal("0.20.1", context.ViewModel.SelectedFabricLoaderVersion?.Version);
@@ -421,7 +422,7 @@ public sealed class InstallPageViewModelTests
 
         Assert.True(context.ViewModel.HasFabricBaseVersions);
         Assert.Equal("1.21.8", context.ViewModel.SelectedFabricBaseVersion?.Id);
-        Assert.Equal(2, context.Loader.LoaderVersionsRequestCount);
+        Assert.Equal(3, context.Loader.LoaderVersionsRequestCount);
         Assert.Equal(3, context.ViewModel.FabricLoaderVersions.Count);
         Assert.Equal("0.20.1", context.ViewModel.SelectedFabricLoaderVersion?.Version);
         Assert.True(context.ViewModel.InstallFabricCommand.CanExecute(null));
@@ -431,6 +432,11 @@ public sealed class InstallPageViewModelTests
         Assert.Equal(2, context.ViewModel.ForgeLoaderVersions.Count);
         Assert.Equal("58.1.26", context.ViewModel.SelectedForgeLoaderVersion?.Version);
         Assert.True(context.ViewModel.InstallForgeCommand.CanExecute(null));
+        Assert.True(context.ViewModel.HasQuiltBaseVersions);
+        Assert.Equal("1.21.8", context.ViewModel.SelectedQuiltBaseVersion?.Id);
+        Assert.Equal(3, context.ViewModel.QuiltLoaderVersions.Count);
+        Assert.Equal("0.30.2", context.ViewModel.SelectedQuiltLoaderVersion?.Version);
+        Assert.True(context.ViewModel.InstallQuiltCommand.CanExecute(null));
     }
 
     [Fact]
@@ -577,6 +583,130 @@ public sealed class InstallPageViewModelTests
         Assert.False(context.ViewModel.InstallForgeCommand.CanExecute(null));
     }
 
+    [Fact]
+    public async Task OnNavigatedToAsync_WithInstalledVanilla_LoadsQuiltVersions()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.HasQuiltBaseVersions);
+        Assert.Single(context.ViewModel.QuiltBaseVersions);
+        Assert.Equal("1.21.8", context.ViewModel.SelectedQuiltBaseVersion?.Id);
+        Assert.Equal(3, context.ViewModel.QuiltLoaderVersions.Count);
+        // 列表第一个是预发布版；默认应选择最新稳定版（Quilt 服务返回时已稳定版优先排序）。
+        Assert.Equal("0.30.2", context.ViewModel.SelectedQuiltLoaderVersion?.Version);
+        Assert.Equal("将创建版本：1.21.8-quilt-0.30.2", context.ViewModel.QuiltTargetLabel);
+        Assert.True(context.ViewModel.InstallQuiltCommand.CanExecute(null));
+        Assert.False(context.ViewModel.ShowQuiltNoBaseHint);
+        Assert.True(context.ViewModel.HasQuiltLoaderHint);
+        Assert.Contains("共 3 个 Quilt 版本", context.ViewModel.QuiltLoaderHint, StringComparison.Ordinal);
+        Assert.Contains(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.Quilt && request.MinecraftVersion == "1.21.8");
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WithoutVanilla_ShowsQuiltNoBaseHintAndSkipsRequest()
+    {
+        using var context = new InstallContext();
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.False(context.ViewModel.HasQuiltBaseVersions);
+        Assert.True(context.ViewModel.ShowQuiltNoBaseHint);
+        Assert.Empty(context.ViewModel.QuiltLoaderVersions);
+        Assert.Null(context.ViewModel.SelectedQuiltBaseVersion);
+        Assert.Null(context.ViewModel.SelectedQuiltLoaderVersion);
+        Assert.False(context.ViewModel.InstallQuiltCommand.CanExecute(null));
+        Assert.DoesNotContain(context.Loader.LoaderVersionRequests, request => request.Loader == GameLoaderKind.Quilt);
+    }
+
+    [Fact]
+    public async Task InstallQuiltCommand_InstallsQuiltAndShowsSuccess()
+    {
+        using var context = new InstallContext();
+        context.Settings.Settings = context.Settings.Settings with { DownloadSource = DownloadSource.Bmclapi };
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.InstallHandler = (request, progress) =>
+        {
+            progress?.Report(new InstallProgress
+            {
+                Stage = InstallStage.VersionFiles,
+                Message = "正在补全 Quilt 运行库与原版资源…",
+                Fraction = 0.5
+            });
+            return Task.FromResult(InstallResult.Success("1.21.8-quilt-0.30.2", 11, 0, 2048));
+        };
+
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.InstallQuiltCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.Loader.InstallCount);
+        Assert.Equal(context.GameDirectory, context.Loader.LastInstallRequest?.GameDirectory);
+        Assert.Equal("1.21.8", context.Loader.LastInstallRequest?.MinecraftVersion);
+        Assert.Equal(GameLoaderKind.Quilt, context.Loader.LastInstallRequest?.Loader);
+        Assert.Equal("0.30.2", context.Loader.LastInstallRequest?.LoaderVersion);
+        Assert.Equal(DownloadSource.Bmclapi, context.Loader.LastInstallRequest?.DownloadSource);
+        Assert.Equal("1.21.8-quilt-0.30.2", context.Loader.LastInstallRequest?.ResolveVersionId());
+        Assert.False(context.ViewModel.IsInstalling);
+        Assert.False(context.ViewModel.IsInstallingQuilt);
+        Assert.Equal(100, context.ViewModel.InstallProgressPercent);
+        Assert.Equal("Quilt 安装完成", context.ViewModel.InstallProgressMessage);
+        Assert.True(context.ViewModel.ShowInstallProgress);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("已安装 Quilt 0.30.2", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("1.21.8-quilt-0.30.2", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal("安装 Quilt", context.ViewModel.InstallQuiltButtonText);
+        // 原版 1.21.8 已安装（Quilt 的前提），因此原版按钮显示“已安装”。
+        Assert.Equal("已安装", context.ViewModel.InstallButtonText);
+        Assert.True(context.ViewModel.InstallQuiltCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task InstallQuiltCommand_WhenFails_ShowsErrorAndAllowsRetry()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.InstallHandler = (_, _) => Task.FromResult(
+            InstallResult.Failure("Quilt 配置与 Minecraft 1.21.8 不匹配（inheritsFrom=1.20.1）。", "1.21.8-quilt-0.30.2"));
+
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.InstallQuiltCommand.ExecuteAsync(null);
+
+        Assert.False(context.ViewModel.IsInstalling);
+        Assert.False(context.ViewModel.IsInstallingQuilt);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("安装 Quilt 失败", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("不匹配", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal("安装未完成", context.ViewModel.InstallProgressMessage);
+        Assert.Equal("安装 Quilt", context.ViewModel.InstallQuiltButtonText);
+        Assert.True(context.ViewModel.InstallQuiltCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WhenQuiltVersionListFails_ShowsHintWithoutFailingPage()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.QuiltLoaderVersionsException = new InvalidOperationException("Quilt 元数据不可用");
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.False(context.ViewModel.HasError);
+        Assert.True(context.ViewModel.HasVersions);
+        Assert.True(context.ViewModel.HasQuiltBaseVersions);
+        Assert.True(context.ViewModel.HasQuiltLoaderHint);
+        Assert.Contains("获取 Quilt 版本失败", context.ViewModel.QuiltLoaderHint, StringComparison.Ordinal);
+        Assert.Contains("Quilt 元数据不可用", context.ViewModel.QuiltLoaderHint, StringComparison.Ordinal);
+        Assert.Empty(context.ViewModel.QuiltLoaderVersions);
+        Assert.Null(context.ViewModel.SelectedQuiltLoaderVersion);
+        Assert.False(context.ViewModel.InstallQuiltCommand.CanExecute(null));
+        // Fabric 与 Forge 列表不受影响。
+        Assert.Equal(3, context.ViewModel.FabricLoaderVersions.Count);
+        Assert.Equal("0.20.1", context.ViewModel.SelectedFabricLoaderVersion?.Version);
+        Assert.Equal(2, context.ViewModel.ForgeLoaderVersions.Count);
+    }
+
     private sealed class InstallContext : IDisposable
     {
         public InstallContext()
@@ -600,6 +730,12 @@ public sealed class InstallPageViewModelTests
             [
                 new LoaderVersionOption { Version = "58.1.26", IsStable = false, MinecraftVersion = "1.21.8" },
                 new LoaderVersionOption { Version = "58.1.10", IsStable = false, MinecraftVersion = "1.21.8" }
+            ];
+            Loader.QuiltLoaderVersions =
+            [
+                new LoaderVersionOption { Version = "0.31.0-beta.1", IsStable = false, MinecraftVersion = "1.21.8" },
+                new LoaderVersionOption { Version = "0.30.2", IsStable = true, MinecraftVersion = "1.21.8" },
+                new LoaderVersionOption { Version = "0.30.1", IsStable = false, MinecraftVersion = "1.21.8" }
             ];
             ViewModel = new InstallPageViewModel(
                 Install,

@@ -11,7 +11,7 @@ using Microsoft.Extensions.Logging;
 namespace FoxesLauncher.Desktop.ViewModels;
 
 /// <summary>
-/// “安装版本”页：列出远程版本清单，安装原版版本；并可为已安装的原版版本安装 Fabric 加载器。
+/// “安装版本”页：列出远程版本清单，安装原版版本；并可为已安装的原版版本安装 Fabric、Quilt 或 Forge 加载器。
 /// 只负责原版安装与 Fabric 安装；Forge/NeoForge 与资源管理在后续阶段。
 /// </summary>
 public sealed partial class InstallPageViewModel : PageViewModelBase
@@ -33,6 +33,8 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     private bool _suppressFabricReload;
     private int _forgeLoaderRequestId;
     private bool _suppressForgeReload;
+    private int _quiltLoaderRequestId;
+    private bool _suppressQuiltReload;
 
     public InstallPageViewModel(
         IGameInstallService installService,
@@ -61,18 +63,25 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
 
     public ObservableCollection<LoaderVersionOptionViewModel> ForgeLoaderVersions { get; } = [];
 
+    public ObservableCollection<VersionOptionViewModel> QuiltBaseVersions { get; } = [];
+
+    public ObservableCollection<LoaderVersionOptionViewModel> QuiltLoaderVersions { get; } = [];
+
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallQuiltCommand))]
     [NotifyPropertyChangedFor(nameof(ShowFabricNoBaseHint))]
     [NotifyPropertyChangedFor(nameof(ShowForgeNoBaseHint))]
+    [NotifyPropertyChangedFor(nameof(ShowQuiltNoBaseHint))]
     public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallQuiltCommand))]
     [NotifyPropertyChangedFor(nameof(InstallButtonText))]
     public partial bool IsInstalling { get; set; }
 
@@ -87,9 +96,15 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     public partial bool IsInstallingForge { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(InstallQuiltButtonText))]
+    [NotifyPropertyChangedFor(nameof(InstallButtonText))]
+    public partial bool IsInstallingQuilt { get; set; }
+
+    [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallQuiltCommand))]
     public partial bool IsGameDirectoryValid { get; set; }
 
     [ObservableProperty]
@@ -121,6 +136,17 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     public partial LoaderVersionOptionViewModel? SelectedForgeLoaderVersion { get; set; }
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(InstallQuiltCommand))]
+    [NotifyPropertyChangedFor(nameof(QuiltTargetLabel))]
+    public partial VersionOptionViewModel? SelectedQuiltBaseVersion { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(InstallQuiltCommand))]
+    [NotifyPropertyChangedFor(nameof(QuiltTargetLabel))]
+    [NotifyPropertyChangedFor(nameof(InstallQuiltButtonText))]
+    public partial LoaderVersionOptionViewModel? SelectedQuiltLoaderVersion { get; set; }
+
+    [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowFabricNoBaseHint))]
     public partial bool HasFabricBaseVersions { get; set; }
 
@@ -129,10 +155,23 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     public partial bool HasForgeBaseVersions { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowQuiltNoBaseHint))]
+    public partial bool HasQuiltBaseVersions { get; set; }
+
+    [ObservableProperty]
     public partial bool IsLoadingFabricLoaders { get; set; }
 
     [ObservableProperty]
     public partial bool IsLoadingForgeLoaders { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoadingQuiltLoaders { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasQuiltLoaderHint { get; set; }
+
+    [ObservableProperty]
+    public partial string QuiltLoaderHint { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial bool HasForgeLoaderHint { get; set; }
@@ -203,6 +242,8 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
 
     public bool ShowForgeNoBaseHint => !HasForgeBaseVersions && !IsLoading;
 
+    public bool ShowQuiltNoBaseHint => !HasQuiltBaseVersions && !IsLoading;
+
     public string SelectedVersionSummary => SelectedVersion is null
         ? "请选择一个要安装的版本。"
         : SelectedVersion.IsInstalled
@@ -211,13 +252,15 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
 
     public string InstallButtonText => SelectedVersion is { IsInstalled: true }
         ? "已安装"
-        : IsInstalling && !IsInstallingFabric && !IsInstallingForge
+        : IsInstalling && !IsInstallingFabric && !IsInstallingForge && !IsInstallingQuilt
             ? "正在安装…"
             : "安装所选版本";
 
     public string InstallFabricButtonText => IsInstallingFabric ? "正在安装…" : "安装 Fabric";
 
     public string InstallForgeButtonText => IsInstallingForge ? "正在安装…" : "安装 Forge";
+
+    public string InstallQuiltButtonText => IsInstallingQuilt ? "正在安装…" : "安装 Quilt";
 
     public string ForgeTargetLabel
     {
@@ -238,6 +281,17 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
                 return "请选择要安装的原版版本与 Fabric 版本。";
 
             return $"将创建版本：{SelectedFabricBaseVersion.Id}-fabric-{SelectedFabricLoaderVersion.Version}";
+        }
+    }
+
+    public string QuiltTargetLabel
+    {
+        get
+        {
+            if (SelectedQuiltBaseVersion is null || SelectedQuiltLoaderVersion is null)
+                return "请选择要安装的原版版本与 Quilt 版本。";
+
+            return $"将创建版本：{SelectedQuiltBaseVersion.Id}-quilt-{SelectedQuiltLoaderVersion.Version}";
         }
     }
 
@@ -280,6 +334,13 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         IsGameDirectoryValid &&
         SelectedForgeBaseVersion is { IsBroken: false } &&
         SelectedForgeLoaderVersion is not null;
+
+    private bool CanInstallQuilt() =>
+        !IsLoading &&
+        !IsInstalling &&
+        IsGameDirectoryValid &&
+        SelectedQuiltBaseVersion is { IsBroken: false } &&
+        SelectedQuiltLoaderVersion is not null;
 
     private async Task LoadAsync()
     {
@@ -324,6 +385,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
                 SetStatus("请先在设置中填写有效的游戏目录，再安装版本。", InstallStatusTone.Error);
 
             await LoadFabricLoadersAsync();
+            await LoadQuiltLoadersAsync();
             await LoadForgeLoadersAsync();
         }
         catch (Exception exception)
@@ -361,27 +423,33 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
             .ToList();
 
         FabricBaseVersions.Clear();
+        QuiltBaseVersions.Clear();
         ForgeBaseVersions.Clear();
         foreach (var version in bases)
         {
             FabricBaseVersions.Add(version);
+            QuiltBaseVersions.Add(new VersionOptionViewModel(version.Version));
             ForgeBaseVersions.Add(new VersionOptionViewModel(version.Version));
         }
 
         HasFabricBaseVersions = bases.Count > 0;
+        HasQuiltBaseVersions = bases.Count > 0;
         HasForgeBaseVersions = bases.Count > 0;
 
         // 这里只更新选择；加载器列表由调用方显式刷新，避免属性变化触发重复请求。
         _suppressFabricReload = true;
+        _suppressQuiltReload = true;
         _suppressForgeReload = true;
         try
         {
             SelectedFabricBaseVersion = FabricBaseVersions.FirstOrDefault(version => version.Id == previousBaseId) ?? FabricBaseVersions.FirstOrDefault();
+            SelectedQuiltBaseVersion = QuiltBaseVersions.FirstOrDefault(version => version.Id == previousBaseId) ?? QuiltBaseVersions.FirstOrDefault();
             SelectedForgeBaseVersion = ForgeBaseVersions.FirstOrDefault(version => version.Id == previousBaseId) ?? ForgeBaseVersions.FirstOrDefault();
         }
         finally
         {
             _suppressFabricReload = false;
+            _suppressQuiltReload = false;
             _suppressForgeReload = false;
         }
     }
@@ -444,6 +512,64 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         }
     }
 
+    private async Task LoadQuiltLoadersAsync()
+    {
+        var baseVersion = SelectedQuiltBaseVersion;
+        var generation = ++_quiltLoaderRequestId;
+
+        QuiltLoaderVersions.Clear();
+        SelectedQuiltLoaderVersion = null;
+        HasQuiltLoaderHint = false;
+        QuiltLoaderHint = string.Empty;
+
+        if (baseVersion is null || baseVersion.IsBroken || !IsGameDirectoryValid)
+            return;
+
+        IsLoadingQuiltLoaders = true;
+        HasQuiltLoaderHint = true;
+        QuiltLoaderHint = "正在读取 Quilt 版本…";
+
+        try
+        {
+            var options = await _loaderInstallService.GetLoaderVersionsAsync(baseVersion.Id, GameLoaderKind.Quilt);
+            if (generation != _quiltLoaderRequestId)
+                return;
+
+            foreach (var option in options)
+                QuiltLoaderVersions.Add(new LoaderVersionOptionViewModel(option));
+
+            if (QuiltLoaderVersions.Count == 0)
+            {
+                HasQuiltLoaderHint = true;
+                QuiltLoaderHint = $"Minecraft {baseVersion.Id} 没有可用的 Quilt 加载器版本。";
+                return;
+            }
+
+            SelectedQuiltLoaderVersion = QuiltLoaderVersions.FirstOrDefault(option => option.Option.IsStable)
+                                          ?? QuiltLoaderVersions[0];
+            HasQuiltLoaderHint = true;
+            QuiltLoaderHint = $"共 {QuiltLoaderVersions.Count} 个 Quilt 版本（默认选择最新稳定版）。";
+        }
+        catch (Exception exception)
+        {
+            if (generation != _quiltLoaderRequestId)
+                return;
+
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogWarning(
+                "获取 Quilt 版本失败：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                safeError);
+            HasQuiltLoaderHint = true;
+            QuiltLoaderHint = "获取 Quilt 版本失败：" + safeError;
+        }
+        finally
+        {
+            if (generation == _quiltLoaderRequestId)
+                IsLoadingQuiltLoaders = false;
+        }
+    }
+
     private async Task RefreshInstalledAndLoadersAsync(string? preferBaseId)
     {
         if (!IsGameDirectoryValid)
@@ -454,6 +580,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
             var installed = await _launcher.GetInstalledVersionsAsync(GameDirectory);
             ApplyInstalledVersions(installed, preferBaseId);
             await LoadFabricLoadersAsync();
+            await LoadQuiltLoadersAsync();
             await LoadForgeLoadersAsync();
         }
         catch (Exception exception)
@@ -616,7 +743,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
             // 刷新已安装版本，让新装的原版立即出现在 Fabric “原版版本”下拉框中。
             await RefreshInstalledAndLoadersAsync(selected.Id);
             SetStatus(
-                $"已安装 {selected.Id}：新增 {result.DownloadedFiles} 个文件，跳过 {result.SkippedFiles} 个已有文件。可回到首页启动，也可以继续为它安装 Fabric。",
+                $"已安装 {selected.Id}：新增 {result.DownloadedFiles} 个文件，跳过 {result.SkippedFiles} 个已有文件。可回到首页启动，也可以继续为它安装 Fabric、Quilt 或 Forge。",
                 InstallStatusTone.Success);
             _logger.LogInformation(
                 "已安装版本 {VersionId}：新增 {DownloadedFiles} 个文件，跳过 {SkippedFiles} 个文件",
@@ -763,6 +890,117 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         }
     }
 
+    [RelayCommand(CanExecute = nameof(CanInstallQuilt))]
+    private async Task InstallQuiltAsync()
+    {
+        var baseVersion = SelectedQuiltBaseVersion;
+        var loaderVersion = SelectedQuiltLoaderVersion;
+        if (baseVersion is null || loaderVersion is null || IsInstalling || !IsGameDirectoryValid)
+            return;
+
+        IsInstalling = true;
+        IsInstallingQuilt = true;
+        ShowInstallProgress = true;
+        InstallProgressPercent = 0;
+        InstallProgressMessage = "正在准备安装 Quilt…";
+        HasStatus = false;
+        StatusMessage = string.Empty;
+
+        int installSessionId;
+        lock (_progressGate)
+        {
+            installSessionId = ++_installSessionId;
+            _acceptInstallProgress = true;
+        }
+
+        var progress = new Progress<InstallProgress>(entry =>
+        {
+            lock (_progressGate)
+            {
+                if (installSessionId != _installSessionId || !_acceptInstallProgress || !IsInstalling)
+                    return;
+
+                InstallProgressPercent = Math.Clamp(entry.Fraction * 100, 0, 100);
+                InstallProgressMessage = entry.Message;
+            }
+        });
+
+        try
+        {
+            var result = await _loaderInstallService.InstallLoaderAsync(
+                new LoaderInstallRequest
+                {
+                    GameDirectory = _settings.GameDirectory,
+                    MinecraftVersion = baseVersion.Id,
+                    Loader = GameLoaderKind.Quilt,
+                    LoaderVersion = loaderVersion.Version,
+                    DownloadSource = _settings.DownloadSource
+                },
+                progress);
+            lock (_progressGate)
+            {
+                _acceptInstallProgress = false;
+            }
+
+            if (!result.Succeeded)
+            {
+                InstallProgressMessage = "安装未完成";
+                SetStatus("安装 Quilt 失败：" + (result.ErrorMessage ?? "未知错误。"), InstallStatusTone.Error);
+                _logger.LogWarning(
+                    "安装 Quilt {LoaderVersion}（Minecraft {MinecraftVersion}）失败：{ErrorMessage}",
+                    loaderVersion.Version,
+                    baseVersion.Id,
+                    SensitiveDataRedactor.RedactAndTruncate(result.ErrorMessage ?? string.Empty, 300));
+                return;
+            }
+
+            InstallProgressPercent = 100;
+            InstallProgressMessage = "Quilt 安装完成";
+            var installedId = string.IsNullOrWhiteSpace(result.VersionId)
+                ? $"{baseVersion.Id}-quilt-{loaderVersion.Version}"
+                : result.VersionId;
+            _installedVersionIds.Add(installedId);
+            ApplyFilter();
+            SetStatus(
+                $"已安装 Quilt {loaderVersion.Version}（版本 {installedId}）：新增 {result.DownloadedFiles} 个文件，跳过 {result.SkippedFiles} 个已有文件。可回到首页启动。",
+                InstallStatusTone.Success);
+            _logger.LogInformation(
+                "已安装 Quilt {LoaderVersion}（{VersionId}）：新增 {DownloadedFiles} 个文件，跳过 {SkippedFiles} 个文件",
+                loaderVersion.Version,
+                installedId,
+                result.DownloadedFiles,
+                result.SkippedFiles);
+        }
+        catch (OperationCanceledException)
+        {
+            InstallProgressMessage = "安装已取消";
+            SetStatus("安装 Quilt 已取消。", InstallStatusTone.Error);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(
+                "安装 Quilt 时出现未处理的异常：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                safeError);
+            InstallProgressMessage = "安装未完成";
+            SetStatus("安装 Quilt 失败：" + safeError, InstallStatusTone.Error);
+        }
+        finally
+        {
+            lock (_progressGate)
+            {
+                _acceptInstallProgress = false;
+            }
+
+            IsInstallingQuilt = false;
+            IsInstalling = false;
+            InstallCommand.NotifyCanExecuteChanged();
+            InstallFabricCommand.NotifyCanExecuteChanged();
+            InstallQuiltCommand.NotifyCanExecuteChanged();
+        }
+    }
+
     [RelayCommand(CanExecute = nameof(CanInstallForge))]
     private async Task InstallForgeAsync()
     {
@@ -879,6 +1117,12 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     {
         if (!_suppressFabricReload && !IsLoading)
             _ = LoadFabricLoadersAsync();
+    }
+
+    partial void OnSelectedQuiltBaseVersionChanged(VersionOptionViewModel? value)
+    {
+        if (!_suppressQuiltReload && !IsLoading)
+            _ = LoadQuiltLoadersAsync();
     }
 
     partial void OnSelectedForgeBaseVersionChanged(VersionOptionViewModel? value)

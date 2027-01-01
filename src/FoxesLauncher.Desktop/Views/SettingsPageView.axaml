@@ -226,7 +226,7 @@
                          Foreground="{DynamicResource InkBrush}" />
               <TextBlock FontSize="12.5" LineHeight="19" Foreground="{DynamicResource InkSecondaryBrush}"
                          TextWrapping="Wrap"
-                         Text="跨平台 Minecraft 启动器。已接入 ProjBobcat，可读取本地版本、自动隔离实例、离线启动，安装原版、Fabric 与 Forge 并补全资源，支持内存、窗口分辨率、GC 与额外 JVM 参数；正版登录、其它加载器、整合包与联机等功能仍在规划中。" />
+                         Text="跨平台 Minecraft 启动器。已接入 ProjBobcat，可读取本地版本、自动隔离实例、离线启动，安装原版、Fabric、Quilt 与 Forge 并补全资源，支持内存、窗口分辨率、GC 与额外 JVM 参数；正版登录、其它加载器、整合包与联机等功能仍在规划中。" />
             </StackPanel>
           </Grid>
 

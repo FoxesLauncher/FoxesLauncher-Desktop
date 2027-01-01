@@ -3,15 +3,20 @@ using FoxesLauncher.Core.Models;
 
 namespace FoxesLauncher.Backend;
 
-/// <summary>按加载器类型分派安装请求：Fabric 走官方 Meta profile，Forge 走官方安装器。</summary>
+/// <summary>按加载器类型分派安装请求：Fabric/Quilt 走官方 Meta profile，Forge 走官方安装器。</summary>
 public sealed class CompositeLoaderInstallService : ILoaderInstallService
 {
     private readonly FabricLoaderInstallService _fabric;
+    private readonly QuiltLoaderInstallService _quilt;
     private readonly ForgeLoaderInstallService _forge;
 
-    public CompositeLoaderInstallService(FabricLoaderInstallService fabric, ForgeLoaderInstallService forge)
+    public CompositeLoaderInstallService(
+        FabricLoaderInstallService fabric,
+        QuiltLoaderInstallService quilt,
+        ForgeLoaderInstallService forge)
     {
         _fabric = fabric;
+        _quilt = quilt;
         _forge = forge;
     }
 
@@ -21,8 +26,9 @@ public sealed class CompositeLoaderInstallService : ILoaderInstallService
         CancellationToken cancellationToken = default) => loader switch
     {
         GameLoaderKind.Fabric => _fabric.GetLoaderVersionsAsync(minecraftVersion, loader, cancellationToken),
+        GameLoaderKind.Quilt => _quilt.GetLoaderVersionsAsync(minecraftVersion, loader, cancellationToken),
         GameLoaderKind.Forge => _forge.GetLoaderVersionsAsync(minecraftVersion, loader, cancellationToken),
-        _ => throw new ArgumentOutOfRangeException(nameof(loader), "当前只支持 Fabric 与 Forge 加载器。")
+        _ => throw new ArgumentOutOfRangeException(nameof(loader), "当前只支持 Fabric、Quilt 与 Forge 加载器。")
     };
 
     public Task<InstallResult> InstallLoaderAsync(
@@ -35,9 +41,10 @@ public sealed class CompositeLoaderInstallService : ILoaderInstallService
         return request.Loader switch
         {
             GameLoaderKind.Fabric => _fabric.InstallLoaderAsync(request, progress, cancellationToken),
+            GameLoaderKind.Quilt => _quilt.InstallLoaderAsync(request, progress, cancellationToken),
             GameLoaderKind.Forge => _forge.InstallLoaderAsync(request, progress, cancellationToken),
             _ => Task.FromResult(InstallResult.Failure(
-                "当前只支持安装 Fabric 或 Forge 加载器。",
+                "当前只支持安装 Fabric、Quilt 或 Forge 加载器。",
                 request.VersionId ?? string.Empty))
         };
     }

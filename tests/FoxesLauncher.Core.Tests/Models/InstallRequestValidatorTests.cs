@@ -100,7 +100,7 @@ public sealed class InstallRequestValidatorTests
     }
 
     [Fact]
-    public void ValidateLoader_WithUnsupportedLoader_ReturnsError()
+    public void ValidateLoader_WithQuiltRequest_HasNoErrorsAndResolvesDefaultVersionId()
     {
         var request = new LoaderInstallRequest
         {
@@ -110,9 +110,25 @@ public sealed class InstallRequestValidatorTests
             LoaderVersion = "0.30.2"
         };
 
+        Assert.Empty(InstallRequestValidator.Validate(request));
+        Assert.Equal("1.21.8-quilt-0.30.2", request.ResolveVersionId());
+        Assert.Equal("1.21.8-quilt-0.30.2", request.DefaultVersionId);
+    }
+
+    [Fact]
+    public void ValidateLoader_WithUnsupportedLoader_ReturnsError()
+    {
+        var request = new LoaderInstallRequest
+        {
+            GameDirectory = Path.Combine(Path.GetTempPath(), ".minecraft"),
+            MinecraftVersion = "1.21.8",
+            Loader = GameLoaderKind.NeoForge,
+            LoaderVersion = "21.8.47"
+        };
+
         var errors = InstallRequestValidator.Validate(request);
 
-        Assert.Contains(errors, error => error.Contains("Fabric", StringComparison.Ordinal));
+        Assert.Contains(errors, error => error.Contains("Quilt", StringComparison.Ordinal));
     }
 
     [Fact]

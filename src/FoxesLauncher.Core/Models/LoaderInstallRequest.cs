@@ -1,6 +1,6 @@
 namespace FoxesLauncher.Core.Models;
 
-/// <summary>为已安装的 Minecraft 版本安装加载器（当前支持 Fabric）的请求。</summary>
+/// <summary>为已安装的 Minecraft 版本安装加载器（当前支持 Fabric、Quilt 与 Forge）的请求。</summary>
 public sealed record LoaderInstallRequest
 {
     public string GameDirectory { get; init; } = string.Empty;
@@ -12,7 +12,7 @@ public sealed record LoaderInstallRequest
 
     public string LoaderVersion { get; init; } = string.Empty;
 
-    /// <summary>目标版本 ID；为空时使用默认版本名（Fabric：{mc}-fabric-{loader}；Forge：{mc}-forge-{loader}）。</summary>
+    /// <summary>目标版本 ID；为空时使用默认版本名（Fabric：{mc}-fabric-{loader}；Quilt：{mc}-quilt-{loader}；Forge：{mc}-forge-{loader}）。</summary>
     public string? VersionId { get; init; }
 
     public DownloadSource DownloadSource { get; init; } = DownloadSource.Official;

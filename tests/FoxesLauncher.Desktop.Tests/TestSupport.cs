@@ -208,11 +208,15 @@ internal sealed class FakeLoaderInstallService : ILoaderInstallService
 
     public List<LoaderVersionOption> ForgeLoaderVersions { get; set; } = [];
 
+    public List<LoaderVersionOption> QuiltLoaderVersions { get; set; } = [];
+
     public Func<string, GameLoaderKind, IReadOnlyList<LoaderVersionOption>>? LoaderVersionsHandler { get; set; }
 
     public Exception? LoaderVersionsException { get; set; }
 
     public Exception? ForgeLoaderVersionsException { get; set; }
+
+    public Exception? QuiltLoaderVersionsException { get; set; }
 
     public List<(string MinecraftVersion, GameLoaderKind Loader)> LoaderVersionRequests { get; } = [];
 
@@ -243,6 +247,11 @@ internal sealed class FakeLoaderInstallService : ILoaderInstallService
             if (ForgeLoaderVersionsException is not null)
                 throw ForgeLoaderVersionsException;
         }
+        else if (loader == GameLoaderKind.Quilt)
+        {
+            if (QuiltLoaderVersionsException is not null)
+                throw QuiltLoaderVersionsException;
+        }
         else if (LoaderVersionsException is not null)
         {
             throw LoaderVersionsException;
@@ -252,9 +261,12 @@ internal sealed class FakeLoaderInstallService : ILoaderInstallService
             return Task.FromResult(LoaderVersionsHandler(minecraftVersion, loader));
 
         return Task.FromResult<IReadOnlyList<LoaderVersionOption>>(
-            loader == GameLoaderKind.Forge
-                ? ForgeLoaderVersions.Select(option => option with { Loader = GameLoaderKind.Forge, MinecraftVersion = minecraftVersion }).ToList()
-                : LoaderVersions);
+            loader switch
+            {
+                GameLoaderKind.Forge => ForgeLoaderVersions.Select(option => option with { Loader = GameLoaderKind.Forge, MinecraftVersion = minecraftVersion }).ToList(),
+                GameLoaderKind.Quilt => QuiltLoaderVersions.Select(option => option with { Loader = GameLoaderKind.Quilt, MinecraftVersion = minecraftVersion }).ToList(),
+                _ => LoaderVersions
+            });
     }
 
     public Task<InstallResult> InstallLoaderAsync(

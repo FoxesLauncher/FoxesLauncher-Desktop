@@ -13,7 +13,7 @@
           <TextBlock Classes="eyebrow" Text="INSTALL" />
           <TextBlock Classes="page-title" Text="安装版本" />
           <TextBlock Classes="page-subtitle" MaxWidth="620"
-                     Text="安装 Minecraft 原版，或为已安装的原版添加 Fabric / Forge 加载器。游戏目录与下载源取自设置；已存在的完整文件会被跳过。" />
+                     Text="安装 Minecraft 原版，或为已安装的原版添加 Fabric / Quilt / Forge 加载器。游戏目录与下载源取自设置；已存在的完整文件会被跳过。" />
         </StackPanel>
         <Button Grid.Column="1" Theme="{StaticResource SecondaryButtonTheme}"
                 Command="{Binding RefreshCommand}" VerticalAlignment="Bottom" Padding="14,9">
@@ -204,6 +204,65 @@
 
           <TextBlock IsVisible="{Binding ShowFabricNoBaseHint}" Classes="helper" TextWrapping="Wrap"
                      Text="还没有可用的原版版本。请先在上方安装一个原版版本；安装完成后这里会自动出现可选的原版版本与 Fabric 版本列表。" />
+        </StackPanel>
+      </Border>
+
+      <!-- 安装 Quilt 加载器 -->
+      <Border Classes="card" Padding="18,16">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="3">
+            <TextBlock Classes="section-title" Text="安装 Quilt 加载器" />
+            <TextBlock Classes="helper" Text="为已安装的原版版本创建 Quilt 实例：读取官方 Quilt Meta v3 的 profile JSON（保留 JVM 参数），写入继承原版的版本 JSON 并补全 Quilt 运行库；不会修改原版目录或已有实例。" />
+          </StackPanel>
+
+          <StackPanel Spacing="8" IsVisible="{Binding HasQuiltBaseVersions}">
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+              <StackPanel Spacing="5">
+                <TextBlock Classes="field-label" Text="Minecraft 原版版本" />
+                <ComboBox ItemsSource="{Binding QuiltBaseVersions}"
+                          SelectedItem="{Binding SelectedQuiltBaseVersion, Mode=TwoWay}"
+                          HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:VersionOptionViewModel">
+                      <TextBlock Text="{Binding Headline}" FontSize="14" Foreground="{DynamicResource InkBrush}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="5">
+                <TextBlock Classes="field-label" Text="Quilt 加载器版本" />
+                <ComboBox ItemsSource="{Binding QuiltLoaderVersions}"
+                          SelectedItem="{Binding SelectedQuiltLoaderVersion, Mode=TwoWay}"
+                          HorizontalAlignment="Stretch"
+                          PlaceholderText="正在读取 Quilt 版本…">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LoaderVersionOptionViewModel">
+                      <TextBlock Text="{Binding DisplayLabel}" FontSize="14" Foreground="{DynamicResource InkBrush}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+            </Grid>
+            <TextBlock Text="{Binding QuiltLoaderHint}" IsVisible="{Binding HasQuiltLoaderHint}"
+                       Classes="helper" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+              <TextBlock Text="{Binding QuiltTargetLabel}" FontSize="12.5" VerticalAlignment="Center"
+                         Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+              <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
+                      Command="{Binding InstallQuiltCommand}" VerticalAlignment="Center" Padding="18,10">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Path Data="{StaticResource IconSparkles}" Width="15" Height="15" Stretch="Uniform"
+                        Stroke="#FFFFFF" StrokeThickness="1.9"
+                        StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding InstallQuiltButtonText}" FontSize="13.5" FontWeight="SemiBold"
+                             Foreground="#FFFFFF" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </Grid>
+          </StackPanel>
+
+          <TextBlock IsVisible="{Binding ShowQuiltNoBaseHint}" Classes="helper" TextWrapping="Wrap"
+                     Text="还没有可用的原版版本。请先在上方安装一个原版版本；安装完成后这里会自动出现可选的原版版本与 Quilt 版本列表。" />
         </StackPanel>
       </Border>
 
