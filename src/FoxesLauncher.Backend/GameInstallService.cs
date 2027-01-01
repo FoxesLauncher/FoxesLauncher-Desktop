@@ -26,7 +26,11 @@ public sealed class GameInstallService : IGameInstallService
     private const int DownloadConcurrency = 8;
     private const int MaxAttemptsPerUrl = 2;
     private const int MaxReportedFailures = 3;
-    private const int DownloadTimeoutSeconds = 180;
+
+    // 小文件（资源对象等）卡住时快速失败并回退官方源；大文件（客户端 jar）给更宽裕的时间。
+    private const int SmallFileTimeoutSeconds = 30;
+    private const int LargeFileTimeoutSeconds = 120;
+    private const long SmallFileSizeThreshold = 8_000_000;
 
     private static readonly JsonSerializerOptions ManifestJsonOptions = new()
     {
@@ -565,7 +569,7 @@ public sealed class GameInstallService : IGameInstallService
                         Directory.CreateDirectory(Path.GetDirectoryName(item.TargetPath)!);
 
                         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                        timeoutCts.CancelAfter(TimeSpan.FromSeconds(DownloadTimeoutSeconds));
+                        timeoutCts.CancelAfter(GetAttemptTimeout(item.Size));
 
                         using var response = await client
                             .GetAsync(url, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
@@ -598,6 +602,8 @@ public sealed class GameInstallService : IGameInstallService
                     catch (OperationCanceledException exception)
                     {
                         lastError = new TimeoutException("下载超时", exception);
+                        // 镜像连接卡住时不要在同一 URL 上再等一轮，直接换下一个来源。
+                        break;
                     }
                     catch (Exception exception) when (exception is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException)
                     {
@@ -899,6 +905,9 @@ public sealed class GameInstallService : IGameInstallService
         var hash = await SHA1.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
         return Convert.ToHexString(hash);
     }
+
+    private static TimeSpan GetAttemptTimeout(long size) => TimeSpan.FromSeconds(
+        size is > 0 and < SmallFileSizeThreshold ? SmallFileTimeoutSeconds : LargeFileTimeoutSeconds);
 
     private static bool IsSha1(string? value) =>
         value is { Length: 40 } && value.All(Uri.IsHexDigit);

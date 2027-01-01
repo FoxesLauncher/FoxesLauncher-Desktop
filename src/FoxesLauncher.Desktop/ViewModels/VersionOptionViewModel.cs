@@ -40,4 +40,7 @@ public sealed class VersionOptionViewModel
     public string BrokenReasonLabel => Version.BrokenReason ?? "版本文件缺失或损坏。";
 
     public string Headline => IsBroken ? $"{Name}（不可用）" : Name;
+
+    // 下拉框的 UI Automation 名称应可读，而不是类型名。
+    public override string ToString() => IsBroken ? $"{Name}（已损坏）" : $"{Name} · {ChoiceTag}";
 }

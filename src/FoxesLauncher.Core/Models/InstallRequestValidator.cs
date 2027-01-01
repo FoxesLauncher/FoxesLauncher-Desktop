@@ -19,6 +19,33 @@ public static class InstallRequestValidator
         return ValidateCore(request.GameDirectory, request.VersionId, request.DownloadSource);
     }
 
+    public static IReadOnlyList<string> Validate(LoaderInstallRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var errors = new List<string>();
+
+        if (!IsSafeVersionId(request.MinecraftVersion))
+            errors.Add("Minecraft 版本 ID 包含无效字符。");
+
+        if (!IsSafeVersionId(request.LoaderVersion))
+            errors.Add("加载器版本包含无效字符。");
+
+        if (request.Loader != GameLoaderKind.Fabric)
+            errors.Add("当前只支持安装 Fabric 加载器。");
+
+        if (!IsSafeVersionId(request.ResolveVersionId()))
+            errors.Add("版本 ID 包含无效字符。");
+
+        if (string.IsNullOrWhiteSpace(request.GameDirectory) || !Path.IsPathFullyQualified(request.GameDirectory))
+            errors.Add("游戏目录必须是绝对路径。");
+
+        if (!Enum.IsDefined(request.DownloadSource))
+            errors.Add("不支持的下载源。");
+
+        return errors;
+    }
+
     /// <summary>版本 ID 是否可安全用作 versions/ 下的目录名。</summary>
     public static bool IsSafeVersionId(string? versionId)
     {

@@ -45,6 +45,9 @@ public sealed class VersionsPageViewModelTests
         Assert.Equal("无法启动", broken.JavaLabel);
         Assert.Equal("Minecraft 版本未知", broken.MinecraftLabel);
         Assert.Contains("缺少版本 JSON", broken.BrokenReasonLabel, StringComparison.Ordinal);
+        Assert.Equal("1.20.1 · 原版", viewModel.Versions.Single(version => version.Id == "1.20.1").ToString());
+        Assert.Equal("1.20.1-forge-47.2.0 · Forge", viewModel.Versions.Single(version => version.Id == "1.20.1-forge-47.2.0").ToString());
+        Assert.Contains("已损坏", broken.ToString(), StringComparison.Ordinal);
     }
 
     [Fact]

@@ -72,6 +72,84 @@ public sealed class InstallRequestValidatorTests
     }
 
     [Fact]
+    public void ValidateLoader_WithFabricRequest_HasNoErrorsAndResolvesDefaultVersionId()
+    {
+        var request = new LoaderInstallRequest
+        {
+            GameDirectory = Path.Combine(Path.GetTempPath(), ".minecraft"),
+            MinecraftVersion = "1.21.8",
+            Loader = GameLoaderKind.Fabric,
+            LoaderVersion = "0.20.1"
+        };
+
+        Assert.Empty(InstallRequestValidator.Validate(request));
+        Assert.Equal("1.21.8-fabric-0.20.1", request.ResolveVersionId());
+    }
+
+    [Fact]
+    public void ResolveVersionId_WithCustomId_UsesTrimmedCustomId()
+    {
+        var request = new LoaderInstallRequest
+        {
+            MinecraftVersion = "1.21.8",
+            LoaderVersion = "0.20.1",
+            VersionId = "  MyFabric  "
+        };
+
+        Assert.Equal("MyFabric", request.ResolveVersionId());
+    }
+
+    [Fact]
+    public void ValidateLoader_WithNonFabricLoader_ReturnsError()
+    {
+        var request = new LoaderInstallRequest
+        {
+            GameDirectory = Path.Combine(Path.GetTempPath(), ".minecraft"),
+            MinecraftVersion = "1.21.8",
+            Loader = GameLoaderKind.Forge,
+            LoaderVersion = "47.2.0"
+        };
+
+        var errors = InstallRequestValidator.Validate(request);
+
+        Assert.Contains(errors, error => error.Contains("Fabric", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("../outside")]
+    [InlineData("a/b")]
+    [InlineData("0.20.1:bad")]
+    public void ValidateLoader_WithUnsafeLoaderVersion_ReturnsError(string loaderVersion)
+    {
+        var request = new LoaderInstallRequest
+        {
+            GameDirectory = Path.Combine(Path.GetTempPath(), ".minecraft"),
+            MinecraftVersion = "1.21.8",
+            Loader = GameLoaderKind.Fabric,
+            LoaderVersion = loaderVersion
+        };
+
+        Assert.NotEmpty(InstallRequestValidator.Validate(request));
+    }
+
+    [Fact]
+    public void ValidateLoader_WithRelativeGameDirectory_ReturnsError()
+    {
+        var request = new LoaderInstallRequest
+        {
+            GameDirectory = "relative/game",
+            MinecraftVersion = "1.21.8",
+            LoaderVersion = "0.20.1"
+        };
+
+        var errors = InstallRequestValidator.Validate(request);
+
+        Assert.Contains(errors, error => error.Contains("绝对路径", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void ValidateComplete_WithUndefinedSource_ReturnsError()
     {
         var request = new CompleteResourcesRequest

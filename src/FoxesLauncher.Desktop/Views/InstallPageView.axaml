@@ -13,7 +13,7 @@
           <TextBlock Classes="eyebrow" Text="INSTALL" />
           <TextBlock Classes="page-title" Text="安装版本" />
           <TextBlock Classes="page-subtitle" MaxWidth="620"
-                     Text="从版本清单安装 Minecraft 原版。游戏目录与下载源取自设置；安装会下载版本 JSON、客户端 jar、运行库与资源，已存在的完整文件会被跳过。" />
+                     Text="安装 Minecraft 原版，或为已安装的原版添加 Fabric 加载器。游戏目录与下载源取自设置；已存在的完整文件会被跳过。" />
         </StackPanel>
         <Button Grid.Column="1" Theme="{StaticResource SecondaryButtonTheme}"
                 Command="{Binding RefreshCommand}" VerticalAlignment="Bottom" Padding="14,9">
@@ -76,14 +76,14 @@
       <Border Classes="card" IsVisible="{Binding HasVersions}" Padding="10">
         <StackPanel Spacing="6">
           <Grid ColumnDefinitions="*,Auto" Margin="10,6,10,2">
-            <TextBlock Classes="section-title" Text="可安装版本" />
+            <TextBlock Classes="section-title" Text="可安装的原版版本" />
             <TextBlock Grid.Column="1" Text="{Binding CountLabel}" FontSize="11.5"
                        Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
           </Grid>
           <ListBox ItemsSource="{Binding Versions}"
                    SelectedItem="{Binding SelectedVersion, Mode=TwoWay}"
                    Background="Transparent" BorderThickness="0" Padding="0"
-                   MaxHeight="380" ScrollViewer.VerticalScrollBarVisibility="Auto">
+                   MaxHeight="340" ScrollViewer.VerticalScrollBarVisibility="Auto">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="vm:RemoteVersionOptionViewModel">
                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="4,3">
@@ -125,14 +125,14 @@
         </StackPanel>
       </Border>
 
-      <!-- 安装操作区 -->
+      <!-- 安装原版操作区 -->
       <Border Classes="card" Padding="18,16">
         <StackPanel Spacing="10">
           <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
             <StackPanel Spacing="3" VerticalAlignment="Center">
               <TextBlock Text="{Binding SelectedVersionSummary}" FontSize="13.5" FontWeight="SemiBold"
                          Foreground="{DynamicResource InkBrush}" TextWrapping="Wrap" />
-              <TextBlock Classes="helper" Text="只安装原版版本；加载器安装与资源管理将在后续阶段加入。" />
+              <TextBlock Classes="helper" Text="原版安装会下载版本 JSON、客户端 jar、运行库与资源；已存在的完整文件会被跳过。" />
             </StackPanel>
             <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
                     Command="{Binding InstallCommand}" VerticalAlignment="Center" Padding="18,10">
@@ -145,19 +145,87 @@
               </StackPanel>
             </Button>
           </Grid>
+        </StackPanel>
+      </Border>
 
+      <!-- 安装 Fabric 加载器 -->
+      <Border Classes="card" Padding="18,16">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="3">
+            <TextBlock Classes="section-title" Text="安装 Fabric 加载器" />
+            <TextBlock Classes="helper" Text="为已安装的原版版本创建 Fabric 实例：写入继承原版的版本 JSON（保留官方 JVM 参数），并补全 Fabric 运行库；不会修改原版目录或已有实例。" />
+          </StackPanel>
+
+          <StackPanel Spacing="8" IsVisible="{Binding HasFabricBaseVersions}">
+            <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+              <StackPanel Spacing="5">
+                <TextBlock Classes="field-label" Text="Minecraft 原版版本" />
+                <ComboBox ItemsSource="{Binding FabricBaseVersions}"
+                          SelectedItem="{Binding SelectedFabricBaseVersion, Mode=TwoWay}"
+                          HorizontalAlignment="Stretch">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:VersionOptionViewModel">
+                      <TextBlock Text="{Binding Headline}" FontSize="14" Foreground="{DynamicResource InkBrush}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Spacing="5">
+                <TextBlock Classes="field-label" Text="Fabric 加载器版本" />
+                <ComboBox ItemsSource="{Binding FabricLoaderVersions}"
+                          SelectedItem="{Binding SelectedFabricLoaderVersion, Mode=TwoWay}"
+                          HorizontalAlignment="Stretch"
+                          PlaceholderText="正在读取 Fabric 版本…">
+                  <ComboBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:LoaderVersionOptionViewModel">
+                      <TextBlock Text="{Binding DisplayLabel}" FontSize="14" Foreground="{DynamicResource InkBrush}" />
+                    </DataTemplate>
+                  </ComboBox.ItemTemplate>
+                </ComboBox>
+              </StackPanel>
+            </Grid>
+            <TextBlock Text="{Binding FabricLoaderHint}" IsVisible="{Binding HasFabricLoaderHint}"
+                       Classes="helper" TextWrapping="Wrap" />
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+              <TextBlock Text="{Binding FabricTargetLabel}" FontSize="12.5" VerticalAlignment="Center"
+                         Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+              <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
+                      Command="{Binding InstallFabricCommand}" VerticalAlignment="Center" Padding="18,10">
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Path Data="{StaticResource IconSparkles}" Width="15" Height="15" Stretch="Uniform"
+                        Stroke="#FFFFFF" StrokeThickness="1.9"
+                        StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+                  <TextBlock Text="{Binding InstallFabricButtonText}" FontSize="13.5" FontWeight="SemiBold"
+                             Foreground="#FFFFFF" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </Grid>
+          </StackPanel>
+
+          <TextBlock IsVisible="{Binding ShowFabricNoBaseHint}" Classes="helper" TextWrapping="Wrap"
+                     Text="还没有可用的原版版本。请先在上方安装一个原版版本；安装完成后这里会自动出现可选的原版版本与 Fabric 版本列表。" />
+        </StackPanel>
+      </Border>
+
+      <!-- 安装进度与结果 -->
+      <Border Classes="card" Padding="18,16" IsVisible="{Binding ShowInstallResult}">
+        <StackPanel Spacing="8">
           <StackPanel Spacing="6" IsVisible="{Binding ShowInstallProgress}">
             <ProgressBar Value="{Binding InstallProgressPercent}" Maximum="100" Height="6"
                          Foreground="{DynamicResource AccentBrush}" />
             <TextBlock Text="{Binding InstallProgressMessage}" FontSize="11.5"
                        Foreground="{DynamicResource InkSecondaryBrush}" />
           </StackPanel>
-
           <TextBlock Classes="status"
                      Classes.error="{Binding StatusIsError}"
                      Classes.success="{Binding StatusIsSuccess}"
                      Text="{Binding StatusMessage}"
                      IsVisible="{Binding HasStatus}" />
+          <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding OpenHomeCommand}"
+                  HorizontalAlignment="Left" Padding="10,6" IsVisible="{Binding StatusIsSuccess}">
+            <TextBlock Text="回到首页启动" FontSize="12.5" FontWeight="SemiBold"
+                       Foreground="{DynamicResource AccentTextBrush}" />
+          </Button>
         </StackPanel>
       </Border>
     </StackPanel>

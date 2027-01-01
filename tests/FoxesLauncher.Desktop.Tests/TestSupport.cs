@@ -201,6 +201,56 @@ internal sealed class FakeJavaRuntimeProvider : IJavaRuntimeProvider
     }
 }
 
+
+internal sealed class FakeLoaderInstallService : ILoaderInstallService
+{
+    public List<LoaderVersionOption> LoaderVersions { get; set; } = [];
+
+    public Func<string, GameLoaderKind, IReadOnlyList<LoaderVersionOption>>? LoaderVersionsHandler { get; set; }
+
+    public Exception? LoaderVersionsException { get; set; }
+
+    public int LoaderVersionsRequestCount { get; private set; }
+
+    public string? LastLoaderMinecraftVersion { get; private set; }
+
+    public GameLoaderKind? LastLoaderKind { get; private set; }
+
+    public Func<LoaderInstallRequest, IProgress<InstallProgress>?, Task<InstallResult>>? InstallHandler { get; set; }
+
+    public int InstallCount { get; private set; }
+
+    public LoaderInstallRequest? LastInstallRequest { get; private set; }
+
+    public Task<IReadOnlyList<LoaderVersionOption>> GetLoaderVersionsAsync(
+        string minecraftVersion,
+        GameLoaderKind loader,
+        CancellationToken cancellationToken = default)
+    {
+        LoaderVersionsRequestCount++;
+        LastLoaderMinecraftVersion = minecraftVersion;
+        LastLoaderKind = loader;
+
+        if (LoaderVersionsException is not null)
+            throw LoaderVersionsException;
+
+        return Task.FromResult<IReadOnlyList<LoaderVersionOption>>(
+            LoaderVersionsHandler is null ? LoaderVersions : LoaderVersionsHandler(minecraftVersion, loader));
+    }
+
+    public Task<InstallResult> InstallLoaderAsync(
+        LoaderInstallRequest request,
+        IProgress<InstallProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        InstallCount++;
+        LastInstallRequest = request;
+        return InstallHandler is null
+            ? Task.FromResult(InstallResult.Success(request.ResolveVersionId(), 0, 0, 0))
+            : InstallHandler(request, progress);
+    }
+}
+
 internal static class TestData
 {
     public static GameVersion Version(

@@ -35,7 +35,8 @@ public sealed class MainWindowViewModelTests
 
         var home = new HomePageViewModel(launcher, install, java, settings, navigation, NullLogger<HomePageViewModel>.Instance);
         var versions = new VersionsPageViewModel(launcher, settings, navigation, NullLogger<VersionsPageViewModel>.Instance);
-        var installPage = new InstallPageViewModel(install, launcher, settings, navigation, NullLogger<InstallPageViewModel>.Instance);
+        var loaderInstall = new FakeLoaderInstallService();
+        var installPage = new InstallPageViewModel(install, loaderInstall, launcher, settings, navigation, NullLogger<InstallPageViewModel>.Instance);
         var settingsPage = new SettingsPageViewModel(settings, java, paths, NullLogger<SettingsPageViewModel>.Instance);
         using var main = new MainWindowViewModel(
             home,

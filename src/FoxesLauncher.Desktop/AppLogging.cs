@@ -16,6 +16,9 @@ internal static class AppLogging
         return new LoggerConfiguration()
             .MinimumLevel.Information()
             .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
+            // HttpClient 会把每次重试的瞬态网络异常（连接重置、超时）连同堆栈写进日志；
+            // 下载器自己会记录最终失败，因此这里抑制这些噪音（Serilog 的覆盖规则比 AddFilter 更可靠）。
+            .MinimumLevel.Override("System.Net.Http.HttpClient", LogEventLevel.Fatal)
             .Enrich.FromLogContext()
             .WriteTo.Debug()
             .WriteTo.File(

@@ -11,26 +11,30 @@ using Microsoft.Extensions.Logging;
 namespace FoxesLauncher.Desktop.ViewModels;
 
 /// <summary>
-/// “安装版本”页：列出远程版本清单，按当前游戏目录与下载源安装原版版本，并显示进度。
-/// 只负责原版安装；加载器安装与资源管理在后续阶段。
+/// “安装版本”页：列出远程版本清单，安装原版版本；并可为已安装的原版版本安装 Fabric 加载器。
+/// 只负责原版安装与 Fabric 安装；Forge/NeoForge 与资源管理在后续阶段。
 /// </summary>
 public sealed partial class InstallPageViewModel : PageViewModelBase
 {
     private readonly IGameInstallService _installService;
+    private readonly ILoaderInstallService _loaderInstallService;
     private readonly IGameLauncher _launcher;
     private readonly ISettingsService _settingsService;
     private readonly INavigationService _navigation;
     private readonly ILogger<InstallPageViewModel> _logger;
 
+    private readonly object _progressGate = new();
     private LauncherSettings _settings = LauncherSettings.CreateDefault(string.Empty);
     private IReadOnlyList<RemoteVersion> _allVersions = [];
-    private readonly object _progressGate = new();
     private HashSet<string> _installedVersionIds = new(StringComparer.OrdinalIgnoreCase);
     private int _installSessionId;
     private bool _acceptInstallProgress;
+    private int _fabricLoaderRequestId;
+    private bool _suppressFabricReload;
 
     public InstallPageViewModel(
         IGameInstallService installService,
+        ILoaderInstallService loaderInstallService,
         IGameLauncher launcher,
         ISettingsService settingsService,
         INavigationService navigation,
@@ -38,6 +42,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         : base(PageKeys.Install)
     {
         _installService = installService;
+        _loaderInstallService = loaderInstallService;
         _launcher = launcher;
         _settingsService = settingsService;
         _navigation = navigation;
@@ -46,17 +51,29 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
 
     public ObservableCollection<RemoteVersionOptionViewModel> Versions { get; } = [];
 
+    public ObservableCollection<VersionOptionViewModel> FabricBaseVersions { get; } = [];
+
+    public ObservableCollection<LoaderVersionOptionViewModel> FabricLoaderVersions { get; } = [];
+
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
+    [NotifyPropertyChangedFor(nameof(ShowFabricNoBaseHint))]
     public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
     [NotifyPropertyChangedFor(nameof(InstallButtonText))]
     public partial bool IsInstalling { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(InstallFabricButtonText))]
+    public partial bool IsInstallingFabric { get; set; }
+
+    [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
+    [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
     public partial bool IsGameDirectoryValid { get; set; }
 
     [ObservableProperty]
@@ -64,6 +81,30 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     [NotifyPropertyChangedFor(nameof(InstallButtonText))]
     [NotifyCanExecuteChangedFor(nameof(InstallCommand))]
     public partial RemoteVersionOptionViewModel? SelectedVersion { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
+    [NotifyPropertyChangedFor(nameof(FabricTargetLabel))]
+    public partial VersionOptionViewModel? SelectedFabricBaseVersion { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(InstallFabricCommand))]
+    [NotifyPropertyChangedFor(nameof(FabricTargetLabel))]
+    [NotifyPropertyChangedFor(nameof(InstallFabricButtonText))]
+    public partial LoaderVersionOptionViewModel? SelectedFabricLoaderVersion { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowFabricNoBaseHint))]
+    public partial bool HasFabricBaseVersions { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoadingFabricLoaders { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasFabricLoaderHint { get; set; }
+
+    [ObservableProperty]
+    public partial string FabricLoaderHint { get; set; } = string.Empty;
 
     [ObservableProperty]
     public partial string GameDirectory { get; set; } = string.Empty;
@@ -93,6 +134,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     public partial string CountLabel { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowInstallResult))]
     public partial bool HasStatus { get; set; }
 
     [ObservableProperty]
@@ -105,6 +147,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     public partial bool StatusIsSuccess { get; set; }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowInstallResult))]
     public partial bool ShowInstallProgress { get; set; }
 
     [ObservableProperty]
@@ -113,17 +156,36 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     [ObservableProperty]
     public partial string InstallProgressMessage { get; set; } = string.Empty;
 
+    public bool ShowInstallResult => ShowInstallProgress || HasStatus;
+
+    public bool ShowFabricNoBaseHint => !HasFabricBaseVersions && !IsLoading;
+
     public string SelectedVersionSummary => SelectedVersion is null
         ? "请选择一个要安装的版本。"
         : SelectedVersion.IsInstalled
             ? $"{SelectedVersion.Id} · 已安装，可回到首页启动"
             : $"{SelectedVersion.Id} · {SelectedVersion.RowMeta}";
 
-    public string InstallButtonText => IsInstalling
-        ? "正在安装…"
-        : SelectedVersion is { IsInstalled: true }
-            ? "已安装"
-            : "安装所选版本";
+    public string InstallButtonText => IsInstallingFabric
+        ? SelectedVersion is { IsInstalled: true } ? "已安装" : "安装所选版本"
+        : IsInstalling
+            ? "正在安装…"
+            : SelectedVersion is { IsInstalled: true }
+                ? "已安装"
+                : "安装所选版本";
+
+    public string InstallFabricButtonText => IsInstallingFabric ? "正在安装…" : "安装 Fabric";
+
+    public string FabricTargetLabel
+    {
+        get
+        {
+            if (SelectedFabricBaseVersion is null || SelectedFabricLoaderVersion is null)
+                return "请选择要安装的原版版本与 Fabric 版本。";
+
+            return $"将创建版本：{SelectedFabricBaseVersion.Id}-fabric-{SelectedFabricLoaderVersion.Version}";
+        }
+    }
 
     public override Task OnNavigatedToAsync() => LoadAsync();
 
@@ -151,6 +213,13 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         IsGameDirectoryValid &&
         SelectedVersion is { IsInstalled: false };
 
+    private bool CanInstallFabric() =>
+        !IsLoading &&
+        !IsInstalling &&
+        IsGameDirectoryValid &&
+        SelectedFabricBaseVersion is { IsBroken: false } &&
+        SelectedFabricLoaderVersion is not null;
+
     private async Task LoadAsync()
     {
         if (IsLoading || IsInstalling)
@@ -167,14 +236,12 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
             DownloadSourceLabel = _settings.DownloadSource == DownloadSource.Bmclapi ? "BMCLAPI 镜像" : "Mojang 官方源";
             IsGameDirectoryValid = !string.IsNullOrWhiteSpace(GameDirectory) && Path.IsPathFullyQualified(GameDirectory);
 
-            _installedVersionIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var installedVersions = new List<GameVersion>();
             if (IsGameDirectoryValid)
             {
                 try
                 {
-                    var installed = await _launcher.GetInstalledVersionsAsync(GameDirectory);
-                    foreach (var version in installed)
-                        _installedVersionIds.Add(version.Id);
+                    installedVersions = (await _launcher.GetInstalledVersionsAsync(GameDirectory)).ToList();
                 }
                 catch (Exception exception)
                 {
@@ -187,12 +254,15 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
             }
 
             _allVersions = await _installService.GetAvailableVersionsAsync(_settings.DownloadSource);
+            ApplyInstalledVersions(installedVersions, preferBaseId: null);
             ApplyFilter(selectDefault: true);
             HasStatus = false;
             StatusMessage = string.Empty;
 
             if (!IsGameDirectoryValid)
                 SetStatus("请先在设置中填写有效的游戏目录，再安装版本。", InstallStatusTone.Error);
+
+            await LoadFabricLoadersAsync();
         }
         catch (Exception exception)
         {
@@ -215,6 +285,112 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
             IsLoading = false;
             if (!HasError)
                 ShowEmptyState = Versions.Count == 0;
+        }
+    }
+
+    private void ApplyInstalledVersions(IReadOnlyList<GameVersion> installed, string? preferBaseId)
+    {
+        _installedVersionIds = new HashSet<string>(installed.Select(version => version.Id), StringComparer.OrdinalIgnoreCase);
+
+        var previousBaseId = preferBaseId ?? SelectedFabricBaseVersion?.Id;
+        var bases = installed
+            .Where(version => !version.IsBroken && version.Loader == GameLoaderKind.Vanilla)
+            .Select(version => new VersionOptionViewModel(version))
+            .ToList();
+
+        FabricBaseVersions.Clear();
+        foreach (var version in bases)
+            FabricBaseVersions.Add(version);
+
+        HasFabricBaseVersions = bases.Count > 0;
+
+        // 这里只更新选择；加载器列表由调用方显式刷新，避免属性变化触发重复请求。
+        _suppressFabricReload = true;
+        try
+        {
+            SelectedFabricBaseVersion = bases.FirstOrDefault(version => version.Id == previousBaseId) ?? bases.FirstOrDefault();
+        }
+        finally
+        {
+            _suppressFabricReload = false;
+        }
+    }
+
+    private async Task LoadFabricLoadersAsync()
+    {
+        var baseVersion = SelectedFabricBaseVersion;
+        var generation = ++_fabricLoaderRequestId;
+
+        FabricLoaderVersions.Clear();
+        SelectedFabricLoaderVersion = null;
+        HasFabricLoaderHint = false;
+        FabricLoaderHint = string.Empty;
+
+        if (baseVersion is null || baseVersion.IsBroken || !IsGameDirectoryValid)
+            return;
+
+        IsLoadingFabricLoaders = true;
+        HasFabricLoaderHint = true;
+        FabricLoaderHint = "正在读取 Fabric 版本…";
+
+        try
+        {
+            var options = await _loaderInstallService.GetLoaderVersionsAsync(baseVersion.Id, GameLoaderKind.Fabric);
+            if (generation != _fabricLoaderRequestId)
+                return;
+
+            foreach (var option in options)
+                FabricLoaderVersions.Add(new LoaderVersionOptionViewModel(option));
+
+            if (FabricLoaderVersions.Count == 0)
+            {
+                HasFabricLoaderHint = true;
+                FabricLoaderHint = $"Minecraft {baseVersion.Id} 没有可用的 Fabric 加载器版本。";
+                return;
+            }
+
+            SelectedFabricLoaderVersion = FabricLoaderVersions.FirstOrDefault(option => option.Option.IsStable)
+                                          ?? FabricLoaderVersions[0];
+            HasFabricLoaderHint = true;
+            FabricLoaderHint = $"共 {FabricLoaderVersions.Count} 个 Fabric 版本（默认选择最新稳定版）。";
+        }
+        catch (Exception exception)
+        {
+            if (generation != _fabricLoaderRequestId)
+                return;
+
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogWarning(
+                "获取 Fabric 版本失败：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                safeError);
+            HasFabricLoaderHint = true;
+            FabricLoaderHint = "获取 Fabric 版本失败：" + safeError;
+        }
+        finally
+        {
+            if (generation == _fabricLoaderRequestId)
+                IsLoadingFabricLoaders = false;
+        }
+    }
+
+    private async Task RefreshInstalledAndFabricAsync(string? preferBaseId)
+    {
+        if (!IsGameDirectoryValid)
+            return;
+
+        try
+        {
+            var installed = await _launcher.GetInstalledVersionsAsync(GameDirectory);
+            ApplyInstalledVersions(installed, preferBaseId);
+            await LoadFabricLoadersAsync();
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(
+                "刷新已安装版本失败：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
         }
     }
 
@@ -308,8 +484,10 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
             InstallProgressMessage = "安装完成";
             _installedVersionIds.Add(string.IsNullOrWhiteSpace(result.VersionId) ? selected.Id : result.VersionId);
             ApplyFilter();
+            // 刷新已安装版本，让新装的原版立即出现在 Fabric “原版版本”下拉框中。
+            await RefreshInstalledAndFabricAsync(selected.Id);
             SetStatus(
-                $"已安装 {selected.Id}：新增 {result.DownloadedFiles} 个文件，跳过 {result.SkippedFiles} 个已有文件。可回到首页启动。",
+                $"已安装 {selected.Id}：新增 {result.DownloadedFiles} 个文件，跳过 {result.SkippedFiles} 个已有文件。可回到首页启动，也可以继续为它安装 Fabric。",
                 InstallStatusTone.Success);
             _logger.LogInformation(
                 "已安装版本 {VersionId}：新增 {DownloadedFiles} 个文件，跳过 {SkippedFiles} 个文件",
@@ -339,9 +517,127 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
                 _acceptInstallProgress = false;
             }
 
+            IsInstallingFabric = false;
             IsInstalling = false;
             InstallCommand.NotifyCanExecuteChanged();
+            InstallFabricCommand.NotifyCanExecuteChanged();
         }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanInstallFabric))]
+    private async Task InstallFabricAsync()
+    {
+        var baseVersion = SelectedFabricBaseVersion;
+        var loaderVersion = SelectedFabricLoaderVersion;
+        if (baseVersion is null || loaderVersion is null || IsInstalling || !IsGameDirectoryValid)
+            return;
+
+        IsInstalling = true;
+        IsInstallingFabric = true;
+        ShowInstallProgress = true;
+        InstallProgressPercent = 0;
+        InstallProgressMessage = "正在准备安装 Fabric…";
+        HasStatus = false;
+        StatusMessage = string.Empty;
+
+        int installSessionId;
+        lock (_progressGate)
+        {
+            installSessionId = ++_installSessionId;
+            _acceptInstallProgress = true;
+        }
+
+        var progress = new Progress<InstallProgress>(entry =>
+        {
+            lock (_progressGate)
+            {
+                if (installSessionId != _installSessionId || !_acceptInstallProgress || !IsInstalling)
+                    return;
+
+                InstallProgressPercent = Math.Clamp(entry.Fraction * 100, 0, 100);
+                InstallProgressMessage = entry.Message;
+            }
+        });
+
+        try
+        {
+            var result = await _loaderInstallService.InstallLoaderAsync(
+                new LoaderInstallRequest
+                {
+                    GameDirectory = _settings.GameDirectory,
+                    MinecraftVersion = baseVersion.Id,
+                    Loader = GameLoaderKind.Fabric,
+                    LoaderVersion = loaderVersion.Version,
+                    DownloadSource = _settings.DownloadSource
+                },
+                progress);
+            lock (_progressGate)
+            {
+                _acceptInstallProgress = false;
+            }
+
+            if (!result.Succeeded)
+            {
+                InstallProgressMessage = "安装未完成";
+                SetStatus("安装 Fabric 失败：" + (result.ErrorMessage ?? "未知错误。"), InstallStatusTone.Error);
+                _logger.LogWarning(
+                    "安装 Fabric {LoaderVersion}（Minecraft {MinecraftVersion}）失败：{ErrorMessage}",
+                    loaderVersion.Version,
+                    baseVersion.Id,
+                    SensitiveDataRedactor.RedactAndTruncate(result.ErrorMessage ?? string.Empty, 300));
+                return;
+            }
+
+            InstallProgressPercent = 100;
+            InstallProgressMessage = "Fabric 安装完成";
+            var installedId = string.IsNullOrWhiteSpace(result.VersionId)
+                ? $"{baseVersion.Id}-fabric-{loaderVersion.Version}"
+                : result.VersionId;
+            _installedVersionIds.Add(installedId);
+            ApplyFilter();
+            SetStatus(
+                $"已安装 Fabric {loaderVersion.Version}（版本 {installedId}）：新增 {result.DownloadedFiles} 个文件，跳过 {result.SkippedFiles} 个已有文件。可回到首页启动。",
+                InstallStatusTone.Success);
+            _logger.LogInformation(
+                "已安装 Fabric {LoaderVersion}（{VersionId}）：新增 {DownloadedFiles} 个文件，跳过 {SkippedFiles} 个文件",
+                loaderVersion.Version,
+                installedId,
+                result.DownloadedFiles,
+                result.SkippedFiles);
+        }
+        catch (OperationCanceledException)
+        {
+            InstallProgressMessage = "安装已取消";
+            SetStatus("安装 Fabric 已取消。", InstallStatusTone.Error);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(
+                "安装 Fabric 时出现未处理的异常：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                safeError);
+            InstallProgressMessage = "安装未完成";
+            SetStatus("安装 Fabric 失败：" + safeError, InstallStatusTone.Error);
+        }
+        finally
+        {
+            lock (_progressGate)
+            {
+                _acceptInstallProgress = false;
+            }
+
+            IsInstallingFabric = false;
+            IsInstalling = false;
+            InstallCommand.NotifyCanExecuteChanged();
+            InstallFabricCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    partial void OnSelectedFabricBaseVersionChanged(VersionOptionViewModel? value)
+    {
+        if (!_suppressFabricReload && !IsLoading)
+            _ = LoadFabricLoadersAsync();
     }
 
     partial void OnFilterTextChanged(string value)
@@ -358,7 +654,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
 
     private void SetStatus(string message, InstallStatusTone tone)
     {
-        StatusMessage = SensitiveDataRedactor.RedactAndTruncate(message, 600);
+        StatusMessage = SensitiveDataRedactor.RedactAndTruncate(message, 700);
         HasStatus = true;
         StatusIsError = tone == InstallStatusTone.Error;
         StatusIsSuccess = tone == InstallStatusTone.Success;

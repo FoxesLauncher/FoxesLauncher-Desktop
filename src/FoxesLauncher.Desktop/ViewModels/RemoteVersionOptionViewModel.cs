@@ -32,4 +32,6 @@ public sealed class RemoteVersionOptionViewModel
     public bool HasBadge => BadgeLabel.Length > 0;
 
     public string RowMeta => $"{TypeLabel} · {ReleaseDateLabel}";
+
+    public override string ToString() => Id;
 }

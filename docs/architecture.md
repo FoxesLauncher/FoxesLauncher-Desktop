@@ -237,7 +237,7 @@ ProjBobcat 2.1.2 的 `DefaultLauncherAccountParser` 构造函数会初始化 `La
 4. 进度：`InstallProgress` 含阶段（`Preparing` / `VersionFiles` / `Assets` / `Completed`）、消息、完成度（优先按字节，缺失大小时按文件数）与计数；UI 通过 `Progress<T>` 回到 UI 线程，并且只在安装/补全仍进行时接受进度，避免迟到的回调覆盖完成状态；
 5. 只写所选游戏目录，不读取或修改其它实例，不涉及账号凭据。
 
-**边界**：仅安装现代原版版本（版本 JSON 带 `downloads.client` 与 `assetIndex`）；更老版本缺字段时返回明确错误；不安装加载器；不校验/补全旧版 virtual assets 与 logging 配置；不更新 `launcher_profiles.json`（由后续 locator 扫描时处理）。`launcher_profiles.json` 损坏时，补全/预检/启动解析都可能失败并给出解析错误，目前未自动修复。
+**边界**：仅安装现代原版版本（版本 JSON 带 `downloads.client` 与 `assetIndex`）；更老版本缺字段时返回明确错误；不安装加载器（Fabric 安装见 7.8，其它加载器后续）；不校验/补全旧版 virtual assets 与 logging 配置；不更新 `launcher_profiles.json`（由后续 locator 扫描时处理）。`launcher_profiles.json` 损坏时，补全/预检/启动解析都可能失败并给出解析错误，目前未自动修复。
 
 **真实 E2E（2027-01-02，Windows）**：在全新的游戏目录中通过「安装版本」页（BMCLAPI）安装 1.21.8，4359 个文件、约 530 MB，耗时约 46 秒；随后删除一个 lwjgl 运行库，首页预检显示“发现 1 个问题，可补全资源”并禁用启动；点击「补全资源」只重新下载 1 个文件（跳过 4357 个已有文件），预检恢复通过；启动原版 1.21.8 进入标题画面，优雅关闭后退出码 0。测试目录随后清理。
 
@@ -247,6 +247,24 @@ ProjBobcat 2.1.2 的 `DefaultLauncherAccountParser` 构造函数会初始化 `La
 - 已验证的 BMCLAPI 映射：清单 `/mc/game/version_manifest_v2.json`；版本 JSON `/version/<id>/json`；客户端 `/version/<id>/client`；库 `/maven/<maven path>`（含 Fabric/Forge maven 主机改写）；资源索引 `/v1/packages/<sha1>/<id>.json`（改写 `piston-meta` 主机）；资源对象 `/assets/<2>/<hash>`。
 - 版本 JSON 中只有 Maven 坐标（没有 `downloads`）的库（Fabric/Quilt 常见）按 `group:artifact:version[:classifier][@ext]` 推导路径，并从对应 maven 主机下载；该逻辑可供后续加载器安装复用。
 - 镜像可能限流（HTTP 429）或重置连接；实现按 URL 重试并回退官方源，不保证所有文件都走镜像。真实安装时观察到镜像连接重置，重试/回退后安装成功。
+- 单次下载超时按文件大小区分：小于 8 MB 的文件 30 秒、较大的文件 120 秒；超时视为连接卡住，立即尝试下一个来源（同一 URL 不再重试），普通 HTTP 错误则在同一 URL 重试一次。
+
+### 7.8 Fabric 加载器安装（`Backend/FabricLoaderInstallService.cs`）
+
+接口：`Core/Abstractions/ILoaderInstallService.cs`（`GetLoaderVersionsAsync`、`InstallLoaderAsync`），模型 `LoaderVersionOption`、`LoaderInstallRequest`（默认版本名 `{Minecraft版本}-fabric-{加载器版本}`，当前只接受 Fabric）与 `InstallRequestValidator.Validate(LoaderInstallRequest)`。**不复用** ProjBobcat 的 `FabricInstaller`（原因见第 11 节）。
+
+流程：
+
+1. 校验请求与版本 ID；目标必须继承一个已安装的原版版本：`versions/<mc>/<mc>.json` 存在、`mainClass` 非空、JSON 的 `id` 必须等于目录名（保证 `RootVersion` 与客户端 jar 路径正确）；目标版本 ID 不能与原版相同。
+2. 目标目录保护：`versions/<target>` 已存在时——有同名 JSON 且 `inheritsFrom=<mc>` 且 `mainClass` 含 `fabric` → 视为继续补全（不重写 JSON）；否则失败（不删除、不覆盖任何已有文件）。目录存在但没有同名 JSON → 失败。
+3. 获取官方 Fabric Meta：列表 `https://meta.fabricmc.net/v2/versions/loader/<mc>`（`loader.version` / `loader.stable`，保持官方顺序）；profile `https://meta.fabricmc.net/v2/versions/loader/<mc>/<loader>/profile/json`。列表 404 → 空列表（该版本没有 Fabric）；profile 404 → “不支持该版本”；其它网络错误 → 明确的中文错误。
+4. 用 `JsonNode` 解析 profile：校验 `inheritsFrom == mc`、`mainClass` 包含 `fabric`、`libraries` 非空；**只改写 `id` 为目标版本 ID**，`arguments.jvm`（含 `-DFabricMcEmu= net.minecraft.client.main.Main `）、`libraries` 等字段原样保留；原子写入 `versions/<target>/<target>.json`。
+5. 复用 `IGameInstallService.CompleteResourcesAsync`：`ResolveGame` 合并原版与 Fabric 库；原版客户端 jar、原版资源与已存在的原版库被跳过，Fabric 库（Fabric Loader、Intermediary、Sponge Mixin、ASM 等，profile 中只有 Maven 坐标与 `url`）经 `DownloadUrlResolver` 的 Maven 推导下载；`DownloadSource.Bmclapi` 下 Fabric 库走 BMCLAPI 镜像，`meta.fabricmc.net` 仍走官方。
+6. 目标目录不需要子版本 jar；启动时 ProjBobcat 使用父版本 jar，`RootVersion` 指向原版，Fabric 的 `mainClass` 与 JVM 参数来自子版本 JSON。
+
+**真实 E2E（2027-01-02，Windows）**：全新目录安装原版 1.21.8 后，通过安装页安装 Fabric 0.20.1：写入的 JSON 含 8 个库，资源补全下载 8 个文件（4,670,627 字节）、跳过 4357 个已有文件；把 4 个 mod jar（Fabric API、Sodium、Lithium、FerriteCore）放入 `versions/1.21.8-fabric-0.20.1/mods` 后，首页显示 Fabric 与“实例隔离（自动）”，预检通过；游戏日志出现 `Loading Minecraft 1.21.8 with Fabric Loader 0.20.1` 与 `Loading 50 mods:`，进入标题画面，优雅关闭退出码 0。原版目录未被修改。
+
+**边界**：只支持 Fabric（Quilt 可复用同管线，但需适配 Meta v3 与不同的库字段；Forge/NeoForge 需运行安装处理器，后续单独设计）；不提供自定义版本名；Fabric Meta 无镜像回退；旧版原版若缺少标准目录/JSON 的 `id` 不匹配会被拒绝。
 
 ## 8. 线程模型
 
@@ -268,7 +286,7 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 ## 9. 界面层
 
 - **应用壳**：`MainWindow.axaml` 左侧深咖色侧边栏（品牌、`ListBox` 导航、核心信息卡、版本信息），右侧为 `ContentControl` + `DataTemplate` 选页；四个页面（首页、游戏版本、安装版本、设置）的 ViewModel 与 View 通过 `App.axaml` 的隐式 `DataTemplate` 绑定。
-- **安装版本页**：搜索 + “显示快照与旧版本”筛选远程版本；`ListBox` 虚拟化显示（默认只显示正式版）；选中版本后安装，显示进度条、状态与“已安装”标记；游戏目录与下载源取自设置。安装页只安装原版。
+- **安装版本页**：搜索 + “显示快照与旧版本”筛选远程版本；`ListBox` 虚拟化显示（默认只显示正式版）；选中版本后安装，显示进度条、状态与“已安装”标记；游戏目录与下载源取自设置。同一页的「安装 Fabric 加载器」区域列出已安装的原版版本（仅 Vanilla、非损坏）与 Fabric 版本（默认最新稳定版）；原版安装成功后会刷新并选中新版本，便于紧接着安装 Fabric。进度与结果在底部统一显示；安装期间禁用按钮，避免并发安装。
 - **首页预检**：选中版本后异步调用 `CheckPreflightAsync`；通过/警告/错误分别展示，缺失可修复文件时显示「补全资源」；修复进度使用同一 `InstallProgress`。预检结果不阻塞版本切换；过期结果用请求编号丢弃。
 - **MVVM**：CommunityToolkit.Mvvm 的 partial 属性与 `[RelayCommand]`；页面 VM 通过构造函数注入接口。项目启用 Avalonia 12 的编译绑定，每个 View / DataTemplate 都声明 `x:DataType`。
 - **图标**：界面内联图标是 `Styles/Icons.axaml` 的 `StreamGeometry`；侧边栏图标以 SVG 路径字符串放在 VM 中，由视图层 `GeometryConverter` 解析，使 VM 单元测试不依赖 Avalonia 平台初始化。
@@ -282,10 +300,10 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 
 | 测试项目 | 覆盖重点 | 数量 |
 | --- | --- | --- |
-| `FoxesLauncher.Core.Tests` | 设置读写/损坏回退/校验/规范化、旧布尔字段迁移、版本隔离策略、启动/安装请求校验、Java 选择策略、版本自然排序、凭据脱敏 | 115 |
+| `FoxesLauncher.Core.Tests` | 设置读写/损坏回退/校验/规范化、旧布尔字段迁移、版本隔离策略、启动/安装/加载器请求校验、Java 选择策略、版本自然排序、凭据脱敏 | 124 |
 | `FoxesLauncher.Platform.Tests` | 便携与默认路径布局、Java 输出解析、版本号/架构映射、探测健壮性 | 35 |
-| `FoxesLauncher.Backend.Tests` | 加载器/损坏原因映射（含自包含实例的 `mainClass`/`libraries` 识别）、真实 ProjBobcat 版本扫描与数字排序、启动前自检与可修复标记、原版安装/资源补全（版本清单、客户端/运行库/索引/资源下载、SHA1 校验、可重入、镜像优先与回退、429 回退、路径防护）、显式 Java 探测、进程启动失败路径、启动/错误/退出日志脱敏 | 70 |
-| `FoxesLauncher.Desktop.Tests` | 首页环境加载/状态机/启动日志/错误重试/快速退出竞态、首页启动目录显示、首页预检与补全流程、安装页列表/筛选/安装进度/错误、设置（隔离三态与下载源保存还原）、版本页状态、导航 | 45 |
+| `FoxesLauncher.Backend.Tests` | 加载器/损坏原因映射（含自包含实例的 `mainClass`/`libraries` 识别）、真实 ProjBobcat 版本扫描与数字排序、启动前自检与可修复标记、原版安装/资源补全（版本清单、客户端/运行库/索引/资源下载、SHA1 校验、可重入、镜像优先与回退、429 回退、路径防护）、Fabric 安装（Meta 列表与 profile 保真、版本目录保护、幂等、镜像库、集成预检）、显式 Java 探测、进程启动失败路径、启动/错误/退出日志脱敏 | 82 |
+| `FoxesLauncher.Desktop.Tests` | 首页环境加载/状态机/启动日志/错误重试/快速退出竞态、首页启动目录显示、首页预检与补全流程、安装页（原版列表/筛选/安装进度/错误 + Fabric 版本选择/安装/错误）、设置（隔离三态与下载源保存还原）、版本页状态、导航 | 53 |
 
 测试项目统一使用 **xunit.v3 3.2.2**。`.editorconfig` 对 `tests/**/*.cs` 关闭了 `xUnit1051`（测试中的临时文件调用无需逐一传取消令牌）；生产代码仍启用 `TreatWarningsAsErrors`。
 
@@ -295,9 +313,9 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 restore → build (Release) → test (Release, --no-build) → publish self-contained (win-x64 / linux-x64 / osx-arm64) → upload artifact (7 天)
 ```
 
-2027-01-02 的 `main` 运行（见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)）中，三个平台任务全部通过（构建、265 项测试、自包含发布、artifact 上传），产物为 `FoxesLauncher-win-x64`、`FoxesLauncher-linux-x64`、`FoxesLauncher-osx-arm64`。macOS runner 固定为 `macos-15`，避免 `macos-latest` 短暂排队波动。
+2027-01-02 的 `main` 运行（见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)）中，三个平台任务全部通过（构建、294 项测试、自包含发布、artifact 上传），产物为 `FoxesLauncher-win-x64`、`FoxesLauncher-linux-x64`、`FoxesLauncher-osx-arm64`。macOS runner 固定为 `macos-15`，避免 `macos-latest` 短暂排队波动。
 
-**验证边界**：应用窗口、设置、真实游戏安装/预检/补全/启动由维护者在 Windows 本机验证（2027-01-02：在全新目录通过安装页以 BMCLAPI 安装原版 1.21.8，4359 个文件、约 530 MB；删除一个运行库后预检阻断并只补全该文件；启动到标题画面、退出码 0。另用 `EndlessMC` 临时副本验证自动隔离下 Fabric Loader 0.20.1 加载 148 个 mod、退出码 0；真实 `D:\PCL2\.minecraft` 未被写入）。三态版本隔离、旧设置迁移、加载器识别、启动前检查、原版安装/补全/镜像回退/SHA1 校验/路径防护由单元测试覆盖（安装与补全使用本地 HTTP 桩离线测试）；真实网络只验证了 BMCLAPI 路径。Linux/macOS 已由 CI 验证构建、测试与自包含发布，但尚未做真机游戏启动验证；微软/外置正版账号、加载器安装、旧版原版与整合包未验证。Backend 的启动成功路径没有自动化测试（需要真实 Minecraft 或可控制的模拟 JVM）；真实进程的手工 E2E 已覆盖原版与 Fabric 实例。
+**验证边界**：应用窗口、设置、真实游戏安装/预检/补全/启动由维护者在 Windows 本机验证（2027-01-02：在全新目录通过安装页以 BMCLAPI 安装原版 1.21.8，4359 个文件、约 530 MB；删除一个运行库后预检阻断并只补全该文件；启动到标题画面、退出码 0。随后在同一页安装 Fabric 0.20.1（8 个文件、约 4.7 MB；4357 个已有文件跳过），放入 4 个 mod 后在自动隔离实例中启动，日志显示 Fabric Loader 0.20.1 与 `Loading 50 mods:`，退出码 0。另用 `EndlessMC` 临时副本验证自动隔离下加载 148 个 mod、退出码 0；真实 `D:\PCL2\.minecraft` 未被写入）。三态版本隔离、旧设置迁移、加载器识别、启动前检查、原版安装/补全、Fabric 安装（Meta、profile 保真、目录保护、幂等、镜像回退）、SHA1 校验与路径防护由单元测试覆盖（网络用本地 HTTP 桩离线测试）；真实网络只验证了 BMCLAPI 路径，Fabric Meta 为官方源。Linux/macOS 已由 CI 验证构建、测试与自包含发布，但尚未做真机游戏启动验证；微软/外置正版账号、Quilt/Forge/NeoForge 安装、旧版原版与整合包未验证。Backend 的启动成功路径没有自动化测试（需要真实 Minecraft 或可控制的模拟 JVM）；真实进程的手工 E2E 已覆盖原版与 Fabric 实例。
 
 ## 11. ProjBobcat 2.1.2 集成备忘
 
@@ -315,7 +333,7 @@ restore → build (Release) → test (Release, --no-build) → publish self-cont
 10. **合成版本启动失败的典型原因**：若版本没有 libraries/jar，生成的 `-cp` 后直接跟主类，Java 会把主类当作 classpath 值并把后续参数当作 JVM 选项（例如出现 `Unrecognized option: --username`）。这不是启动器参数映射错误，而是资源不完整；现在启动前检查会先报“缺少客户端 jar / 运行库”，不会再把这样的版本交给 JVM，资源自动补全仍是阶段 1 的工作。
 11. **版本隔离与 `GamePath`**：`LaunchSettings.VersionInsulation` 是 2.1.2 中决定游戏目录的字段：`DefaultLaunchArgumentParser` 据此选择 `--gameDir`（`versions/<Version>` 或根目录），`DefaultGameCore` 据此选择进程工作目录；`libraries` / `assets` / `natives` 仍在根目录解析。自包含的 Fabric / Forge 版本不需要额外参数，`VersionInsulation=true` 即可加载版本目录下的 `mods` / `config` / `saves`。`GamePath` / `GameResourcePath` 在 2.1.2 中只被打印到启动参数日志，不参与路径计算；只改它们不会切换游戏目录。升级 ProjBobcat 时需重新核对该行为。
 12. **没有原版安装器**：ProjBobcat 2.1.2 不提供原版/完整版本安装器（只有加载器与整合包安装器），原版安装与资源补全由 `GameInstallService` 自行下载，`ResolveGame` 提供权威的运行库列表。`DefaultResourceCompleter` 可用作修复引擎但有两个坑：镜像 404 不会轮换到下一个来源；资源索引损坏时会静默跳过全部资源并返回成功，需要外部校验/重试包装。进度事件也不适合直接映射为单一进度条。升级 ProjBobcat 时若引入原版安装器，应重新评估。
-13. **加载器安装器的坑**（为下一阶段记录）：`FabricInstaller` 只写版本 JSON（不下载库，且丢弃 profile 的 `arguments.jvm`），并在目标版本目录已存在时清空该目录（可能删掉 `mods/saves`）；`QuiltInstaller` 会额外改写 `org.quiltmc:hashed` 库；`HighVersionForgeInstaller` 依赖 Java 运行安装处理器、不检查处理器退出码，且 `ForgeInstallerFactory` 对快照/预发布版本不可靠；NeoForge 没有安装器。后续加载器安装应自行获取官方 profile JSON（保留原始字段与 `arguments.jvm`），写入新的版本目录并复用本项目的下载/补全流程；不要使用会清空实例目录的安装器。
+13. **加载器安装器的坑（已由 Fabric 实现验证并规避）**：`FabricInstaller` 只写版本 JSON（不下载库，且丢弃 profile 的 `arguments.jvm`），并在目标版本目录已存在时清空该目录（可能删掉 `mods/saves`）；`QuiltInstaller` 会额外改写 `org.quiltmc:hashed` 库；`HighVersionForgeInstaller` 依赖 Java 运行安装处理器、不检查处理器退出码，且 `ForgeInstallerFactory` 对快照/预发布版本不可靠；NeoForge 没有安装器。本项目的 Fabric 安装已改为自行获取官方 profile JSON（保留原始字段与 `arguments.jvm`）、写入新的版本目录并复用下载/补全流程；后续加载器安装继续采用该方式，不要使用会清空实例目录的安装器。
 
 ## 12. 如何扩展
 
@@ -330,10 +348,10 @@ restore → build (Release) → test (Release, --no-build) → publish self-cont
 
 ### 添加加载器安装 / 资源管理能力
 
-原版安装与按需资源补全已由 `IGameInstallService` / `GameInstallService` 实现，新增能力应复用：
+原版安装与按需资源补全已由 `IGameInstallService` / `GameInstallService` 实现，Fabric 安装由 `ILoaderInstallService` / `FabricLoaderInstallService` 实现，新增能力应复用：
 
-1. 在 Core 定义新接口与模型（不要泄露 ProjBobcat 类型）；加载器安装建议新增 `ILoaderInstallService`，复用 `InstallResult`、`InstallProgress` 与 `InstallRequestValidator`；
-2. 加载器安装取官方 profile JSON（保留 `arguments.jvm` 等原始字段），写入新的 `versions/<id>/<id>.json`，再用既有补全流程下载库；不要使用会清空版本目录的 ProjBobcat 安装器（见第 11 节）；
+1. 在 Core 定义新接口与模型（不要泄露 ProjBobcat 类型）；新的加载器可复用或扩展现有 `ILoaderInstallService`，并复用 `InstallResult`、`InstallProgress` 与 `InstallRequestValidator`；
+2. 加载器安装取官方 profile JSON（保留 `arguments.jvm` 等原始字段），写入新的 `versions/<id>/<id>.json`，再用既有补全流程下载库；不要使用会清空版本目录的 ProjBobcat 安装器（见第 11 节）；Quilt 可复用 Fabric 管线（Meta v3、不同库字段）；Forge/NeoForge 需要运行安装处理器，需单独设计；
 3. 下载来源、镜像与重试统一走 `DownloadUrlResolver` 与下载流程；需要 CurseForge API Key 等服务端配置时通过环境变量或本地配置提供，不提交仓库；
 4. 大量下载/安装任务如需后台运行，用 Hosted Service 或任务队列，UI 只订阅进度；错误与校验结果应结构化；
 5. 用临时目录 + 本地 HTTP stub 测试，不依赖真实 Mojang/BMCLAPI 网络；真实网络验证作为手工 E2E。
@@ -352,17 +370,9 @@ Core 的 `IGameLauncher` 是唯一入口。新增 Backend 实现（如 CmlLib �
 
 ## 13. 已知技术债与后续优先级
 
-1. **加载器安装**（优先）：原版安装与按需补全已完成；下一步用官方 profile JSON 安装 Fabric（保留 `arguments.jvm`），再评估 Quilt；Forge/NeoForge 的处理器流程需单独设计并做真机验证；Linux/macOS 真机游戏启动仍待验证。
+1. **更多加载器安装**（优先）：原版安装、按需补全与 Fabric 安装已完成并有真实 E2E；下一步评估 Quilt（复用 Fabric 管线），Forge/NeoForge 的处理器流程需单独设计并做真机验证；Linux/macOS 真机游戏启动仍待验证。
 2. **预检/补全的深化**：预检已能提前展示并支持一键补全缺失/损坏的运行文件；后续把错误结构化（错误码与参数）、增加启动时自动修复、后台资源校验与下载测速/断点续传，以及更细的诊断（内存不足、原生库与平台不匹配、旧版 virtual assets、logging 配置）。
 3. **账号持久化与安全**：当前只支持离线；引入真实账号时使用系统凭据库。
 4. **UI 自动化与无障碍**：已补侧边栏可读名称与图标按钮名称、主要文字对比度；仍需表单标签关联、live region、日志复制、键盘导航测试与 headless 渲染测试。当前 UI 验证依赖手工操作。
 5. **CI 产物与覆盖**：三平台 CI 已通过（见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)），自包含产物保留 7 天；后续可增加 NuGet lock、代码覆盖率、构建签名与基于 tag 的 Release 发布。
 6. **本地化与主题**：当前固定简体中文与浅色主题；后续抽出资源字典与主题切换。
-7. **单实例、自更新、崩溃报告**：产品化前必须补齐。
-8. **版本扫描性能**：每次进入首页/版本页都会重新扫描版本与 Java；后续可引入缓存与失效通知（当前 Java 探测是主要耗时）。
-9. **日志增长**：首页日志限 400 行，但 Serilog 文件默认可保留 14 天 × 10 MB；发布前评估诊断导出与用户可选关闭。
-10. **重复启动保护**：UI 禁用按钮，但后端没有进程级互斥；后续支持多实例前需要设计。
-11. **ProjBobcat 档案存储健壮性**：`DefaultVersionLocator` 构造器会访问 `launcher_profiles.json`；只读目录/损坏档案目前仅记录日志并在 UI 表现为“无版本/准备失败”。安装、补全与预检同样依赖 locator，损坏的档案会让它们以解析失败告终。后续应替换 profile 解析器（在不触发默认构造器 I/O 的前提下）、返回结构化诊断并考虑自愈/重建档案，同时避免扫描、启动与补全并发写档案。
-12. **会话边界与错误结构化**：把内部 `LaunchSession` 提升为 Core 的 `IGameSession`（Exited/Kill/状态）以根治快速退出竞态与重复启动问题；错误码与参数化文案替代 Core/Backend 直接产出中文文本。为下载、账号、实例模块预留 `IResourceInstaller`、`IAccountService`、`IInstanceStore`、`IJavaManager`。
-
-以上内容在 [roadmap.md](roadmap.md) 中按阶段展开。

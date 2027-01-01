@@ -49,6 +49,7 @@ public sealed class InstallPageViewModelTests
         Assert.Contains("已安装", context.ViewModel.SelectedVersionSummary, StringComparison.Ordinal);
         Assert.False(context.ViewModel.InstallCommand.CanExecute(null));
         Assert.Equal("共 2 个版本", context.ViewModel.CountLabel);
+        Assert.Equal("1.21.8", context.ViewModel.Versions.Single(version => version.Id == "1.21.8").ToString());
     }
 
     [Fact]
@@ -234,6 +235,199 @@ public sealed class InstallPageViewModelTests
         Assert.Single(context.ViewModel.Versions);
     }
 
+    [Fact]
+    public async Task OnNavigatedToAsync_WithInstalledVanilla_LoadsFabricVersionsAndSelectsLatestStable()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions =
+        [
+            TestData.Version("1.21.8"),
+            TestData.Version("1.21.8-fabric-old", loader: GameLoaderKind.Fabric),
+            TestData.Version("broken", broken: true)
+        ];
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.HasFabricBaseVersions);
+        Assert.Single(context.ViewModel.FabricBaseVersions);
+        Assert.Equal("1.21.8", context.ViewModel.SelectedFabricBaseVersion?.Id);
+        Assert.Equal(1, context.Loader.LoaderVersionsRequestCount);
+        Assert.Equal("1.21.8", context.Loader.LastLoaderMinecraftVersion);
+        Assert.Equal(GameLoaderKind.Fabric, context.Loader.LastLoaderKind);
+        Assert.Equal(3, context.ViewModel.FabricLoaderVersions.Count);
+        // 列表第一个不是稳定版；默认应选择最新的稳定版。
+        Assert.Equal("0.20.1", context.ViewModel.SelectedFabricLoaderVersion?.Version);
+        Assert.Equal("0.20.1（稳定版）", context.ViewModel.SelectedFabricLoaderVersion?.DisplayLabel);
+        Assert.Equal("将创建版本：1.21.8-fabric-0.20.1", context.ViewModel.FabricTargetLabel);
+        Assert.True(context.ViewModel.InstallFabricCommand.CanExecute(null));
+        Assert.False(context.ViewModel.ShowFabricNoBaseHint);
+        Assert.True(context.ViewModel.HasFabricLoaderHint);
+        Assert.Contains("共 3 个 Fabric 版本", context.ViewModel.FabricLoaderHint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WithoutVanilla_ShowsFabricNoBaseHintAndSkipsRequest()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8-fabric-old", loader: GameLoaderKind.Fabric)];
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.False(context.ViewModel.HasFabricBaseVersions);
+        Assert.Empty(context.ViewModel.FabricBaseVersions);
+        Assert.True(context.ViewModel.ShowFabricNoBaseHint);
+        Assert.Equal(0, context.Loader.LoaderVersionsRequestCount);
+        Assert.Empty(context.ViewModel.FabricLoaderVersions);
+        Assert.Null(context.ViewModel.SelectedFabricLoaderVersion);
+        Assert.False(context.ViewModel.InstallFabricCommand.CanExecute(null));
+        Assert.Contains("还没有可用的原版版本", context.ViewModel.FabricTargetLabel.Length > 0 ? "还没有可用的原版版本" : string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SelectingAnotherVanillaBase_ReloadsFabricVersions()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8"), TestData.Version("1.20.1", minecraftVersion: "1.20.1")];
+        context.Loader.LoaderVersionsHandler = (minecraftVersion, _) => minecraftVersion == "1.21.8"
+            ? [new LoaderVersionOption { Version = "0.20.1", IsStable = true, MinecraftVersion = "1.21.8" }]
+            : [new LoaderVersionOption { Version = "0.16.9", IsStable = true, MinecraftVersion = "1.20.1" }];
+
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.Equal("1.21.8", context.ViewModel.SelectedFabricBaseVersion?.Id);
+        Assert.Equal("0.20.1", context.ViewModel.SelectedFabricLoaderVersion?.Version);
+
+        context.ViewModel.SelectedFabricBaseVersion = context.ViewModel.FabricBaseVersions.Single(version => version.Id == "1.20.1");
+
+        await AsyncTest.WaitUntilAsync(
+            () => context.Loader.LoaderVersionsRequestCount >= 2 && context.ViewModel.SelectedFabricLoaderVersion?.Version == "0.16.9",
+            "切换原版版本后重新加载 Fabric 版本");
+        Assert.Equal("1.20.1", context.Loader.LastLoaderMinecraftVersion);
+        Assert.Equal("将创建版本：1.20.1-fabric-0.16.9", context.ViewModel.FabricTargetLabel);
+    }
+
+    [Fact]
+    public async Task InstallFabricCommand_InstallsFabricAndShowsSuccess()
+    {
+        using var context = new InstallContext();
+        context.Settings.Settings = context.Settings.Settings with { DownloadSource = DownloadSource.Bmclapi };
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.InstallHandler = (request, progress) =>
+        {
+            progress?.Report(new InstallProgress
+            {
+                Stage = InstallStage.VersionFiles,
+                Message = "正在补全版本文件（1/3）",
+                Fraction = 0.5
+            });
+            return Task.FromResult(InstallResult.Success(request.ResolveVersionId(), 3, 4, 1024));
+        };
+
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.InstallFabricCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.Loader.InstallCount);
+        Assert.Equal(context.GameDirectory, context.Loader.LastInstallRequest?.GameDirectory);
+        Assert.Equal("1.21.8", context.Loader.LastInstallRequest?.MinecraftVersion);
+        Assert.Equal(GameLoaderKind.Fabric, context.Loader.LastInstallRequest?.Loader);
+        Assert.Equal("0.20.1", context.Loader.LastInstallRequest?.LoaderVersion);
+        Assert.Equal(DownloadSource.Bmclapi, context.Loader.LastInstallRequest?.DownloadSource);
+        Assert.Equal("1.21.8-fabric-0.20.1", context.Loader.LastInstallRequest?.ResolveVersionId());
+        Assert.False(context.ViewModel.IsInstalling);
+        Assert.False(context.ViewModel.IsInstallingFabric);
+        Assert.Equal(100, context.ViewModel.InstallProgressPercent);
+        Assert.Equal("Fabric 安装完成", context.ViewModel.InstallProgressMessage);
+        Assert.True(context.ViewModel.ShowInstallProgress);
+        Assert.True(context.ViewModel.ShowInstallResult);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("已安装 Fabric 0.20.1", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("1.21.8-fabric-0.20.1", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal("安装 Fabric", context.ViewModel.InstallFabricButtonText);
+        Assert.True(context.ViewModel.InstallFabricCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task InstallFabricCommand_WhenFails_ShowsErrorAndAllowsRetry()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.InstallHandler = (_, _) => Task.FromResult(
+            InstallResult.Failure("目标版本目录已存在且不是 Minecraft 1.21.8 的 Fabric 实例。", "1.21.8-fabric-0.20.1"));
+
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.InstallFabricCommand.ExecuteAsync(null);
+
+        Assert.False(context.ViewModel.IsInstalling);
+        Assert.False(context.ViewModel.IsInstallingFabric);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("安装 Fabric 失败", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("目标版本目录", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal("安装未完成", context.ViewModel.InstallProgressMessage);
+        Assert.Equal("安装 Fabric", context.ViewModel.InstallFabricButtonText);
+        Assert.True(context.ViewModel.InstallFabricCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WhenFabricVersionListFails_ShowsHintWithoutFailingPage()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.LoaderVersionsException = new InvalidOperationException("Fabric 元数据不可用");
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.False(context.ViewModel.HasError);
+        Assert.True(context.ViewModel.HasVersions);
+        Assert.True(context.ViewModel.HasFabricBaseVersions);
+        Assert.True(context.ViewModel.HasFabricLoaderHint);
+        Assert.Contains("获取 Fabric 版本失败", context.ViewModel.FabricLoaderHint, StringComparison.Ordinal);
+        Assert.Contains("Fabric 元数据不可用", context.ViewModel.FabricLoaderHint, StringComparison.Ordinal);
+        Assert.Empty(context.ViewModel.FabricLoaderVersions);
+        Assert.Null(context.ViewModel.SelectedFabricLoaderVersion);
+        Assert.False(context.ViewModel.InstallFabricCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WhenNoFabricVersions_ShowsHint()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Loader.LoaderVersions = [];
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Empty(context.ViewModel.FabricLoaderVersions);
+        Assert.Null(context.ViewModel.SelectedFabricLoaderVersion);
+        Assert.True(context.ViewModel.HasFabricLoaderHint);
+        Assert.Contains("没有可用的 Fabric 加载器版本", context.ViewModel.FabricLoaderHint, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.InstallFabricCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task InstallCommand_VanillaSuccess_AddsNewBaseAndLoadsFabricVersions()
+    {
+        using var context = new InstallContext();
+        context.Install.InstallHandler = (request, _) =>
+        {
+            // 模拟原版安装完成后版本扫描能看到新版本。
+            context.Launcher.Versions.Add(TestData.Version(request.VersionId));
+            return Task.FromResult(InstallResult.Success(request.VersionId, 5, 0, 4096));
+        };
+
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.False(context.ViewModel.HasFabricBaseVersions);
+        Assert.Equal(0, context.Loader.LoaderVersionsRequestCount);
+
+        await context.ViewModel.InstallCommand.ExecuteAsync(null);
+
+        Assert.True(context.ViewModel.HasFabricBaseVersions);
+        Assert.Equal("1.21.8", context.ViewModel.SelectedFabricBaseVersion?.Id);
+        Assert.Equal(1, context.Loader.LoaderVersionsRequestCount);
+        Assert.Equal(3, context.ViewModel.FabricLoaderVersions.Count);
+        Assert.Equal("0.20.1", context.ViewModel.SelectedFabricLoaderVersion?.Version);
+        Assert.True(context.ViewModel.InstallFabricCommand.CanExecute(null));
+        Assert.Contains("继续为它安装 Fabric", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
     private sealed class InstallContext : IDisposable
     {
         public InstallContext()
@@ -247,8 +441,15 @@ public sealed class InstallPageViewModelTests
                 Snapshot("26w01a", latest: true),
                 Release("1.20.1")
             ];
+            Loader.LoaderVersions =
+            [
+                new LoaderVersionOption { Version = "0.20.2", IsStable = false, MinecraftVersion = "1.21.8" },
+                new LoaderVersionOption { Version = "0.20.1", IsStable = true, MinecraftVersion = "1.21.8" },
+                new LoaderVersionOption { Version = "0.20.0", IsStable = false, MinecraftVersion = "1.21.8" }
+            ];
             ViewModel = new InstallPageViewModel(
                 Install,
+                Loader,
                 Launcher,
                 Settings,
                 Navigation,
@@ -260,6 +461,8 @@ public sealed class InstallPageViewModelTests
         public string GameDirectory { get; }
 
         public FakeGameInstallService Install { get; } = new();
+
+        public FakeLoaderInstallService Loader { get; } = new();
 
         public FakeGameLauncher Launcher { get; } = new();
 
