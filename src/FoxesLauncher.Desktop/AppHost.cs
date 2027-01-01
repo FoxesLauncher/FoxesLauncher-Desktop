@@ -37,6 +37,7 @@ internal static class AppHost
         builder.Services.AddProjBobcatBackend();
 
         builder.Services.AddSingleton<ISettingsService, JsonSettingsService>();
+        builder.Services.AddSingleton<IVersionLaunchOptionsService, JsonVersionLaunchOptionsService>();
         builder.Services.AddDesktopServices();
 
         var host = builder.Build();

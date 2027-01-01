@@ -40,6 +40,7 @@ public sealed class MainWindowViewModelTests
             new FakeExternalShell(),
             java,
             settings,
+            new FakeVersionLaunchOptionsService(),
             navigation,
             NullLogger<HomePageViewModel>.Instance);
         var versions = new VersionsPageViewModel(launcher, settings, navigation, NullLogger<VersionsPageViewModel>.Instance);

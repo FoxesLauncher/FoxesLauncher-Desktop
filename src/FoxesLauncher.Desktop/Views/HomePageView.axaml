@@ -107,9 +107,12 @@
                            ToolTip.Tip="{Binding SelectedVersionStorageLabel}" />
                 <TextBlock Text="{Binding SelectedVersionModsLabel}" FontSize="11"
                            Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Text="{Binding SelectedVersionLaunchLabel}" FontSize="11"
+                           Foreground="{DynamicResource InkMutedBrush}" TextWrapping="Wrap"
+                           ToolTip.Tip="{Binding SelectedVersionLaunchLabel}" />
 
-                <!-- 实例操作：打开目录 / 管理 mod / 删除版本（带二次确认） -->
-                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                <!-- 实例操作：打开目录 / 管理 mod / 启动设置 / 删除版本（带二次确认） -->
+                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">
                   <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding OpenInstanceFolderCommand}"
                           HorizontalAlignment="Stretch" Padding="6,5"
                           ToolTip.Tip="在文件管理器中打开该版本的目录（含 mods、saves 与配置）">
@@ -123,7 +126,14 @@
                     <TextBlock Text="{Binding ModsPanelButtonText}" FontSize="11.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource InkSecondaryBrush}" HorizontalAlignment="Center" />
                   </Button>
-                  <Button Grid.Column="2" Theme="{StaticResource GhostButtonTheme}"
+                  <Button Grid.Row="1" Theme="{StaticResource GhostButtonTheme}"
+                          Command="{Binding ToggleVersionLaunchPanelCommand}"
+                          HorizontalAlignment="Stretch" Padding="6,5"
+                          ToolTip.Tip="为当前版本单独设置内存、窗口、GC 与额外 JVM 参数（覆盖全局启动选项）">
+                    <TextBlock Text="{Binding VersionLaunchPanelButtonText}" FontSize="11.5" FontWeight="SemiBold"
+                               Foreground="{DynamicResource InkSecondaryBrush}" HorizontalAlignment="Center" />
+                  </Button>
+                  <Button Grid.Row="1" Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
                           Command="{Binding RequestDeleteVersionCommand}"
                           HorizontalAlignment="Stretch" Padding="6,5"
                           ToolTip.Tip="永久删除该版本的目录（含 mods、saves 与配置）；游戏运行中不可删除">
@@ -271,6 +281,106 @@
                      Text="这个版本的 mods 目录里还没有 mod。把 mod 的 .jar 放进 mods 目录（可点右上角「打开 mods 目录」），再重新打开此面板即可管理。" />
           <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding IsLoadingMods}"
                      Text="正在读取 mod 列表…" />
+        </StackPanel>
+      </Border>
+
+      <!-- 按版本启动设置 -->
+      <Border Classes="card" Padding="18,16" IsVisible="{Binding IsVersionLaunchPanelOpen}">
+        <StackPanel Spacing="12">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+            <StackPanel Spacing="2">
+              <TextBlock Classes="section-title" Text="按版本启动设置" />
+              <TextBlock Classes="helper" TextWrapping="Wrap"
+                         Text="仅为当前版本覆盖内存、窗口、GC 与额外 JVM 参数；Java、下载源与版本隔离仍使用设置页中的全局设置。修改后请保存，直接启动会使用已保存的设置；游戏运行中也可调整，下次启动生效。" />
+            </StackPanel>
+            <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
+                    Command="{Binding ToggleVersionLaunchPanelCommand}" Padding="10,6" VerticalAlignment="Top">
+              <TextBlock Text="关闭" FontSize="12" FontWeight="SemiBold"
+                         Foreground="{DynamicResource InkSecondaryBrush}" />
+            </Button>
+          </Grid>
+
+          <TextBlock Text="{Binding VersionLaunchPanelVersionLabel}" FontSize="12" FontWeight="SemiBold"
+                     Foreground="{DynamicResource InkBrush}" />
+          <TextBlock Text="{Binding VersionLaunchPanelGlobalHint}" FontSize="11"
+                     Foreground="{DynamicResource InkMutedBrush}" TextWrapping="Wrap" />
+
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+            <StackPanel Spacing="5">
+              <TextBlock Text="最小内存（MB）" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" />
+              <NumericUpDown Value="{Binding VersionLaunchMinMemoryMb, Mode=TwoWay}"
+                             Minimum="0" Maximum="65536" Increment="256" FormatString="0" />
+              <TextBlock Classes="helper" Text="范围 512–65536 MB，且不能大于最大内存。" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="5">
+              <TextBlock Text="最大内存（MB）" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" />
+              <NumericUpDown Value="{Binding VersionLaunchMaxMemoryMb, Mode=TwoWay}"
+                             Minimum="0" Maximum="65536" Increment="256" FormatString="0" />
+              <TextBlock Classes="helper" Text="范围 512–65536 MB。" />
+            </StackPanel>
+          </Grid>
+
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="20">
+            <StackPanel Spacing="5">
+              <TextBlock Text="窗口宽度" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" />
+              <NumericUpDown Value="{Binding VersionLaunchWindowWidth, Mode=TwoWay}"
+                             Minimum="0" Maximum="7680" Increment="10" FormatString="0" />
+              <TextBlock Classes="helper" Text="像素；0 表示使用游戏默认窗口。" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="5">
+              <TextBlock Text="窗口高度" FontSize="12" Foreground="{DynamicResource InkSecondaryBrush}" />
+              <NumericUpDown Value="{Binding VersionLaunchWindowHeight, Mode=TwoWay}"
+                             Minimum="0" Maximum="4320" Increment="10" FormatString="0" />
+              <TextBlock Classes="helper" Text="宽高需同时设置，范围 640×360 到 7680×4320。" />
+            </StackPanel>
+          </Grid>
+
+          <StackPanel Spacing="6">
+            <TextBlock Classes="field-label" Text="垃圾回收器（GC）" />
+            <ComboBox ItemsSource="{Binding GcModeOptions}"
+                      SelectedItem="{Binding SelectedVersionLaunchGcMode, Mode=TwoWay}"
+                      Width="320" HorizontalAlignment="Left">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:GcModeOption">
+                  <TextBlock Text="{Binding Label}" FontSize="14" Foreground="{DynamicResource InkBrush}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <TextBlock Classes="helper" Text="{Binding SelectedVersionLaunchGcMode.Description}" />
+          </StackPanel>
+
+          <StackPanel Spacing="6">
+            <TextBlock Classes="field-label" Text="额外 JVM 参数（可选）" />
+            <TextBox Text="{Binding VersionLaunchAdditionalJvmArguments, Mode=TwoWay}"
+                     MaxLength="512"
+                     PlaceholderText="例如 -Dfile.encoding=UTF-8 -Djava.net.preferIPv4Stack=true" />
+            <TextBlock Classes="helper"
+                       Text="按空格分隔为多个参数；不支持引号、换行与 -Xms/-Xmx（内存请在上方调整），也不要填写 -cp/-classpath/-jar。" />
+          </StackPanel>
+
+          <TextBlock Classes="status" Classes.error="{Binding HasVersionLaunchPanelError}"
+                     Text="{Binding VersionLaunchPanelError}" IsVisible="{Binding HasVersionLaunchPanelError}" />
+
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <Button Theme="{StaticResource PrimaryButtonTheme}"
+                    Command="{Binding SaveVersionLaunchOptionsCommand}" Padding="16,9" CornerRadius="10">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Path Data="{StaticResource IconSave}" Width="15" Height="15" Stretch="Uniform"
+                      Stroke="#FFFFFF" StrokeThickness="1.9"
+                      StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding SaveVersionLaunchOptionsButtonText}" FontSize="13" FontWeight="SemiBold"
+                           Foreground="#FFFFFF" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+            <Button Theme="{StaticResource GhostButtonTheme}"
+                    Command="{Binding ClearVersionLaunchOverrideCommand}"
+                    IsVisible="{Binding HasVersionLaunchOverride}"
+                    Padding="12,9"
+                    ToolTip.Tip="删除此版本的专属设置，之后使用设置页中的全局启动选项">
+              <TextBlock Text="恢复全局" FontSize="13" FontWeight="SemiBold"
+                         Foreground="{DynamicResource DangerBrush}" />
+            </Button>
+          </StackPanel>
         </StackPanel>
       </Border>
 

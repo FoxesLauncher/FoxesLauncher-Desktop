@@ -24,6 +24,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private readonly IExternalShell _externalShell;
     private readonly IJavaRuntimeProvider _javaRuntimeProvider;
     private readonly ISettingsService _settingsService;
+    private readonly IVersionLaunchOptionsService _versionLaunchOptionsService;
     private readonly INavigationService _navigation;
     private readonly ILogger<HomePageViewModel> _logger;
 
@@ -37,6 +38,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private bool _preflightWarningShown;
     private bool _acceptRepairProgress;
     private int _modsRequestId;
+    private readonly Dictionary<string, VersionLaunchOptions> _versionLaunchOptions = new(StringComparer.OrdinalIgnoreCase);
 
     public HomePageViewModel(
         IGameLauncher launcher,
@@ -45,6 +47,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         IExternalShell externalShell,
         IJavaRuntimeProvider javaRuntimeProvider,
         ISettingsService settingsService,
+        IVersionLaunchOptionsService versionLaunchOptionsService,
         INavigationService navigation,
         ILogger<HomePageViewModel> logger)
         : base(PageKeys.Home)
@@ -55,7 +58,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         _externalShell = externalShell;
         _javaRuntimeProvider = javaRuntimeProvider;
         _settingsService = settingsService;
+        _versionLaunchOptionsService = versionLaunchOptionsService;
         _navigation = navigation;
+        SelectedVersionLaunchGcMode = GcModeOptions[0];
         _logger = logger;
     }
 
@@ -71,6 +76,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(OpenModsFolderCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleVersionLaunchPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveVersionLaunchOptionsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearVersionLaunchOverrideCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionMeta))]
     public partial bool IsLoading { get; set; }
@@ -83,6 +91,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(OpenModsFolderCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleVersionLaunchPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveVersionLaunchOptionsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearVersionLaunchOverrideCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
     [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
     public partial bool IsLaunching { get; set; }
@@ -95,6 +106,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(OpenModsFolderCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleVersionLaunchPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveVersionLaunchOptionsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearVersionLaunchOverrideCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
     public partial bool IsGameRunning { get; set; }
 
@@ -106,6 +120,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(OpenModsFolderCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleVersionLaunchPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveVersionLaunchOptionsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearVersionLaunchOverrideCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
     [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
     public partial bool IsRepairing { get; set; }
@@ -118,6 +135,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(OpenModsFolderCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleVersionLaunchPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveVersionLaunchOptionsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearVersionLaunchOverrideCommand))]
     [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
     public partial bool IsDeletingVersion { get; set; }
 
@@ -125,6 +145,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleVersionLaunchPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveVersionLaunchOptionsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearVersionLaunchOverrideCommand))]
     public partial bool IsConfirmingDelete { get; set; }
 
     [ObservableProperty]
@@ -138,6 +161,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(OpenModsFolderCommand))]
     [NotifyCanExecuteChangedFor(nameof(RequestDeleteVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ConfirmDeleteVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ToggleVersionLaunchPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveVersionLaunchOptionsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearVersionLaunchOverrideCommand))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionMeta))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionStorageLabel))]
     public partial VersionOptionViewModel? SelectedVersion { get; set; }
@@ -243,6 +269,61 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     public bool ShowNoModsHint => IsModsPanelOpen && !HasMods && !IsLoadingMods && !HasModsPanelError;
 
+    public IReadOnlyList<GcModeOption> GcModeOptions { get; } = GcModeOption.CreateDefaults();
+
+    /// <summary>当前版本生效的启动选项摘要（按版本覆盖或跟随全局），显示在快速启动卡片中。</summary>
+    [ObservableProperty]
+    public partial string SelectedVersionLaunchLabel { get; set; } = "启动选项：未选择版本";
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(VersionLaunchPanelButtonText))]
+    public partial bool IsVersionLaunchPanelOpen { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ClearVersionLaunchOverrideCommand))]
+    public partial bool HasVersionLaunchOverride { get; set; }
+
+    [ObservableProperty]
+    public partial string VersionLaunchPanelVersionLabel { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string VersionLaunchPanelGlobalHint { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial decimal VersionLaunchMinMemoryMb { get; set; } = LauncherRules.DefaultMinMemoryMb;
+
+    [ObservableProperty]
+    public partial decimal VersionLaunchMaxMemoryMb { get; set; } = LauncherRules.DefaultMaxMemoryMb;
+
+    [ObservableProperty]
+    public partial decimal VersionLaunchWindowWidth { get; set; }
+
+    [ObservableProperty]
+    public partial decimal VersionLaunchWindowHeight { get; set; }
+
+    [ObservableProperty]
+    public partial GcModeOption SelectedVersionLaunchGcMode { get; set; } = null!;
+
+    [ObservableProperty]
+    public partial string VersionLaunchAdditionalJvmArguments { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string VersionLaunchPanelError { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasVersionLaunchPanelError { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ToggleVersionLaunchPanelCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveVersionLaunchOptionsCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ClearVersionLaunchOverrideCommand))]
+    [NotifyPropertyChangedFor(nameof(SaveVersionLaunchOptionsButtonText))]
+    public partial bool IsSavingVersionLaunchOptions { get; set; }
+
+    public string VersionLaunchPanelButtonText => IsVersionLaunchPanelOpen ? "收起设置" : "启动设置";
+
+    public string SaveVersionLaunchOptionsButtonText => IsSavingVersionLaunchOptions ? "保存中…" : "保存此版本设置";
+
     public string LaunchButtonText => IsRepairing
         ? "正在补全资源…"
         : IsLaunching
@@ -345,6 +426,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         if (version is null)
             return;
 
+        CloseVersionLaunchPanel();
         DeleteConfirmationText = $"确定删除版本“{version.Name}”吗？将永久删除 versions/{version.Id} 目录（含 mods、saves 与配置），无法恢复。";
         IsConfirmingDelete = true;
     }
@@ -380,6 +462,20 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             }
 
             AddLog($"已删除版本 {version.Id} 的版本目录（含 mods、saves 与配置）。");
+            try
+            {
+                await _versionLaunchOptionsService.DeleteAsync(version.Id);
+                _versionLaunchOptions.Remove(version.Id);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(
+                    "删除版本 {VersionId} 后清理其启动设置失败：{ExceptionType}: {ExceptionMessage}",
+                    version.Id,
+                    exception.GetType().Name,
+                    SensitiveDataRedactor.RedactAndTruncate(exception.Message));
+            }
+
             await LoadAsync(isManualRefresh: false);
             SetStatus($"已删除版本 {version.Id}。", HomeStatusTone.Success);
         }
@@ -414,6 +510,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             return;
         }
 
+        CloseVersionLaunchPanel();
         IsModsPanelOpen = true;
         await ReloadModsAsync();
     }
@@ -626,6 +723,268 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         HasModsPanelError = false;
     }
 
+    private bool CanEditVersionLaunchOptions() =>
+        !IsLoading &&
+        !IsLaunching &&
+        !IsRepairing &&
+        !IsDeletingVersion &&
+        _settingsValid &&
+        SelectedVersion is { IsBroken: false } selected &&
+        InstallRequestValidator.IsSafeVersionId(selected.Id);
+
+    private bool CanSaveVersionLaunchOptions() => CanEditVersionLaunchOptions() && !IsSavingVersionLaunchOptions;
+
+    private bool CanClearVersionLaunchOverride() => CanSaveVersionLaunchOptions() && HasVersionLaunchOverride;
+
+    [RelayCommand(CanExecute = nameof(CanEditVersionLaunchOptions))]
+    private void ToggleVersionLaunchPanel()
+    {
+        if (IsVersionLaunchPanelOpen)
+        {
+            CloseVersionLaunchPanel();
+            return;
+        }
+
+        OpenVersionLaunchPanel();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanSaveVersionLaunchOptions))]
+    private async Task SaveVersionLaunchOptionsAsync()
+    {
+        var version = SelectedVersion;
+        if (version is null || version.IsBroken)
+            return;
+
+        var draft = VersionLaunchOptionsValidator.Normalize(BuildVersionLaunchDraft());
+        var errors = VersionLaunchOptionsValidator.Validate(draft);
+        if (errors.Count > 0)
+        {
+            SetVersionLaunchPanelError(string.Join(" ", errors));
+            return;
+        }
+
+        IsSavingVersionLaunchOptions = true;
+        try
+        {
+            await _versionLaunchOptionsService.SaveAsync(version.Id, draft);
+            if (SelectedVersion?.Id != version.Id)
+                return;
+
+            _versionLaunchOptions[version.Id] = draft;
+            ApplyVersionLaunchFields(draft);
+            ClearVersionLaunchPanelError();
+            UpdateVersionLaunchState();
+            SetStatus($"已为版本 {version.Id} 保存启动设置。", HomeStatusTone.Success);
+            AddLog($"已为版本 {version.Id} 保存启动设置：{DescribeLaunchOptions(draft)}。");
+            _logger.LogInformation(
+                "已保存版本 {VersionId} 的启动设置：内存 {MinMemoryMb}–{MaxMemoryMb} MB，GC {GcMode}，窗口 {WindowWidth}×{WindowHeight}，额外 JVM 参数 {ArgumentCount} 项",
+                version.Id,
+                draft.MinMemoryMb,
+                draft.MaxMemoryMb,
+                draft.GcMode,
+                draft.WindowWidth,
+                draft.WindowHeight,
+                LauncherRules.ParseAdditionalJvmArguments(draft.AdditionalJvmArguments).Count);
+        }
+        catch (SettingsValidationException exception)
+        {
+            SetVersionLaunchPanelError(string.Join(" ", exception.Errors));
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogWarning(
+                "保存版本 {VersionId} 的启动设置失败：{ExceptionType}: {ExceptionMessage}",
+                version.Id,
+                exception.GetType().Name,
+                safeError);
+            SetVersionLaunchPanelError("保存启动设置失败：" + safeError);
+            SetStatus("保存启动设置失败：" + safeError, HomeStatusTone.Error);
+        }
+        finally
+        {
+            IsSavingVersionLaunchOptions = false;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanClearVersionLaunchOverride))]
+    private async Task ClearVersionLaunchOverrideAsync()
+    {
+        var version = SelectedVersion;
+        if (version is null || version.IsBroken)
+            return;
+
+        IsSavingVersionLaunchOptions = true;
+        try
+        {
+            await _versionLaunchOptionsService.DeleteAsync(version.Id);
+            if (SelectedVersion?.Id != version.Id)
+                return;
+
+            _versionLaunchOptions.Remove(version.Id);
+            ApplyVersionLaunchFields(VersionLaunchOptions.FromSettings(_settings));
+            ClearVersionLaunchPanelError();
+            UpdateVersionLaunchState();
+            SetStatus($"已清除版本 {version.Id} 的启动设置，恢复为全局设置。", HomeStatusTone.Success);
+            AddLog($"已清除版本 {version.Id} 的启动设置，恢复使用全局启动选项。");
+            _logger.LogInformation("已清除版本 {VersionId} 的启动设置，恢复使用全局启动选项", version.Id);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogWarning(
+                "清除版本 {VersionId} 的启动设置失败：{ExceptionType}: {ExceptionMessage}",
+                version.Id,
+                exception.GetType().Name,
+                safeError);
+            SetVersionLaunchPanelError("清除启动设置失败：" + safeError);
+            SetStatus("清除启动设置失败：" + safeError, HomeStatusTone.Error);
+        }
+        finally
+        {
+            IsSavingVersionLaunchOptions = false;
+        }
+    }
+
+    private async Task LoadVersionLaunchOptionsAsync()
+    {
+        try
+        {
+            var loaded = await _versionLaunchOptionsService.LoadAsync();
+            _versionLaunchOptions.Clear();
+            foreach (var (versionId, options) in loaded)
+                _versionLaunchOptions[versionId] = options;
+        }
+        catch (Exception exception)
+        {
+            // 读取按版本设置失败不应阻止首页加载；按没有覆盖处理。
+            _versionLaunchOptions.Clear();
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogWarning(
+                "读取按版本启动设置失败：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                safeError);
+        }
+    }
+
+    private void UpdateVersionLaunchState()
+    {
+        var global = VersionLaunchOptions.FromSettings(_settings);
+        VersionLaunchPanelGlobalHint = "全局启动选项：" + DescribeLaunchOptions(global) + "。";
+
+        var selected = SelectedVersion;
+        if (selected is null)
+        {
+            HasVersionLaunchOverride = false;
+            SelectedVersionLaunchLabel = "启动选项：未选择版本";
+            return;
+        }
+
+        if (_versionLaunchOptions.TryGetValue(selected.Id, out var overrideOptions))
+        {
+            HasVersionLaunchOverride = true;
+            SelectedVersionLaunchLabel = "启动选项：按版本覆盖 · " + DescribeLaunchOptions(overrideOptions);
+        }
+        else
+        {
+            HasVersionLaunchOverride = false;
+            SelectedVersionLaunchLabel = "启动选项：跟随全局 · " + DescribeLaunchOptions(global);
+        }
+    }
+
+    private void OpenVersionLaunchPanel()
+    {
+        var version = SelectedVersion;
+        if (version is null || version.IsBroken)
+            return;
+
+        IsConfirmingDelete = false;
+        DeleteConfirmationText = string.Empty;
+        CloseModsPanel();
+
+        var options = _versionLaunchOptions.TryGetValue(version.Id, out var stored)
+            ? stored
+            : VersionLaunchOptions.FromSettings(_settings);
+
+        ApplyVersionLaunchFields(options);
+        ClearVersionLaunchPanelError();
+        VersionLaunchPanelVersionLabel = $"当前版本：{version.Id}";
+        UpdateVersionLaunchState();
+        IsVersionLaunchPanelOpen = true;
+    }
+
+    private void CloseVersionLaunchPanel()
+    {
+        IsVersionLaunchPanelOpen = false;
+        ClearVersionLaunchPanelError();
+        VersionLaunchPanelVersionLabel = string.Empty;
+    }
+
+    private void ApplyVersionLaunchFields(VersionLaunchOptions options)
+    {
+        VersionLaunchMinMemoryMb = options.MinMemoryMb;
+        VersionLaunchMaxMemoryMb = options.MaxMemoryMb;
+        VersionLaunchWindowWidth = options.WindowWidth;
+        VersionLaunchWindowHeight = options.WindowHeight;
+        SelectedVersionLaunchGcMode = GcModeOptions.FirstOrDefault(option => option.Mode == options.GcMode) ?? GcModeOptions[0];
+        VersionLaunchAdditionalJvmArguments = options.AdditionalJvmArguments ?? string.Empty;
+    }
+
+    private VersionLaunchOptions BuildVersionLaunchDraft() => new()
+    {
+        MinMemoryMb = ToInt(VersionLaunchMinMemoryMb),
+        MaxMemoryMb = ToInt(VersionLaunchMaxMemoryMb),
+        WindowWidth = ToInt(VersionLaunchWindowWidth),
+        WindowHeight = ToInt(VersionLaunchWindowHeight),
+        GcMode = SelectedVersionLaunchGcMode.Mode,
+        AdditionalJvmArguments = VersionLaunchAdditionalJvmArguments ?? string.Empty
+    };
+
+    private void SetVersionLaunchPanelError(string message)
+    {
+        VersionLaunchPanelError = SensitiveDataRedactor.RedactAndTruncate(message, 400);
+        HasVersionLaunchPanelError = true;
+    }
+
+    private void ClearVersionLaunchPanelError()
+    {
+        VersionLaunchPanelError = string.Empty;
+        HasVersionLaunchPanelError = false;
+    }
+
+    private VersionLaunchOptions ResolveEffectiveLaunchOptions(string versionId) =>
+        _versionLaunchOptions.TryGetValue(versionId, out var stored)
+            ? stored
+            : VersionLaunchOptions.FromSettings(_settings);
+
+    private static string DescribeLaunchOptions(VersionLaunchOptions options)
+    {
+        var window = options.WindowWidth > 0 && options.WindowHeight > 0
+            ? $"{options.WindowWidth}×{options.WindowHeight}"
+            : "游戏默认";
+        var argumentCount = LauncherRules.ParseAdditionalJvmArguments(options.AdditionalJvmArguments).Count;
+        return $"内存 {options.MinMemoryMb}–{options.MaxMemoryMb} MB，GC {DescribeGcMode(options.GcMode)}，窗口 {window}，额外 JVM 参数 {argumentCount} 项";
+    }
+
+    private static string DescribeGcMode(GameGcMode mode) => mode switch
+    {
+        GameGcMode.G1 => "G1",
+        GameGcMode.Zgc => "ZGC",
+        GameGcMode.Parallel => "Parallel",
+        GameGcMode.Serial => "Serial",
+        GameGcMode.JvmDefault => "不指定",
+        _ => mode.ToString()
+    };
+
+    private static int ToInt(decimal value)
+    {
+        if (value <= 0)
+            return 0;
+        if (value >= int.MaxValue)
+            return int.MaxValue;
+        return (int)decimal.Round(value);
+    }
+
     private bool CanLaunch() =>
         !IsLoading &&
         !IsLaunching &&
@@ -674,6 +1033,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
         IsLoading = true;
         CloseModsPanel();
+        CloseVersionLaunchPanel();
 
         if (!IsLaunching && !IsGameRunning)
             SetStatus("正在读取本地环境…", HomeStatusTone.Neutral);
@@ -681,6 +1041,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         try
         {
             _settings = await _settingsService.LoadAsync();
+            await LoadVersionLaunchOptionsAsync();
             var errors = LauncherSettingsValidator.Validate(_settings);
             _settingsValid = errors.Count == 0;
 
@@ -723,6 +1084,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
                            ?? newVersions.FirstOrDefault(version => !version.IsBroken)
                            ?? newVersions.FirstOrDefault();
             SelectedVersion = selected;
+            UpdateVersionLaunchState();
 
             VersionsHeadline = $"{newVersions.Count} 个版本";
             var brokenCount = newVersions.Count(version => version.IsBroken);
@@ -791,6 +1153,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             Versions.Clear();
             HasVersions = false;
             SelectedVersion = null;
+            _versionLaunchOptions.Clear();
+            CloseVersionLaunchPanel();
+            UpdateVersionLaunchState();
             ClearPreflightState();
             _settingsValid = false;
             JavaHeadline = "检测失败";
@@ -1082,9 +1447,21 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             return;
         }
 
+        var launchOptions = ResolveEffectiveLaunchOptions(selected.Id);
+        var launchOptionErrors = VersionLaunchOptionsValidator.Validate(launchOptions);
+        if (launchOptionErrors.Count > 0)
+        {
+            SetStatus("该版本的启动设置需要修正：" + string.Join(" ", launchOptionErrors), HomeStatusTone.Error);
+            return;
+        }
+
+        CloseVersionLaunchPanel();
         Logs.Clear();
         HasLogs = false;
         AddLog("正在准备启动环境…");
+        AddLog(_versionLaunchOptions.ContainsKey(selected.Id)
+            ? $"启动选项：使用版本 {selected.Id} 的专属设置。"
+            : "启动选项：使用全局设置。");
 
         // 用会话编号隔离迟到的进度/退出回调；UI 同一时间只允许一次启动，但回调可能晚于新一次启动到达。
         var sessionId = ++_launchSessionId;
@@ -1101,13 +1478,13 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             VersionId = selected.Id,
             JavaExecutablePath = _settings.JavaExecutablePath,
             PlayerName = _settings.PlayerName,
-            MinMemoryMb = _settings.MinMemoryMb,
-            MaxMemoryMb = _settings.MaxMemoryMb,
+            MinMemoryMb = launchOptions.MinMemoryMb,
+            MaxMemoryMb = launchOptions.MaxMemoryMb,
             VersionIsolationMode = _settings.VersionIsolationMode,
-            WindowWidth = _settings.WindowWidth,
-            WindowHeight = _settings.WindowHeight,
-            GcMode = _settings.GcMode,
-            AdditionalJvmArguments = _settings.AdditionalJvmArguments
+            WindowWidth = launchOptions.WindowWidth,
+            WindowHeight = launchOptions.WindowHeight,
+            GcMode = launchOptions.GcMode,
+            AdditionalJvmArguments = launchOptions.AdditionalJvmArguments
         };
 
         var progress = new Progress<LaunchLogEntry>(entry => OnLaunchLog(sessionId, entry));
@@ -1190,6 +1567,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         IsConfirmingDelete = false;
         DeleteConfirmationText = string.Empty;
         CloseModsPanel();
+        CloseVersionLaunchPanel();
+        UpdateVersionLaunchState();
         UpdateJavaDisplay();
 
         if (!IsLoading)

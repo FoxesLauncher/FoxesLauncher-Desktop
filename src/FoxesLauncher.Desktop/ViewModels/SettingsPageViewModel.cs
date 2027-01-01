@@ -22,6 +22,8 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
     private readonly ILogger<SettingsPageViewModel> _logger;
     private bool _isSaving;
     private int _javaDownloadSession;
+    private readonly object _javaDownloadProgressGate = new();
+    private bool _acceptJavaDownloadProgress;
 
     public SettingsPageViewModel(
         ISettingsService settingsService,
@@ -68,29 +70,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         ];
         SelectedDownloadSource = DownloadSourceOptions[0];
 
-        GcModeOptions =
-        [
-            new(
-                GameGcMode.G1,
-                "G1GC（推荐）",
-                "默认选择；吞吐与停顿较均衡，也是启动器此前一直使用的选项。"),
-            new(
-                GameGcMode.Zgc,
-                "ZGC（低延迟）",
-                "追求更低的停顿；需要 JDK 17 及以上（Java 21 可用），通常会占用更多内存。"),
-            new(
-                GameGcMode.Parallel,
-                "ParallelGC（吞吐优先）",
-                "适合更看重吞吐的场景；旧版 Java 兼容性较好。"),
-            new(
-                GameGcMode.Serial,
-                "SerialGC（小内存/调试）",
-                "单线程回收，适合很小内存或调试；现代客户端一般不建议。"),
-            new(
-                GameGcMode.JvmDefault,
-                "不指定（由 JVM 决定）",
-                "不额外传递 GC 参数，交给 JVM 默认策略（Java 21 默认通常是 G1）。")
-        ];
+        GcModeOptions = GcModeOption.CreateDefaults();
         SelectedGcMode = GcModeOptions[0];
 
         JavaDownloadOptions =
@@ -243,27 +223,36 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         JavaDownloadStatusIsSuccess = false;
         JavaDownloadStatusMessage = $"正在准备下载 Java {option.Major} 官方运行时…";
 
-        var session = ++_javaDownloadSession;
-        var acceptProgress = true;
+        int session;
+        lock (_javaDownloadProgressGate)
+        {
+            session = ++_javaDownloadSession;
+            _acceptJavaDownloadProgress = true;
+        }
+
+        // 进度回调（Progress<T> 可能在线程池或 UI 队列上迟到）与终止状态的写入必须互斥：
+        // 先在同一把锁里关闭接受进度并写入最终百分比/状态，迟到的回调（含检查通过后才被抢占的回调）就不会覆盖结果。
         var progress = new Progress<JavaInstallProgress>(entry =>
         {
-            if (!IsDownloadingJava || !acceptProgress || session != _javaDownloadSession)
-                return;
+            lock (_javaDownloadProgressGate)
+            {
+                if (!IsDownloadingJava || !_acceptJavaDownloadProgress || session != _javaDownloadSession)
+                    return;
 
-            JavaDownloadProgressPercent = Math.Clamp(entry.Fraction * 100, 0, 100);
-            JavaDownloadStatusMessage = entry.Message;
-            HasJavaDownloadStatus = true;
-            JavaDownloadStatusIsError = false;
-            JavaDownloadStatusIsSuccess = false;
+                JavaDownloadProgressPercent = Math.Clamp(entry.Fraction * 100, 0, 100);
+                JavaDownloadStatusMessage = entry.Message;
+                HasJavaDownloadStatus = true;
+                JavaDownloadStatusIsError = false;
+                JavaDownloadStatusIsSuccess = false;
+            }
         });
 
         try
         {
             var result = await _javaInstallService.InstallAsync(option.Major, progress);
-            acceptProgress = false;
+            EndJavaDownloadProgress(0);
             if (!result.Succeeded)
             {
-                JavaDownloadProgressPercent = 0;
                 SetJavaDownloadStatus("下载 Java 失败：" + (result.ErrorMessage ?? "未知错误。"), isError: true);
                 _logger.LogWarning(
                     "下载 Java {Major} 失败：{ErrorMessage}",
@@ -272,7 +261,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
                 return;
             }
 
-            JavaDownloadProgressPercent = 100;
+            EndJavaDownloadProgress(100);
             JavaExecutablePath = result.ExecutablePath ?? JavaExecutablePath;
             await DetectJavaAsync();
             SetJavaDownloadStatus(
@@ -285,20 +274,34 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         }
         catch (OperationCanceledException)
         {
-            JavaDownloadProgressPercent = 0;
+            EndJavaDownloadProgress(0);
             SetJavaDownloadStatus("Java 下载已取消。", isError: true);
         }
         catch (Exception exception)
         {
             _logger.LogError(exception, "下载 Java 时出现未处理的异常");
-            JavaDownloadProgressPercent = 0;
+            EndJavaDownloadProgress(0);
             SetJavaDownloadStatus("下载 Java 时出错：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300), isError: true);
         }
         finally
         {
-            acceptProgress = false;
+            lock (_javaDownloadProgressGate)
+            {
+                _acceptJavaDownloadProgress = false;
+            }
+
             IsDownloadingJava = false;
             ShowJavaDownloadProgress = false;
+        }
+    }
+
+    /// <summary>在进度互斥锁内关闭进度接受并写入最终百分比，避免迟到的进度回调覆盖结果。</summary>
+    private void EndJavaDownloadProgress(double finalPercent)
+    {
+        lock (_javaDownloadProgressGate)
+        {
+            _acceptJavaDownloadProgress = false;
+            JavaDownloadProgressPercent = finalPercent;
         }
     }
 

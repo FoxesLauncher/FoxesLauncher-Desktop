@@ -940,6 +940,429 @@ public sealed class HomePageViewModelTests
         Assert.Equal("管理 mod", context.ViewModel.ModsPanelButtonText);
     }
 
+    private static VersionLaunchOptions VersionOverride(int minMemoryMb = 1536, int maxMemoryMb = 2560) => new()
+    {
+        MinMemoryMb = minMemoryMb,
+        MaxMemoryMb = maxMemoryMb,
+        WindowWidth = 1024,
+        WindowHeight = 576,
+        GcMode = GameGcMode.Parallel,
+        AdditionalJvmArguments = "-Dfoxes.version=1"
+    };
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WithoutVersionOverride_FollowsGlobalLaunchOptions()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            MinMemoryMb = 1024,
+            MaxMemoryMb = 2048,
+            WindowWidth = 800,
+            WindowHeight = 600,
+            GcMode = GameGcMode.Zgc,
+            AdditionalJvmArguments = "-Dfoxes.global=1"
+        };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Equal(1, context.VersionLaunchOptions.LoadCount);
+        Assert.False(context.ViewModel.HasVersionLaunchOverride);
+        Assert.Contains("跟随全局", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("内存 1024–2048 MB", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("GC ZGC", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("窗口 800×600", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("额外 JVM 参数 1 项", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.IsVersionLaunchPanelOpen);
+        Assert.Equal("启动设置", context.ViewModel.VersionLaunchPanelButtonText);
+        Assert.True(context.ViewModel.ToggleVersionLaunchPanelCommand.CanExecute(null));
+        Assert.False(context.ViewModel.ClearVersionLaunchOverrideCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task VersionLaunchPanel_OpensWithGlobalValues_WhenNoOverride()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            MinMemoryMb = 1024,
+            MaxMemoryMb = 2048,
+            AdditionalJvmArguments = "-Dfoxes.global=1"
+        };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        await context.ViewModel.OnNavigatedToAsync();
+
+        context.ViewModel.ToggleVersionLaunchPanelCommand.Execute(null);
+
+        Assert.True(context.ViewModel.IsVersionLaunchPanelOpen);
+        Assert.Equal("收起设置", context.ViewModel.VersionLaunchPanelButtonText);
+        Assert.Equal("当前版本：1.20.1", context.ViewModel.VersionLaunchPanelVersionLabel);
+        Assert.Equal(1024m, context.ViewModel.VersionLaunchMinMemoryMb);
+        Assert.Equal(2048m, context.ViewModel.VersionLaunchMaxMemoryMb);
+        Assert.Equal(0m, context.ViewModel.VersionLaunchWindowWidth);
+        Assert.Equal(0m, context.ViewModel.VersionLaunchWindowHeight);
+        Assert.Equal(GameGcMode.G1, context.ViewModel.SelectedVersionLaunchGcMode.Mode);
+        Assert.Equal("-Dfoxes.global=1", context.ViewModel.VersionLaunchAdditionalJvmArguments);
+        Assert.Contains("全局启动选项", context.ViewModel.VersionLaunchPanelGlobalHint, StringComparison.Ordinal);
+        Assert.Contains("内存 1024–2048 MB", context.ViewModel.VersionLaunchPanelGlobalHint, StringComparison.Ordinal);
+        Assert.Contains("窗口 游戏默认", context.ViewModel.VersionLaunchPanelGlobalHint, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.HasVersionLaunchOverride);
+        Assert.False(context.ViewModel.HasVersionLaunchPanelError);
+        Assert.False(context.ViewModel.ClearVersionLaunchOverrideCommand.CanExecute(null));
+
+        context.ViewModel.ToggleVersionLaunchPanelCommand.Execute(null);
+
+        Assert.False(context.ViewModel.IsVersionLaunchPanelOpen);
+        Assert.Equal("启动设置", context.ViewModel.VersionLaunchPanelButtonText);
+        Assert.Equal(string.Empty, context.ViewModel.VersionLaunchPanelVersionLabel);
+    }
+
+    [Fact]
+    public async Task SaveVersionLaunchOptions_PersistsOverrideAndLaunchUsesIt()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            MinMemoryMb = 1024,
+            MaxMemoryMb = 2048,
+            AdditionalJvmArguments = "-Dfoxes.global=1"
+        };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.Launcher.LaunchHandler = (_, _) => Task.FromResult(LaunchResult.Success(4242, TimeSpan.Zero));
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.ToggleVersionLaunchPanelCommand.Execute(null);
+
+        context.ViewModel.VersionLaunchMinMemoryMb = 1536;
+        context.ViewModel.VersionLaunchMaxMemoryMb = 2560;
+        context.ViewModel.VersionLaunchWindowWidth = 1024;
+        context.ViewModel.VersionLaunchWindowHeight = 576;
+        context.ViewModel.SelectedVersionLaunchGcMode =
+            context.ViewModel.GcModeOptions.Single(option => option.Mode == GameGcMode.Parallel);
+        context.ViewModel.VersionLaunchAdditionalJvmArguments = "  -Dfoxes.version=1  ";
+
+        await context.ViewModel.SaveVersionLaunchOptionsCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.VersionLaunchOptions.SaveCount);
+        Assert.Equal("1.20.1", context.VersionLaunchOptions.LastSavedVersionId);
+        var saved = context.VersionLaunchOptions.LastSavedOptions;
+        Assert.NotNull(saved);
+        Assert.Equal(1536, saved!.MinMemoryMb);
+        Assert.Equal(2560, saved.MaxMemoryMb);
+        Assert.Equal(1024, saved.WindowWidth);
+        Assert.Equal(576, saved.WindowHeight);
+        Assert.Equal(GameGcMode.Parallel, saved.GcMode);
+        Assert.Equal("-Dfoxes.version=1", saved.AdditionalJvmArguments);
+        Assert.Equal("-Dfoxes.version=1", context.ViewModel.VersionLaunchAdditionalJvmArguments);
+        Assert.False(context.ViewModel.HasVersionLaunchPanelError);
+        Assert.True(context.ViewModel.HasVersionLaunchOverride);
+        Assert.Contains("按版本覆盖", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("内存 1536–2560 MB", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("GC Parallel", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("窗口 1024×576", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("额外 JVM 参数 1 项", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("已为版本 1.20.1 保存启动设置", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("保存启动设置", StringComparison.Ordinal));
+        Assert.True(context.ViewModel.ClearVersionLaunchOverrideCommand.CanExecute(null));
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+
+        var request = context.Launcher.LastRequest;
+        Assert.NotNull(request);
+        Assert.Equal(1, context.Launcher.LaunchCount);
+        Assert.Equal(1536, request!.MinMemoryMb);
+        Assert.Equal(2560, request.MaxMemoryMb);
+        Assert.Equal(1024, request.WindowWidth);
+        Assert.Equal(576, request.WindowHeight);
+        Assert.Equal(GameGcMode.Parallel, request.GcMode);
+        Assert.Equal("-Dfoxes.version=1", request.AdditionalJvmArguments);
+        // 其它启动设置仍来自全局。
+        Assert.Equal(VersionIsolationMode.Auto, request.VersionIsolationMode);
+        Assert.Equal("Foxes", request.PlayerName);
+        Assert.Null(request.JavaExecutablePath);
+        Assert.False(context.ViewModel.IsVersionLaunchPanelOpen);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("使用版本 1.20.1 的专属设置", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SaveVersionLaunchOptions_WithInvalidValues_ShowsErrorsAndDoesNotSave()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.ToggleVersionLaunchPanelCommand.Execute(null);
+
+        context.ViewModel.VersionLaunchMinMemoryMb = 4096;
+        context.ViewModel.VersionLaunchMaxMemoryMb = 2048;
+        await context.ViewModel.SaveVersionLaunchOptionsCommand.ExecuteAsync(null);
+        Assert.True(context.ViewModel.HasVersionLaunchPanelError);
+        Assert.Contains("最小内存不能大于最大内存", context.ViewModel.VersionLaunchPanelError, StringComparison.Ordinal);
+        Assert.Equal(0, context.VersionLaunchOptions.SaveCount);
+        Assert.True(context.ViewModel.IsVersionLaunchPanelOpen);
+
+        context.ViewModel.VersionLaunchMinMemoryMb = 1024;
+        context.ViewModel.VersionLaunchWindowWidth = 1024;
+        context.ViewModel.VersionLaunchWindowHeight = 0;
+        await context.ViewModel.SaveVersionLaunchOptionsCommand.ExecuteAsync(null);
+        Assert.Contains("窗口", context.ViewModel.VersionLaunchPanelError, StringComparison.Ordinal);
+        Assert.Equal(0, context.VersionLaunchOptions.SaveCount);
+
+        context.ViewModel.VersionLaunchWindowWidth = 0;
+        context.ViewModel.VersionLaunchWindowHeight = 0;
+        context.ViewModel.VersionLaunchAdditionalJvmArguments = "-Xmx2G";
+        await context.ViewModel.SaveVersionLaunchOptionsCommand.ExecuteAsync(null);
+        Assert.Contains("内存请在内存设置中调整", context.ViewModel.VersionLaunchPanelError, StringComparison.Ordinal);
+        Assert.Equal(0, context.VersionLaunchOptions.SaveCount);
+        Assert.False(context.ViewModel.HasVersionLaunchOverride);
+
+        context.ViewModel.VersionLaunchAdditionalJvmArguments = "-Dfoxes.version=1";
+        await context.ViewModel.SaveVersionLaunchOptionsCommand.ExecuteAsync(null);
+        Assert.Equal(1, context.VersionLaunchOptions.SaveCount);
+        Assert.False(context.ViewModel.HasVersionLaunchPanelError);
+        Assert.True(context.ViewModel.HasVersionLaunchOverride);
+    }
+
+    [Fact]
+    public async Task ClearVersionLaunchOverride_RestoresGlobalOptions()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            MinMemoryMb = 1024,
+            MaxMemoryMb = 2048,
+            AdditionalJvmArguments = "-Dfoxes.global=1"
+        };
+        context.VersionLaunchOptions.Overrides["1.20.1"] = VersionOverride();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.HasVersionLaunchOverride);
+        Assert.Contains("按版本覆盖", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        context.ViewModel.ToggleVersionLaunchPanelCommand.Execute(null);
+        Assert.Equal(1536m, context.ViewModel.VersionLaunchMinMemoryMb);
+        Assert.Equal(2560m, context.ViewModel.VersionLaunchMaxMemoryMb);
+        Assert.Equal(1024m, context.ViewModel.VersionLaunchWindowWidth);
+        Assert.Equal(576m, context.ViewModel.VersionLaunchWindowHeight);
+        Assert.Equal(GameGcMode.Parallel, context.ViewModel.SelectedVersionLaunchGcMode.Mode);
+        Assert.Equal("-Dfoxes.version=1", context.ViewModel.VersionLaunchAdditionalJvmArguments);
+        Assert.True(context.ViewModel.ClearVersionLaunchOverrideCommand.CanExecute(null));
+
+        await context.ViewModel.ClearVersionLaunchOverrideCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.VersionLaunchOptions.DeleteCount);
+        Assert.Contains("1.20.1", context.VersionLaunchOptions.DeletedVersionIds);
+        Assert.False(context.VersionLaunchOptions.Overrides.ContainsKey("1.20.1"));
+        Assert.False(context.ViewModel.HasVersionLaunchOverride);
+        Assert.Contains("跟随全局", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Equal(1024m, context.ViewModel.VersionLaunchMinMemoryMb);
+        Assert.Equal(2048m, context.ViewModel.VersionLaunchMaxMemoryMb);
+        Assert.Equal(0m, context.ViewModel.VersionLaunchWindowWidth);
+        Assert.Equal(0m, context.ViewModel.VersionLaunchWindowHeight);
+        Assert.Equal(GameGcMode.G1, context.ViewModel.SelectedVersionLaunchGcMode.Mode);
+        Assert.Equal("-Dfoxes.global=1", context.ViewModel.VersionLaunchAdditionalJvmArguments);
+        Assert.False(context.ViewModel.ClearVersionLaunchOverrideCommand.CanExecute(null));
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("恢复为全局设置", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("恢复使用全局启动选项", StringComparison.Ordinal));
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+        var request = context.Launcher.LastRequest;
+        Assert.NotNull(request);
+        Assert.Equal(1024, request!.MinMemoryMb);
+        Assert.Equal(2048, request.MaxMemoryMb);
+        Assert.Equal(0, request.WindowWidth);
+        Assert.Equal(GameGcMode.G1, request.GcMode);
+        Assert.Equal("-Dfoxes.global=1", request.AdditionalJvmArguments);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("使用全局设置", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task SwitchingVersion_ClosesVersionLaunchPanelAndUsesThatVersionsOverride()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with { MinMemoryMb = 1024, MaxMemoryMb = 2048 };
+        context.VersionLaunchOptions.Overrides["1.20.2"] = VersionOverride(2048, 4096) with
+        {
+            WindowWidth = 1280,
+            WindowHeight = 720,
+            GcMode = GameGcMode.Zgc,
+            AdditionalJvmArguments = "-Dfoxes.v2=1"
+        };
+        context.Launcher.Versions = [TestData.Version("1.20.1"), TestData.Version("1.20.2")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.Equal("1.20.1", context.ViewModel.SelectedVersion?.Id);
+        Assert.False(context.ViewModel.HasVersionLaunchOverride);
+        context.ViewModel.ToggleVersionLaunchPanelCommand.Execute(null);
+        Assert.True(context.ViewModel.IsVersionLaunchPanelOpen);
+
+        context.ViewModel.SelectedVersion = context.ViewModel.Versions.Single(version => version.Id == "1.20.2");
+
+        Assert.False(context.ViewModel.IsVersionLaunchPanelOpen);
+        Assert.Equal(string.Empty, context.ViewModel.VersionLaunchPanelVersionLabel);
+        Assert.True(context.ViewModel.HasVersionLaunchOverride);
+        Assert.Contains("按版本覆盖", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("内存 2048–4096 MB", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("GC ZGC", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.Contains("窗口 1280×720", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.ClearVersionLaunchOverrideCommand.CanExecute(null));
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+        var request = context.Launcher.LastRequest;
+        Assert.NotNull(request);
+        Assert.Equal("1.20.2", request!.VersionId);
+        Assert.Equal(2048, request.MinMemoryMb);
+        Assert.Equal(4096, request.MaxMemoryMb);
+        Assert.Equal(1280, request.WindowWidth);
+        Assert.Equal(720, request.WindowHeight);
+        Assert.Equal(GameGcMode.Zgc, request.GcMode);
+        Assert.Equal("-Dfoxes.v2=1", request.AdditionalJvmArguments);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("使用版本 1.20.2 的专属设置", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ConfirmDeleteVersion_AlsoRemovesThatVersionsLaunchOverride()
+    {
+        using var context = new HomeContext();
+        context.VersionLaunchOptions.Overrides["1.20.1"] = VersionOverride();
+        context.VersionLaunchOptions.Overrides["1.20.2"] = VersionOverride(2048, 4096);
+        context.Launcher.Versions = [TestData.Version("1.20.1"), TestData.Version("1.20.2")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.InstanceService.DeleteHandler = (_, versionId) =>
+        {
+            context.Launcher.Versions = context.Launcher.Versions.Where(version => version.Id != versionId).ToList();
+            return Task.FromResult(InstanceDeleteResult.Success(Path.Combine(context.Settings.Settings.GameDirectory, "versions", versionId)));
+        };
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.Equal("1.20.1", context.ViewModel.SelectedVersion?.Id);
+
+        context.ViewModel.RequestDeleteVersionCommand.Execute(null);
+        Assert.True(context.ViewModel.IsConfirmingDelete);
+        await context.ViewModel.ConfirmDeleteVersionCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.VersionLaunchOptions.DeleteCount);
+        Assert.Contains("1.20.1", context.VersionLaunchOptions.DeletedVersionIds);
+        Assert.False(context.VersionLaunchOptions.Overrides.ContainsKey("1.20.1"));
+        Assert.True(context.VersionLaunchOptions.Overrides.ContainsKey("1.20.2"));
+        Assert.Equal("1.20.2", context.ViewModel.SelectedVersion?.Id);
+        Assert.True(context.ViewModel.HasVersionLaunchOverride);
+        Assert.Contains("内存 2048–4096 MB", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WhenOverrideLoadFails_StillLoadsEnvironmentAndUsesGlobal()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with { MinMemoryMb = 1024, MaxMemoryMb = 2048 };
+        context.VersionLaunchOptions.LoadException = new IOException("模拟读取失败");
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.HasVersions);
+        Assert.Equal("1.20.1", context.ViewModel.SelectedVersion?.Id);
+        Assert.False(context.ViewModel.HasVersionLaunchOverride);
+        Assert.Contains("跟随全局", context.ViewModel.SelectedVersionLaunchLabel, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+        context.ViewModel.ToggleVersionLaunchPanelCommand.Execute(null);
+        Assert.Equal(1024m, context.ViewModel.VersionLaunchMinMemoryMb);
+        Assert.Equal(2048m, context.ViewModel.VersionLaunchMaxMemoryMb);
+    }
+
+    [Fact]
+    public async Task SaveVersionLaunchOptions_WhenServiceThrows_ShowsPanelErrorAndKeepsOverrideAbsent()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.VersionLaunchOptions.SaveException = new IOException("磁盘只读");
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.ToggleVersionLaunchPanelCommand.Execute(null);
+        context.ViewModel.VersionLaunchMinMemoryMb = 1536;
+        context.ViewModel.VersionLaunchMaxMemoryMb = 2560;
+
+        await context.ViewModel.SaveVersionLaunchOptionsCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.VersionLaunchOptions.SaveCount);
+        Assert.True(context.ViewModel.IsVersionLaunchPanelOpen);
+        Assert.True(context.ViewModel.HasVersionLaunchPanelError);
+        Assert.Contains("保存启动设置失败", context.ViewModel.VersionLaunchPanelError, StringComparison.Ordinal);
+        Assert.Contains("磁盘只读", context.ViewModel.VersionLaunchPanelError, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.HasVersionLaunchOverride);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.False(context.ViewModel.IsSavingVersionLaunchOptions);
+        Assert.True(context.ViewModel.SaveVersionLaunchOptionsCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task LaunchCommand_WithUnsavedVersionEdits_ClosesPanelAndUsesSavedGlobalOptions()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with { MinMemoryMb = 1024, MaxMemoryMb = 2048 };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.ToggleVersionLaunchPanelCommand.Execute(null);
+        context.ViewModel.VersionLaunchMinMemoryMb = 3000;
+        Assert.True(context.ViewModel.IsVersionLaunchPanelOpen);
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+
+        Assert.False(context.ViewModel.IsVersionLaunchPanelOpen);
+        Assert.Equal(0, context.VersionLaunchOptions.SaveCount);
+        var request = context.Launcher.LastRequest;
+        Assert.NotNull(request);
+        Assert.Equal(1024, request!.MinMemoryMb);
+        Assert.Equal(2048, request.MaxMemoryMb);
+        Assert.False(context.ViewModel.HasVersionLaunchOverride);
+    }
+
+    [Fact]
+    public async Task VersionLaunchPanel_AndDeleteConfirmation_AreMutuallyExclusive()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.ToggleVersionLaunchPanelCommand.Execute(null);
+        Assert.True(context.ViewModel.IsVersionLaunchPanelOpen);
+
+        context.ViewModel.RequestDeleteVersionCommand.Execute(null);
+        Assert.True(context.ViewModel.IsConfirmingDelete);
+        Assert.False(context.ViewModel.IsVersionLaunchPanelOpen);
+
+        context.ViewModel.ToggleVersionLaunchPanelCommand.Execute(null);
+        Assert.True(context.ViewModel.IsVersionLaunchPanelOpen);
+        Assert.False(context.ViewModel.IsConfirmingDelete);
+        Assert.Equal(string.Empty, context.ViewModel.DeleteConfirmationText);
+    }
+
+    [Fact]
+    public async Task VersionLaunchPanel_AndModsPanel_AreMutuallyExclusive()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        await context.ViewModel.OnNavigatedToAsync();
+
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+        Assert.True(context.ViewModel.IsModsPanelOpen);
+        context.ViewModel.ToggleVersionLaunchPanelCommand.Execute(null);
+        Assert.True(context.ViewModel.IsVersionLaunchPanelOpen);
+        Assert.False(context.ViewModel.IsModsPanelOpen);
+
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+        Assert.True(context.ViewModel.IsModsPanelOpen);
+        Assert.False(context.ViewModel.IsVersionLaunchPanelOpen);
+    }
+
     private sealed class HomeContext : IDisposable
     {
         public HomeContext()
@@ -952,6 +1375,7 @@ public sealed class HomePageViewModelTests
                 Shell,
                 Java,
                 Settings,
+                VersionLaunchOptions,
                 Navigation,
                 NullLogger<HomePageViewModel>.Instance);
         }
@@ -969,6 +1393,8 @@ public sealed class HomePageViewModelTests
         public FakeJavaRuntimeProvider Java { get; } = new();
 
         public FakeSettingsService Settings { get; }
+
+        public FakeVersionLaunchOptionsService VersionLaunchOptions { get; } = new();
 
         public NavigationService Navigation { get; } = new();
 

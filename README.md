@@ -33,10 +33,11 @@
 - **实例管理**：首页显示选中版本的 mod 数量（`mods` 下的启用 jar，例如“mods：3 个”），提供「打开实例目录」「管理 mod」与「删除版本」。删除需要二次确认，只删除 `versions/<版本名>` 目录（含 mods、saves 与配置），拒绝删除链接形式的目录，不触碰其它版本与 assets；游戏运行中不可删除。
 - **Mod 管理**：首页「管理 mod」列出 `versions/<版本名>/mods` 顶层的 `.jar` 与 `.jar.disabled`（展示名、大小、启用/禁用状态）；启用/禁用通过重命名互换（禁用为 `.jar.disabled`，加载器会忽略）；删除需要行内二次确认；可「打开 mods 目录」（不存在时创建）。只操作该版本的 mods 目录，拒绝路径越界与链接形式的 mods 目录，游戏运行中不可修改；不读取 mod 元数据，也不做依赖/更新检查。
 - **启动选项**：在「设置」页调整游戏窗口宽高（0 为游戏默认，宽高需同时设置）、垃圾回收器（G1 / ZGC / Parallel / Serial / 不指定）与额外 JVM 参数（空格分隔、带长度与危险参数校验）；启动时映射为 `-Xms/-Xmx`、GC 参数、`--width/--height` 与额外 JVM 参数，并在首页日志显示选项摘要。
+- **按版本启动设置**：首页选中版本后点「启动设置」，可为该版本单独覆盖最小/最大内存、窗口宽高、GC 与额外 JVM 参数；保存到配置目录的 `version-launch-options.json`，快速启动卡片显示“跟随全局”或“按版本覆盖”的生效摘要。未覆盖的版本继续使用设置页的全局启动选项；「恢复全局」删除该版本的覆盖；删除版本时同时清理其覆盖。Java、下载源、版本隔离与玩家名仍使用全局设置。
 - 本机 Java 发现与版本探测（`JAVA_HOME`、`PATH`、常见安装目录、Minecraft 自带运行时与启动器数据目录下已下载的运行时），按版本要求自动选择；也支持在设置里手动指定。
 - **Java 运行时下载**：在「设置」页的 Java 区域选择主版本（8 / 17 / 21 / 25）后点击「下载并安装 Java」，从 Minecraft 官方运行时清单（Mojang runtime manifest）下载对应组件（如 1.21.x 的 `java-runtime-delta`）到启动器数据目录的 `java` 子目录，逐文件校验 SHA1、校验清单哈希与路径安全；安装后自动探测并填入 Java 路径，不修改系统 Java。
 - 设置校验与 JSON 持久化；Serilog 文件日志；启动日志默认隐藏访问令牌等敏感内容。
-- 491 项自动化测试（Core 176 / Platform 36 / Backend 187 / Desktop 92），以及 Windows、Linux、macOS 三平台构建、测试、发布的 GitHub Actions 工作流。
+- 542 项自动化测试（Core 214 / Platform 36 / Backend 187 / Desktop 105），以及 Windows、Linux、macOS 三平台构建、测试、发布的 GitHub Actions 工作流。
 
 已经验证的内容：
 
@@ -52,7 +53,8 @@
 - **实例操作端到端验证（Windows）**：在含 2 个版本与 3 个 mod 的临时夹具中，首页显示 `mods：3 个`；「打开实例目录」在资源管理器中打开了该版本目录；删除二次确认可以取消，确认后仅 `versions/TestInstance`（含 mods、saves、配置）被删除，同级版本与 assets 保留，首页自动切换到剩余版本并显示“已删除版本 TestInstance。”。夹具与打开的窗口已清理；
 - **Mod 管理端到端验证（Windows）**：在全新夹具中经安装页安装原版 1.21.8 与 Fabric 0.20.1，并从维护者本机 `EndlessMC` 只读复制 4 个 mod（Fabric API、Sodium、Lithium、FerriteCore）到实例 mods 目录（源目录仍为 53 个 jar）。首页显示 `mods：4 个`；打开「管理 mod」列出 4 个已启用 mod（fabric-api、sodium、ferritecore、lithium），基线启动日志显示 `Loading 50 mods:`、退出码 0。点击 Sodium 的「禁用」后磁盘文件重命名为 `.jar.disabled`，首页显示 `mods：3 个`、面板显示“共 4 个 mod：3 个已启用，1 个已禁用。”；点击 Lithium 的「删除」→ 行内「确认删除」后文件被删除，面板显示“共 3 个 mod：2 个已启用，1 个已禁用。”、首页显示 `mods：2 个`。再次启动日志显示 `Loading 48 mods:`，顶层加载列表为 fabric-api、fabricloader、ferritecore、java、minecraft，**不再出现 sodium 与 lithium**，退出码 0。随后点击 Sodium 的「启用」，文件恢复为 `.jar`、面板显示“共 3 个 mod：3 个已启用，0 个已禁用。”、首页 `mods：3 个`。夹具已清理；
 - **启动选项端到端验证（Windows）**：在全新夹具中通过安装页（BMCLAPI）安装原版 1.21.8 后，在设置页把窗口设为 960×540、GC 选择「ZGC（低延迟）」、额外 JVM 参数填入 `-Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options` 并保存；保存前先验证只填宽度并写 `-Xmx2G` 会被拒绝并显示中文错误（不写入文件）。首页启动后进程命令行确认包含 `-Xms1024m -Xmx2048m -XX:+UseZGC -Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options --width 960 --height 540`；游戏窗口外框 962×572（客户区 960×540），进入标题画面并优雅关闭，退出码 0；夹具已清理；
-- **三平台 CI 已通过**：Windows / Linux / macOS 均完成构建、491 项测试、自包含发布与产物上传，最新结果见 [Actions 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)。
+- **按版本启动设置端到端验证（Windows）**：全新夹具经安装页（BMCLAPI）安装原版 1.21.8，全局为内存 1024–2048 MB、默认窗口、G1、无额外参数；首页摘要显示“启动选项：跟随全局 · 内存 1024–2048 MB，GC G1，窗口 游戏默认，额外 JVM 参数 0 项”。打开「启动设置」把当前版本改为内存 1536–2560 MB、窗口 1024×576、ParallelGC、额外 JVM 参数 `-Dfoxes.e2e=version-options` 并保存：`home\config\version-launch-options.json` 写入该版本条目，`settings.json` 保持全局值不变，摘要变为“按版本覆盖 …”，出现「恢复全局」。重启启动器后摘要与面板字段仍为覆盖值；启动后进程命令行确认包含 `-Xms1536m -Xmx2560m -XX:+UseParallelGC -Dfoxes.e2e=version-options --width 1024 --height 576`，游戏窗口外框 1026×608（客户区 1024×576），进入标题画面并优雅关闭，退出码 0。随后点「恢复全局」：覆盖文件变为 `{"versions": {}}`、面板字段回到全局值、摘要回到“跟随全局”；再次启动的命令行只含 `-Xms1024m -Xmx2048m`，不含 ParallelGC、额外参数与 `--width/--height`，窗口外框恢复默认 856×512，退出码 0。夹具已清理；
+- **三平台 CI 已通过**：Windows / Linux / macOS 均完成构建、542 项测试、自包含发布与产物上传，最新结果见 [Actions 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)。
 
 **尚未验证**：微软/外置正版账号、Linux/macOS 真机游戏启动、OptiFine / LiteLoader 加载器安装、旧版原版与整合包，以及后台自动修复。NeoForge 目前只在 Windows 上实测了 1.21.8 + 21.8.57（元数据、安装器与依赖都走 ForgeCDN，需要该镜像可达）；其它 Minecraft 版本的版本前缀映射仅由单元测试覆盖。已有版本 JSON 自带的 Fabric / Quilt / Forge / NeoForge 等加载器无需“注入”即可随版本启动（已用 Fabric、Forge、Quilt 与 NeoForge 验证）；目前可安装的加载器为 Fabric、Quilt、Forge 与 NeoForge。详见[路线图](docs/roadmap.md)。
 
@@ -90,9 +92,10 @@
 | 实例管理（mod 数量、打开实例目录、删除版本二次确认） | ✅（真实夹具验证；删除仅限版本目录，不触碰其它版本与 assets） |
 | Mod 管理（列出、启用/禁用、删除二次确认、打开 mods 目录） | ✅（真实 Fabric 1.21.8 + 4 个 mod：禁用 Sodium、删除 Lithium 后加载数从 50 降到 48，且两者不再出现在加载列表；再启用 Sodium 恢复） |
 | 启动选项（窗口分辨率、GC、额外 JVM 参数） | ✅（真实原版 1.21.8 启动：命令行含 `-XX:+UseZGC`、`--width 960 --height 540` 与额外参数；窗口客户区 960×540；非法组合保存被拒绝） |
+| 按版本启动设置（内存/窗口/GC/额外 JVM 参数覆盖、恢复全局、随版本删除清理） | ✅（真实原版 1.21.8：1536–2560 MB / 1024×576 / ParallelGC / 额外参数启动并退出码 0；重启后保留；恢复全局后回到 1024–2048 MB 与默认窗口） |
 | 微软 / 外置登录（Yggdrasil、authlib-injector）与账号库 | 计划中（阶段 1） |
 | Java 运行时下载（Minecraft 官方运行时清单、按主版本、逐文件 SHA1、自动探测与填入） | ✅（真实 Windows：Java 21 运行时 402 个文件约 100 MB；下载后用其启动原版 1.21.8 退出码 0；Linux/macOS 路径未真机验证） |
-| 全屏启动、按版本独立的启动设置 | 计划中（当前启动选项为全局设置，未支持 `--fullscreen`） |
+| 全屏启动 | 计划中（启动选项已支持窗口分辨率与按版本覆盖，但未支持 `--fullscreen`） |
 | OptiFine / LiteLoader 安装 | 计划中（阶段 2；OptiFine 需单独适配其安装器/下载流程，LiteLoader 与旧版 Forge 后续评估） |
 | 资源下载测速、断点续传、后台自动修复与完整校验 | 计划中（阶段 1） |
 | 整合包、Mod、资源包、光影管理 | 计划中（阶段 2） |
@@ -142,7 +145,8 @@ dotnet run --project src/FoxesLauncher.Desktop
 8. 也可以在同一页的「安装 Forge 加载器」区域选择原版版本与 Forge 版本（例如 1.21.8 的 58.1.26），点击「安装 Forge」。Forge 官方安装器会使用 Java 下载库并运行处理器，通常需要几十秒到数分钟，且需要网络与可用 Java（版本要求来自原版 JSON，例如 1.21.8 需要 Java 21）；安装器会写入版本与库，并更新 `launcher_profiles.json` 与父版本客户端 jar。不要删除仍被其它启动器使用的 `launcher_profiles.json`。
 9. 也可以在同一页的「安装 NeoForge 加载器」区域选择原版版本与 NeoForge 版本（默认最新稳定版，例如 1.21.8 的 21.8.57），点击「安装 NeoForge」。NeoForge 的元数据、安装器和安装器依赖都从 ForgeCDN 镜像获取（当前网络到 `maven.neoforged.net` 不可达）：启动器先读取安装器内嵌的依赖清单，把缺失的库预取到 `libraries`（1.21.8 约 56 个、19 MB），再运行官方安装器（`--installClient`）。首次安装通常需要 1–3 分钟且需要网络与可用 Java（1.21.8 需要 Java 21）；目标版本目录固定为 `neoforge-<NeoForge 版本>`（不含 Minecraft 版本前缀），安装器会更新 `launcher_profiles.json` 并可能创建/更新父版本客户端 jar。不要删除仍被其它启动器使用的 `launcher_profiles.json`。
 10. 在「设置」页的「启动选项」可以调整游戏窗口宽高（0 表示使用游戏默认窗口；宽高需同时设置，范围 640×360 到 7680×4320）、垃圾回收器（G1 / ZGC / Parallel / Serial / 不指定）与额外 JVM 参数（空格分隔；不支持引号、换行与 `-Xms/-Xmx`，详见下方说明）。保存后下次启动生效，首页启动日志会显示“启动选项：内存…，GC…，窗口…，额外 JVM 参数 N 项”。
-11. 首页选中版本后会立即显示启动前检查结果：通过即可启动；缺少客户端 jar、运行库/本地库或资源索引时会列出具体缺失项并禁用启动，可点击「补全资源」修复。补全只下载缺失或校验失败的文件，不会改动存档与配置。
+11. 想为单个版本使用不同的内存、窗口、GC 或额外 JVM 参数？在首页选中版本后点「启动设置」，修改并点击「保存此版本设置」。快速启动卡片会显示“启动选项：按版本覆盖 …”；「恢复全局」会删除该版本的覆盖并回到设置页的全局启动选项。Java、下载源、版本隔离与玩家名仍取全局设置；覆盖保存在配置目录的 `version-launch-options.json`。
+12. 首页选中版本后会立即显示启动前检查结果：通过即可启动；缺少客户端 jar、运行库/本地库或资源索引时会列出具体缺失项并禁用启动，可点击「补全资源」修复。补全只下载缺失或校验失败的文件，不会改动存档与配置。
 
 > 如果默认的 `%APPDATA%\.minecraft` 不存在或其中没有已安装版本，界面仍会正常打开，但会显示“暂无可用版本”，启动按钮不可用。此时请到「设置」把游戏目录改为已有 `.minecraft` 的位置，再回首页点击刷新。
 
@@ -213,10 +217,10 @@ FoxesLauncher-Desktop/
 │  ├─ FoxesLauncher.Backend/       # ProjBobcat 适配器、原版安装/资源补全、Fabric/Quilt/Forge/NeoForge 安装、官方 Java 运行时下载、实例与 mod 管理、下载源与镜像、启动前检查
 │  └─ FoxesLauncher.Desktop/       # Avalonia 应用：组合根、视图、ViewModel、主题、图标
 ├─ tests/
-│  ├─ FoxesLauncher.Core.Tests/    # 设置（含旧字段迁移与隔离策略）、启动/安装/Fabric/Quilt/Forge/NeoForge 加载器请求校验（含窗口、GC、JVM 参数）、LauncherRules（含 Java 下载主版本与安装结果）、Java 选择、版本排序、脱敏：176 项
+│  ├─ FoxesLauncher.Core.Tests/    # 设置（含旧字段迁移与隔离策略）、启动/安装/Fabric/Quilt/Forge/NeoForge 加载器请求校验（含窗口、GC、JVM 参数）、按版本启动选项校验与 JSON 持久化（往返/损坏/非法项忽略/删除/大小写无关）、LauncherRules（含 Java 下载主版本与安装结果）、Java 选择、版本排序、脱敏：214 项
 │  ├─ FoxesLauncher.Platform.Tests/# 路径布局、Java 输出解析、启动器托管 Java 运行时扫描：36 项
 │  ├─ FoxesLauncher.Backend.Tests/ # 版本映射/加载器识别、版本发现、启动前自检、原版安装与资源补全、Fabric/Quilt/Forge 安装（HTTP 桩与假安装器；Quilt Meta v3 排序与稳定版推断）、NeoForge 安装（ForgeCDN 元数据过滤与稳定版优先、安装器 zip 内嵌依赖预取与 SHA1、已有效跳过、目录保护/幂等/失败路径）、Minecraft 官方 Java 运行时下载（清单/SHA1/路径安全/清理/探测）、GameArguments 映射（GC/分辨率/额外参数）、实例统计/安全删除与 mod 列表/启用禁用/删除（路径与链接防护）、日志脱敏与进程失败路径：187 项
-│  └─ FoxesLauncher.Desktop.Tests/ # 页面 ViewModel、导航、首页预检/补全/实例操作/Mod 管理/启动选项传递、安装页（原版 + Fabric + Quilt + Forge + NeoForge）、隔离/下载源/启动选项/Java 下载设置、启动状态与日志：92 项
+│  └─ FoxesLauncher.Desktop.Tests/ # 页面 ViewModel、导航、首页预检/补全/实例操作/Mod 管理/启动选项传递、首页按版本启动设置（面板/保存/校验/恢复全局/启动生效/切换版本/删除清理/加载失败）、安装页（原版 + Fabric + Quilt + Forge + NeoForge）、隔离/下载源/启动选项/Java 下载设置（含迟到进度不覆盖终态）、启动状态与日志：105 项
 ├─ docs/
 │  ├─ architecture.md              # 架构、数据流、ProjBobcat 集成要点、扩展指南
 │  ├─ roadmap.md                   # 阶段规划与当前进度
@@ -274,6 +278,7 @@ flowchart LR
        ├─ IGameInstanceService.CountModsAsync → mod 数量
        ├─ 「打开实例目录」→ IExternalShell.OpenDirectory
        ├─ 「管理 mod」→ IGameInstanceService.ListModsAsync / SetModEnabledAsync / DeleteModAsync（仅 versions/<id>/mods 顶层的 .jar 与 .jar.disabled）→ 重命名/删除 → 刷新列表与 mod 数量
+       ├─ 「启动设置」→ IVersionLaunchOptionsService（config/version-launch-options.json）→ 按版本覆盖内存/窗口/GC/额外 JVM 参数；「恢复全局」删除覆盖；摘要显示跟随全局/按版本覆盖
        ├─ 「删除版本」→ 二次确认 → IGameInstanceService.DeleteVersionAsync（仅 versions/<id>）→ 重新扫描
        └─ 「补全资源」：IGameInstallService.CompleteResourcesAsync
             └─ 校验已有文件 SHA1，只下载缺失或校验失败的客户端 jar、运行库/本地库、资源索引与资源
@@ -287,7 +292,7 @@ flowchart LR
             └─ 启动前检查：解析后的 Libraries/Natives、客户端 jar、资源索引、隔离提示
                  ├─ 有阻断错误 → 不启动，界面与日志列出缺失项
                  └─ 通过 → 构造 DefaultGameCore + LaunchSettings + OfflineAuthenticator
-                      └─ GameLaunchOptionMapper：内存 → -Xms/-Xmx；GC → GcType；窗口 → --width/--height；额外 JVM 参数 → AdditionalJvmArguments
+                      └─ GameLaunchOptionMapper（按版本覆盖优先，否则全局设置）：内存 → -Xms/-Xmx；GC → GcType；窗口 → --width/--height；额外 JVM 参数 → AdditionalJvmArguments
                       └─ LaunchTaskAsync → 启动进度 / 游戏 stdout+stderr / 退出事件
                            └─ IProgress<LaunchLogEntry> → 首页日志面板与状态
 ```
@@ -314,7 +319,8 @@ flowchart LR
 - **加载器与真实启动验证范围**：Windows 上已用真实 Fabric 1.21.8 模组实例验证自动隔离、加载器识别与启动（148 个 mod、退出码 0），用全新安装的原版 1.21.8 验证了安装、预检、补全与启动，在启动器内安装 Fabric 0.20.1 后加载 4 个 mod（共 50 个 mod 条目）正常启动，通过 Forge 官方安装器安装 Forge 58.1.26 启动到 `Minecraft* Forge 1.21.8` 标题画面（退出码 0），通过 Quilt Meta v3 安装 Quilt 0.30.2 启动到 `Minecraft* 1.21.8` 标题画面（日志显示 `Quilt Loader 0.30.2`，退出码 0），并通过 ForgeCDN 元数据/安装器与依赖预取安装 NeoForge 21.8.57 启动到 `Minecraft NeoForge* 1.21.8` 标题画面（日志显示 `Launching target 'neoforgeclient'` 与 `NeoForge mod loading, version 21.8.57`，退出码 0）。加载器来自版本 JSON / 安装器生成的 `mainClass` 与库，启动器**不需要也不执行“注入”**；目前**可以安装 Fabric、Quilt、Forge 与 NeoForge**：OptiFine、LiteLoader 等安装尚未实现。NeoForge 只实测了 Windows 上 1.21.8 + 21.8.57，且需要 `neoforged.forgecdn.net` 可达；其它 Minecraft 版本的版本前缀映射仅由单元测试覆盖。Linux/macOS 只在 CI 中验证了构建、测试与发布，尚未做真机游戏启动验证；微软/外置正版账号、旧版原版/整合包与后台自动修复也未验证。
 - **实例管理的边界**：可以打开版本目录、显示 mod 数量、删除版本；删除不可恢复（含 mods、saves 与配置），不会备份，也不会清理 `launcher_profiles.json` 中残留的档案条目。版本重命名、备份/恢复与批量管理尚未实现。删除仅在本启动器认为“游戏未运行”时允许；如果游戏由其它进程启动，删除可能因文件占用而失败并给出提示。不要用「始终共享」模式下删除版本来清理共享目录的存档——共享模式下存档在 `.minecraft/saves`，不属于版本目录，不会被删除。
 - **Mod 管理的边界**：只管理 `versions/<版本名>/mods` 顶层的 `.jar` 与 `.jar.disabled` 文件；不识别其它扩展名、子目录 mod 与共享模式根目录 `mods`。禁用是追加 `.disabled` 后缀（加载器是否忽略取决于加载器本身，Fabric/Quilt 会忽略；Forge 也按扩展名忽略）；启用/禁用不会修改文件内容。若同一 mod 同时存在 `.jar` 与 `.jar.disabled`，启用/禁用会拒绝并提示先手动处理重复文件，不会覆盖。删除不可恢复、无备份；仅修改 mods 目录中的单个文件，不删除存档/配置。`mods` 目录若为链接（junction/符号链接）会拒绝启用/禁用与删除，避免改写外部目录；运行状态只来自本启动器当前会话，外部启动的游戏可能占用文件导致操作失败并提示。不读取 mod 元数据（名称取自文件名），不做依赖/版本兼容检查，也没有 Modrinth/CurseForge 下载或更新功能。
-- **启动选项的边界**：窗口分辨率只支持宽高，未支持全屏（`--fullscreen`）；启动选项是全局设置，不按版本保存。额外 JVM 参数按空白拆分为令牌，不支持引号与换行，最多 32 项、512 个字符；必须以 `-` 开头，禁止 `-Xms/-Xmx`（请使用内存设置）与 `-cp/-classpath/-jar`。GC 选项与 Java 版本不做兼容性检测：ZGC 需要 JDK 17+（Java 21 可用），不兼容时由 JVM 启动失败并在首页日志显示错误。额外参数会原样传给 Java 进程（系统进程列表中可见），但启动器日志只记录参数数量而不打印内容；不要在其中填写访问令牌等敏感信息。
+- **启动选项的边界**：窗口分辨率只支持宽高，未支持全屏（`--fullscreen`）；全局启动选项是所有版本的默认值，单个版本可在首页「启动设置」中覆盖内存/窗口/GC/额外 JVM 参数（见下条）。额外 JVM 参数按空白拆分为令牌，不支持引号与换行，最多 32 项、512 个字符；必须以 `-` 开头，禁止 `-Xms/-Xmx`（请使用内存设置）与 `-cp/-classpath/-jar`。GC 选项与 Java 版本不做兼容性检测：ZGC 需要 JDK 17+（Java 21 可用），不兼容时由 JVM 启动失败并在首页日志显示错误。额外参数会原样传给 Java 进程（系统进程列表中可见），但启动器日志只记录参数数量而不打印内容；不要在其中填写访问令牌等敏感信息。
+- **按版本启动设置的边界**：只覆盖最小/最大内存、窗口宽高、GC 与额外 JVM 参数四组启动选项；Java、下载源、版本隔离、玩家名与启动前行为仍使用全局设置。覆盖按整组保存，不支持只覆盖其中一项，也不提供“把此版本设置另存为全局”；游戏运行中可编辑并保存，但对正在运行的游戏不生效，下次启动生效。存储于配置目录 `version-launch-options.json`（`{"versions": { "<版本 ID>": { ... } }}`，版本 ID 查找不区分大小写）；文件缺失或损坏时按“没有覆盖”处理并写日志，不会改动 `settings.json`；无效条目（内存/窗口/GC/参数不合法或版本 ID 非法）加载时被忽略；保存与删除使用临时文件 + 原子替换；未保存的面板修改在切换版本、关闭面板或启动时丢弃，直接启动使用已保存的覆盖或全局设置。删除版本时会尽力删除其覆盖（清理失败只记日志，不阻断删除）。校验规则与全局启动选项相同。
 - **Fabric 安装的边界**：元数据（加载器列表与 profile JSON）来自官方 `meta.fabricmc.net`，没有镜像回退；Fabric 库在 BMCLAPI 下载源下可走镜像并回退官方。版本名固定为 `<Minecraft 版本>-fabric-<加载器版本>`，安装页不提供自定义名称；若同名目录已存在且不是对应的 Fabric 实例，会拒绝覆盖以避免破坏已有实例（可用「游戏版本」页确认目录状态）。需要先安装对应的原版版本；原版目录、存档与 mods 不会被修改。
 - **Quilt 安装的边界**：元数据（加载器列表与 profile JSON）来自官方 `meta.quiltmc.org` 的 v3 API，没有镜像回退；Quilt 自己的库（`org.quiltmc:*`）在 BMCLAPI 下载源下可走镜像，其余 Fabric 库同样可走镜像并回退官方。Quilt Meta v3 的列表没有 stable 标记且顺序不固定：服务按版本号自然排序并让稳定版（版本号不带 `-beta`/`-rc` 等预发布后缀）优先，默认选择最新稳定版；1.21.8 共 313 个版本，默认 0.30.2。版本名固定为 `<Minecraft 版本>-quilt-<加载器版本>`，不提供自定义名称；同名目录已存在且不是对应的 Quilt 实例时拒绝覆盖。需要先安装对应的原版版本；原版目录、存档与 mods 不会被修改。
 - **Forge 安装的边界**：通过 **Forge 官方安装器**（`java -jar forge-installer.jar --installClient <游戏目录>`）安装，需要已安装原版版本、可用 Java（按原版 JSON 的 `javaVersion.majorVersion` 自动选择或使用设置中指定的 Java）以及访问 `maven.minecraftforge.net`、`maven.creeperhost.net` 等下载源的网络；安装耗时通常几十秒到数分钟，期间界面显示安装器输出的关键行。版本列表来自 Forge Maven 元数据（官方失败时回退 BMCLAPI），默认选择最新 Forge 版本；版本名固定为 `<Minecraft 版本>-forge-<Forge 版本>`，目标目录已存在且不是该 Forge 实例时会拒绝覆盖，已是该 Forge 实例时会跳过安装器只做资源补全。Forge 安装器会更新 `launcher_profiles.json`（缺失时由启动器创建最小有效档案；文件损坏时拒绝运行并提示修复/备份后删除）并可能创建/更新 `versions/<原版>/<原版>.jar`，不会删除存档或 mods。尚未实现 OptiFine/LiteLoader 安装。

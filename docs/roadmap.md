@@ -1,7 +1,7 @@
 # 路线图
 
 > 更新日期：2027-01-02
-> 状态：阶段 0 骨架完成；自动版本隔离、加载器识别、启动前检查、原版版本安装、按需资源补全、Fabric/Quilt/Forge/NeoForge 加载器安装、实例管理（mod 数量/打开目录/删除/Mod 管理）、启动选项（窗口分辨率/GC/额外 JVM 参数）与 Java 运行时下载（Minecraft 官方）已实现；Windows 已用真实 Fabric 模组实例、全新安装的原版 1.21.8、自建 Fabric 实例（含 4 个 mod，验证 Mod 禁用/删除/再启用）、Forge 58.1.26 实例、Quilt 0.30.2 实例、NeoForge 21.8.57 实例、实例操作夹具、自定义启动选项与下载的官方 Java 21 运行时验证；三平台 CI 已通过（2027-01-02，491 项测试）。OptiFine/LiteLoader、全屏/按版本启动设置、账号、后台自动修复与 Linux/macOS 真机游戏启动待后续阶段。
+> 状态：阶段 0 骨架完成；自动版本隔离、加载器识别、启动前检查、原版版本安装、按需资源补全、Fabric/Quilt/Forge/NeoForge 加载器安装、实例管理（mod 数量/打开目录/删除/Mod 管理）、启动选项（窗口分辨率/GC/额外 JVM 参数，含首页按版本覆盖）、与 Java 运行时下载（Minecraft 官方）已实现；Windows 已用真实 Fabric 模组实例、全新安装的原版 1.21.8、自建 Fabric 实例（含 4 个 mod，验证 Mod 禁用/删除/再启用）、Forge 58.1.26 实例、Quilt 0.30.2 实例、NeoForge 21.8.57 实例、实例操作夹具、自定义启动选项（全局与按版本覆盖，含重启保留、恢复全局、命令行与窗口尺寸核对）与下载的官方 Java 21 运行时验证；三平台 CI 已通过（2027-01-02，542 项测试）。OptiFine/LiteLoader、全屏、账号、后台自动修复与 Linux/macOS 真机游戏启动待后续阶段。
 
 技术选型已确定：**.NET 10 / C# / Avalonia 12 / ProjBobcat 2.1.2**，采用 Core / Platform / Backend / Desktop 分层。总规划见团队规划文档；本文件记录本仓库的实际进度与下一步。
 
@@ -15,7 +15,7 @@
 | 组合根、DI、Serilog、设置持久化与校验 | ✅ | `HostApplicationBuilder`、`JsonSettingsService`、便携模式 |
 | 接入 ProjBobcat：扫描本地版本 | ✅ | 原版/Forge/NeoForge/Fabric/Quilt/OptiFine/LiteLoader 识别、损坏版本标记 |
 | 接入 ProjBobcat：离线启动、日志、退出状态 | ✅（合成验证） | 使用合成版本目录 + 模拟 Java 运行时验证了成功、失败、日志与状态恢复 |
-| 491 项自动化测试 | ✅ | Core 176 / Platform 36 / Backend 187 / Desktop 92；含快速退出竞态、旧设置迁移、隔离策略、启动前检查、原版安装与资源补全、Fabric 安装（HTTP 桩）、Quilt 安装（Meta v3 稳定版排序与推断、profile 保真、幂等、目录保护、镜像库）、Forge 安装（元数据、Java 选择、launcher_profiles、安装器 SHA1、假安装器成功/失败、镜像、幂等、目录保护）、NeoForge 安装（ForgeCDN 版本列表过滤/稳定版优先/旧版前缀映射、安装器 zip 内嵌依赖预取与 SHA1、已有效跳过、目录保护/幂等/失败路径）、Java 运行时下载（官方清单解析、逐文件 SHA1、清单哈希、路径越界防护、清理与探测、托管运行时扫描）、启动选项校验与 GameArguments 映射（窗口/GC/额外 JVM 参数）、实例统计与安全删除、mod 列表/启用禁用/删除（纯文件名与重复冲突、路径越界、内容保留）、预检/补全/Fabric/Quilt/Forge/NeoForge/Java 下载/实例/Mod 管理/启动选项 UI 流程回归 |
+| 542 项自动化测试 | ✅ | Core 214 / Platform 36 / Backend 187 / Desktop 105；含快速退出竞态、旧设置迁移、隔离策略、按版本启动选项校验与 JSON 持久化（往返/损坏/非法项忽略/删除/大小写无关）、启动前检查、原版安装与资源补全、Fabric 安装（HTTP 桩）、Quilt 安装（Meta v3 稳定版排序与推断、profile 保真、幂等、目录保护、镜像库）、Forge 安装（元数据、Java 选择、launcher_profiles、安装器 SHA1、假安装器成功/失败、镜像、幂等、目录保护）、NeoForge 安装（ForgeCDN 版本列表过滤/稳定版优先/旧版前缀映射、安装器 zip 内嵌依赖预取与 SHA1、已有效跳过、目录保护/幂等/失败路径）、Java 运行时下载（官方清单解析、逐文件 SHA1、清单哈希、路径越界防护、清理与探测、托管运行时扫描）、启动选项校验与 GameArguments 映射（窗口/GC/额外 JVM 参数）、实例统计与安全删除、mod 列表/启用禁用/删除（纯文件名与重复冲突、路径越界、内容保留）、预检/补全/Fabric/Quilt/Forge/NeoForge/Java 下载/实例/Mod 管理/启动选项 UI 流程回归、首页按版本启动设置（面板/保存/校验/恢复全局/启动生效/切换版本/删除清理/加载失败）与 Java 下载迟到进度回归 |
 | 自动版本隔离 | ✅ | `VersionIsolationMode`：自动（按实例数据标记）/ 始终隔离 / 始终共享；旧 `enableVersionIsolation` 设置自动迁移；首页显示实际启动目录 |
 | 加载器识别改进 | ✅ | 同时依据版本目录名、`inheritsFrom`、`mainClass` 与 `libraries`；自包含 Fabric 实例 `EndlessMC` 正确显示为 Fabric |
 | 启动前检查与首页预检 | ✅ | 检查客户端 jar、ProjBobcat `ResolveGame` 解析后的运行库/本地库与资源索引；缺文件阻断并给出中文错误；首页选中版本后即展示结果，阻断错误时禁用启动并提供「补全资源」；资源索引缺失与隔离配置问题仅警告 |
@@ -27,7 +27,8 @@
 | NeoForge 加载器安装 | ✅ | 安装页为已安装的原版安装 NeoForge：ForgeCDN 的版本元数据（1.21.8 → `21.8.*`，共 56 个，稳定版优先，默认 21.8.57）与官方安装器；本机 `maven.neoforged.net` 不可达，因此读取安装器内嵌 `install_profile.json`/`version.json`，按 SHA1/大小从 ForgeCDN 预取 56 个库（约 19 MB）后再运行 `--installClient`；目标固定 `neoforge-<版本>`，缺失 `launcher_profiles.json` 时创建、损坏时拒绝；已有 NeoForge 实例只补全、否则拒绝覆盖；1.21.8 + 21.8.57 真实安装并启动 E2E 通过 |
 | 实例管理 | ✅ | 首页显示启用 mod 数量（`mods/*.jar`）；「打开实例目录」在系统文件管理器打开版本目录；「删除版本」需内联二次确认，仅删除 `versions/<id>` 直接子目录（拒绝链接、游戏运行中禁用），不影响其它版本与 assets、不清理 profile |
 | Mod 管理 | ✅ | 首页「管理 mod」列出 `versions/<id>/mods` 顶层的 `.jar` 与 `.jar.disabled`（展示名/大小/状态）；启用/禁用通过重命名互换（禁用为 `.jar.disabled`）；删除需行内二次确认；「打开 mods 目录」（缺失时创建）；拒绝路径越界、链接形式的 mods 目录与目标文件已存在，游戏运行中不改动；E2E 禁用 Sodium、删除 Lithium 后 Fabric 加载数 50→48 且加载列表不再含两者，再启用 Sodium 恢复 |
-| 启动选项 | ✅ | 设置页可设窗口宽高（0 表示游戏默认，640×360–7680×4320）、GC（G1 / ZGC / Parallel / Serial / 不指定）与额外 JVM 参数（空格分隔，≤32 项/512 字符，禁止 `-Xms/-Xmx/-cp/-classpath/-jar` 与引号/换行）；`GameLaunchOptionMapper` 映射为 ProjBobcat `GameArguments`，首页日志只显示内存/GC/窗口/参数数量摘要；全屏与按版本独立设置未实现 |
+| 启动选项 | ✅ | 设置页可设窗口宽高（0 表示游戏默认，640×360–7680×4320）、GC（G1 / ZGC / Parallel / Serial / 不指定）与额外 JVM 参数（空格分隔，≤32 项/512 字符，禁止 `-Xms/-Xmx/-cp/-classpath/-jar` 与引号/换行）；`GameLaunchOptionMapper` 映射为 ProjBobcat `GameArguments`，首页日志只显示内存/GC/窗口/参数数量摘要；按版本覆盖见下行；全屏未实现 |
+| 按版本启动设置 | ✅ | 首页「启动设置」为当前版本覆盖内存/窗口/GC/额外 JVM 参数，保存到配置目录 `version-launch-options.json`（临时文件 + 原子替换）；快速启动卡片摘要显示“跟随全局/按版本覆盖”；「恢复全局」删除覆盖；删除版本时清理覆盖；损坏/无效条目按无覆盖处理；Java、下载源、隔离与玩家名仍为全局；E2E 验证重启保留与命令行/窗口尺寸 |
 | Java 运行时下载 | ✅ | 设置页按主版本（8 / 17 / 21 / 25）从 Mojang 官方运行时清单下载（8→jre-legacy、17→java-runtime-gamma、21→java-runtime-delta、25→java-runtime-epsilon）到数据目录 `java/<component>`；逐文件 SHA1、清单哈希与路径越界防护，8 路并发；替换同组件旧目录，探测验证后填入 Java 路径；Java 发现优先扫描数据目录。Windows 真机验证通过，Linux/macOS 未真机验证 |
 | GitHub Actions 三平台构建、测试、发布 | ✅ | 见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)：win-x64 / linux-x64 / osx-arm64 全部通过，并上传 3 个自包含构建 artifact（macOS 在 `macos-15-intel` runner 上构建/测试并交叉发布 `osx-arm64` 产物） |
 | 真实游戏启动验证（Windows 本机 + 真实模组实例） | ✅ | `EndlessMC`（Fabric 1.21.8，53 个 mod jar）的临时副本在默认“自动”隔离下启动：Fabric Loader 0.20.1、加载 148 个 mod、进入标题画面、退出码 0；真实 `D:\PCL2\.minecraft` 未被写入 |
@@ -39,10 +40,11 @@
 | 实例操作 E2E（Windows） | ✅ | 2 个版本 + 3 个 mod 的临时夹具：首页显示 `mods：3 个`；打开实例目录实际呼出资源管理器；删除可取消，确认后仅目标版本（含 mods/saves/config）被删除，同级版本与 assets 保留；首页切换到剩余版本并提示成功 |
 | Mod 管理 E2E（Windows） | ✅ | 全新夹具安装原版 1.21.8 + Fabric 0.20.1，只读复制 EndlessMC 的 4 个 mod（Fabric API、Sodium、Lithium、FerriteCore）：首页 `mods：4 个`，基线启动 `Loading 50 mods:`、退出码 0。面板中禁用 Sodium → 文件重命名为 `.jar.disabled`、首页 `mods：3 个`、面板“4 个 mod：3 已启用，1 已禁用”；删除 Lithium（行内确认）→ 面板“3 个 mod：2 已启用，1 已禁用”、首页 `mods：2 个`。再次启动 `Loading 48 mods:`，顶层加载列表为 fabric-api、fabricloader、ferritecore、java、minecraft，无 sodium/lithium，退出码 0。再启用 Sodium → `.jar` 恢复、面板“3 个 mod：3 已启用，0 已禁用”、首页 `mods：3 个`；EndlessMC 仍为 53 个 jar，夹具已清理 |
 | 启动选项 E2E（Windows） | ✅ | 全新夹具安装原版 1.21.8 后，在设置页填 960×540、ZGC、`-Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options` 并保存；先验证只填宽度并写 `-Xmx2G` 会被拒绝（中文错误、不写文件）。启动后进程命令行含 `-Xms1024m -Xmx2048m -XX:+UseZGC -Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options --width 960 --height 540`，游戏窗口外框 962×572（客户区 960×540），标题画面后优雅关闭退出码 0；夹具已清理 |
+| 按版本启动设置 E2E（Windows） | ✅ | 全新夹具安装原版 1.21.8（全局 1024–2048 MB、默认窗口、G1）；首页摘要“跟随全局”；「启动设置」改 1536–2560 MB、1024×576、ParallelGC、`-Dfoxes.e2e=version-options` 保存 → `version-launch-options.json` 写入、`settings.json` 不变、摘要“按版本覆盖”、出现「恢复全局」；重启启动器后保留。启动命令行含 `-Xms1536m -Xmx2560m -XX:+UseParallelGC -Dfoxes.e2e=version-options --width 1024 --height 576`，窗口外框 1026×608（客户区 1024×576），进入标题画面后退出码 0。「恢复全局」后覆盖文件为 `{"versions": {}}`、字段回全局、摘要“跟随全局”；再启动仅 `-Xms1024m -Xmx2048m`、无 ParallelGC/额外参数/宽高，窗口 856×512，退出码 0；夹具已清理 |
 | Java 运行时下载与启动 E2E（Windows） | ✅ | 全新夹具安装原版 1.21.8 后，在设置页选择「Java 21（推荐）」并点击「下载并安装 Java」：从 Mojang 清单下载 `java-runtime-delta`（402 个文件、100,488,844 字节，逐文件 SHA1 与清单 SHA1 校验），安装到 `data\java\java-runtime-delta`；`java.exe -version` 为 `openjdk version "21.0.13.1"`（Microsoft build）；探测列表首项显示 `Microsoft 21.0.13.1 (x64)`，界面自动填入路径；保存后启动原版 1.21.8，日志显示“使用 Java 21：…\data\java\java-runtime-delta\bin\java.exe”，进程 `ExecutablePath` 指向该下载的运行时；进入 `Minecraft 1.21.8` 窗口后优雅关闭退出码 0；夹具（含下载的运行时）已清理 |
-| Linux / macOS 真机游戏启动 | ⏳ 待进行 | CI 已验证构建、491 项测试与自包含发布；尚未在真机上启动游戏 |
+| Linux / macOS 真机游戏启动 | ⏳ 待进行 | CI 已验证构建、542 项测试与自包含发布；尚未在真机上启动游戏 |
 
-**阶段 0 出口标准**：Windows 真实启动（含现有 Fabric 模组实例、全新安装的原版、自建 Fabric 实例、Forge 实例、Quilt 实例、NeoForge 实例、自定义启动选项 960×540/ZGC/额外 JVM 参数、下载的官方 Java 21 运行时与 Mod 管理（禁用/删除/再启用并重进游戏验证加载数））✅；三平台 CI ✅；Linux/macOS 真机启动仍待验证。已有版本 JSON 自带的加载器可随版本启动，无需额外“注入”；Fabric、Quilt、Forge 与 NeoForge 已可自行安装（Forge 与 NeoForge 走官方安装器；NeoForge 通过 ForgeCDN 镜像预取安装器内嵌依赖），OptiFine/LiteLoader 等其它加载器、后台自动修复与 Linux/macOS 真机验证留待后续阶段。
+**阶段 0 出口标准**：Windows 真实启动（含现有 Fabric 模组实例、全新安装的原版、自建 Fabric 实例、Forge 实例、Quilt 实例、NeoForge 实例、自定义启动选项 960×540/ZGC/额外 JVM 参数、按版本启动设置（1536–2560 MB/1024×576/ParallelGC/额外 JVM 参数）、下载的官方 Java 21 运行时与 Mod 管理（禁用/删除/再启用并重进游戏验证加载数））✅；三平台 CI ✅；Linux/macOS 真机启动仍待验证。已有版本 JSON 自带的加载器可随版本启动，无需额外“注入”；Fabric、Quilt、Forge 与 NeoForge 已可自行安装（Forge 与 NeoForge 走官方安装器；NeoForge 通过 ForgeCDN 镜像预取安装器内嵌依赖），OptiFine/LiteLoader 等其它加载器、全屏、后台自动修复与 Linux/macOS 真机验证留待后续阶段。
 
 ## 阶段 1：MVP 启动器
 
@@ -52,10 +54,10 @@
 - **版本安装**：原版版本安装已完成（版本清单；默认只显示正式版，可搜索并显示快照与旧版本）；目前仅支持带 `downloads.client` 与 `assetIndex` 的现代版本；加载器安装已完成 Fabric、Quilt、Forge 与 NeoForge，OptiFine、LiteLoader 与整合包安装待后续。
 - **Java 管理**：Minecraft 官方 Java 运行时下载（8 / 17 / 21 / 25，设置页手动触发，约 100 MB，逐文件 SHA1）已在阶段 0 完成并真机验证；后续在缺少合适 Java 时自动提示/一键下载、支持 Adoptium 等更多来源、Java 与 GC 兼容性提示、按版本要求强制/建议匹配，并继续优先使用系统已装的 Java。
 - **账号**：微软 OAuth（设备码/浏览器）、离线账号、外置登录（Yggdrasil / authlib-injector）；多账号；凭据使用系统安全存储；完整审计日志脱敏。
-- **启动设置**：游戏窗口分辨率、GC 选择与额外 JVM 参数（全局）已在阶段 0 完成；后续补全屏、按版本独立的启动设置、内存推荐（根据系统内存）、GC 与 Java 版本兼容性提示；版本隔离三态、自动判定与首页目录说明已在阶段 0 完成。
+- **启动设置**：游戏窗口分辨率、GC 选择与额外 JVM 参数（全局）以及首页按版本覆盖（内存/窗口/GC/额外 JVM 参数，含恢复全局与随版本删除清理）已在阶段 0 完成；后续补全屏、内存推荐（根据系统内存）、GC 与 Java 版本兼容性提示；版本隔离三态、自动判定与首页目录说明已在阶段 0 完成。
 - **实例管理（基础）**：打开实例目录、显示 mod 数量、删除版本（带内联二次确认）与 Mod 管理（列表、启用/禁用、删除、打开 mods 目录）已完成；版本重命名、备份/恢复、回收站与批量管理待做；mod 元数据、依赖/兼容性检查与 Modrinth/CurseForge 浏览下载待后续。
 - **错误体验**：预检已能在首页提前展示并一键补全缺失/损坏的运行文件；后续把错误结构化（错误码/参数），并为 Java 版本、内存过大、原生库与平台不匹配等常见错误给出更具体的可操作提示；日志导出前做敏感信息清理。
-- **真实客户端验证**：Windows 原版 1.21.8（含自定义窗口 960×540、ZGC 与额外 JVM 参数，以及使用下载的官方 Java 21 运行时启动）、自建 Fabric 0.20.1 实例（含 4 个 mod，已验证禁用/删除 mod 后加载数 50→48 且不再加载对应 mod）、Forge 58.1.26 实例、Quilt 0.30.2 实例与 NeoForge 21.8.57 实例已验证；还需在 Linux 上至少安装并启动一次。
+- **真实客户端验证**：Windows 原版 1.21.8（含自定义窗口 960×540、ZGC 与额外 JVM 参数，以及使用下载的官方 Java 21 运行时启动）、自建 Fabric 0.20.1 实例（含 4 个 mod，已验证禁用/删除 mod 后加载数 50→48 且不再加载对应 mod）、Forge 58.1.26 实例、Quilt 0.30.2 实例与 NeoForge 21.8.57 实例已验证；按版本启动设置也已用原版 1.21.8 验证（1536–2560 MB、1024×576、ParallelGC、额外 JVM 参数，重启保留，恢复全局后回到全局值）。还需在 Linux 上至少安装并启动一次。
 
 ## 阶段 2：加载器与资源下载
 
@@ -89,7 +91,7 @@
 
 按优先级：
 
-1. **更多加载器与真机验证**：自动版本隔离、加载器识别、启动前检查、原版安装、按需补全、Fabric/Quilt/Forge/NeoForge 安装、实例与 Mod 管理、启动选项（窗口分辨率/GC/额外 JVM 参数）与 Java 运行时下载已完成；真实 Fabric 模组实例、全新安装的原版、自建 Fabric 实例（含 4 个 mod，验证 Mod 禁用/删除后加载数 50→48）、Forge 58.1.26 实例、Quilt 0.30.2 实例、NeoForge 21.8.57 实例、自定义启动选项与下载的官方 Java 21 运行时验证通过。下一步是评估 OptiFine/LiteLoader、全屏/按版本启动设置、账号、Linux/macOS 真机启动验证，以及缺少 Java 时的自动提示/下载体验与 mod 元数据/Modrinth 浏览下载；NeoForge 还需在更多 Minecraft 版本/NeoForge 版本上验证（当前只实测 1.21.8 + 21.8.57，旧版前缀映射仅单测）。
+1. **更多加载器与真机验证**：自动版本隔离、加载器识别、启动前检查、原版安装、按需补全、Fabric/Quilt/Forge/NeoForge 安装、实例与 Mod 管理、启动选项（窗口分辨率/GC/额外 JVM 参数，含首页按版本覆盖）与 Java 运行时下载已完成；真实 Fabric 模组实例、全新安装的原版、自建 Fabric 实例（含 4 个 mod，验证 Mod 禁用/删除后加载数 50→48）、Forge 58.1.26 实例、Quilt 0.30.2 实例、NeoForge 21.8.57 实例、自定义启动选项、按版本启动设置（重启保留/恢复全局/窗口尺寸）与下载的官方 Java 21 运行时验证通过。下一步是评估 OptiFine/LiteLoader、全屏、账号、Linux/macOS 真机启动验证，以及缺少 Java 时的自动提示/下载体验与 mod 元数据/Modrinth 浏览下载；NeoForge 还需在更多 Minecraft 版本/NeoForge 版本上验证（当前只实测 1.21.8 + 21.8.57，旧版前缀映射仅单测）。
 2. **CI 持续维护**：三平台工作流已通过并上传自包含产物；macOS 在 `macos-15-intel` 上构建/测试并交叉发布 `osx-arm64`（arm64 池排队不稳定）；后续按需增加签名/Release 发布、依赖锁定、缓存与覆盖率，PR 检查保持开启。
 3. **提升后端健壮性**：
    - 预检已能在首页提前展示并支持一键补全，但错误文案仍是中文字符串；后续结构化为错误码/参数，补充 Java 版本过低、内存不足、原生库与平台不匹配、旧版 virtual assets、logging 配置等诊断，并考虑启动时自动修复与后台校验；
@@ -134,5 +136,6 @@
 | NeoForge 加载器安装 | 官方安装器 `--installClient` + 元数据/安装器/依赖全走 ForgeCDN；读取安装器内嵌 `install_profile.json`/`version.json`，先预取 56 个库（SHA1/大小）再运行安装器；固定版本名 `neoforge-<版本>`；与 Forge 共用 `InstallerProcessRunner` 与 `LoaderInstallerSupport` | 本机 `maven.neoforged.net` 不可达；安装器的 `--mirror` 只影响 Mojang 下载，无法让它从 ForgeCDN 取库，预取安装器内嵌清单可离线单测且实测有效（补齐 31 个缺失库后安装器成功）；固定目录名与官方安装器一致；抽取公共进程/档案校验避免与 Forge 重复 |
 | Mod 管理 | 首页列出 `versions/<id>/mods` 顶层 `.jar`/`.jar.disabled`；启用/禁用互换后缀；删除行内二次确认；打开目录按需创建；后端拒绝路径越界/链接 mods 目录/目标冲突，游戏运行中 UI 拒绝 | 不读取或改写 mod 内容，仅重命名/删除单个文件；避免跟随链接或越界；禁用可逆、删除需确认；只做本地文件管理，元数据、依赖与下载另行设计 |
 | 启动选项 | 设置页全局保存窗口/GC/额外 JVM 参数；Core 校验 → `LaunchRequest` → Backend `GameLaunchOptionMapper` → ProjBobcat `GameArguments`（Resolution/GC/AdditionalJvmArguments） | 保持 Core 不依赖 ProjBobcat；映射独立可单测；运行时日志只记录摘要不打印参数内容；额外参数按空格拆分并限制危险项；默认 G1/0×0/空参数保持既有行为 |
+| 按版本启动设置 | 独立文件 `version-launch-options.json`（`versions` 映射，大小写不敏感），整组覆盖内存/窗口/GC/额外 JVM 参数；Java/下载源/隔离/玩家名仍为全局；删除版本时清理条目；「恢复全局」删除条目 | 不把每版本数据塞进 `settings.json`，避免污染全局设置与旧字段迁移；整组覆盖语义简单且校验复用 `LauncherRules`；与 `.minecraft` 目录解耦，版本删除后不残留过期条目；跨版本语义（Java/隔离）保留全局 |
 | Java 运行时下载 | 使用 Mojang 官方 runtime manifest，按主版本映射组件；逐文件下载 + SHA1 + 清单 SHA1 + 路径越界防护；写入数据目录 `java/<component>`，探测验证后返回路径并由发现流程优先扫描；不修改系统 Java | 不依赖第三方 JDK 下载源（本机到 GitHub Releases 不通，Mojang 官方清单与下载可用）；官方运行时与游戏版本要求匹配；用户显式触发、不自动覆盖系统 Java；逐文件校验与路径防护可离线单测 |
 | 其它加载器（计划） | OptiFine 单独适配；LiteLoader 与旧版 Forge 后续评估 | 不兼容的元数据与安装流程分开处理；NeoForge 已用官方安装器 + ForgeCDN 预取实现（见上） |

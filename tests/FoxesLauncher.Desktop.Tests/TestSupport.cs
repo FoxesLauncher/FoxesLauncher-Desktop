@@ -62,6 +62,64 @@ internal sealed class FakeSettingsService : ISettingsService
     }
 }
 
+internal sealed class FakeVersionLaunchOptionsService : IVersionLaunchOptionsService
+{
+    public Dictionary<string, VersionLaunchOptions> Overrides { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Exception? LoadException { get; set; }
+
+    public Exception? SaveException { get; set; }
+
+    public Exception? DeleteException { get; set; }
+
+    public int LoadCount { get; private set; }
+
+    public int SaveCount { get; private set; }
+
+    public int DeleteCount { get; private set; }
+
+    public string? LastSavedVersionId { get; private set; }
+
+    public VersionLaunchOptions? LastSavedOptions { get; private set; }
+
+    public List<string> DeletedVersionIds { get; } = [];
+
+    public Task<IReadOnlyDictionary<string, VersionLaunchOptions>> LoadAsync(CancellationToken cancellationToken = default)
+    {
+        LoadCount++;
+        if (LoadException is not null)
+            throw LoadException;
+
+        return Task.FromResult<IReadOnlyDictionary<string, VersionLaunchOptions>>(
+            new Dictionary<string, VersionLaunchOptions>(Overrides, StringComparer.OrdinalIgnoreCase));
+    }
+
+    public Task SaveAsync(string versionId, VersionLaunchOptions options, CancellationToken cancellationToken = default)
+    {
+        var errors = VersionLaunchOptionsValidator.Validate(options);
+        if (errors.Count > 0)
+            throw new SettingsValidationException(errors);
+        if (SaveException is not null)
+            throw SaveException;
+
+        SaveCount++;
+        LastSavedVersionId = versionId;
+        LastSavedOptions = options;
+        Overrides[versionId] = options;
+        return Task.CompletedTask;
+    }
+
+    public Task<bool> DeleteAsync(string versionId, CancellationToken cancellationToken = default)
+    {
+        DeleteCount++;
+        DeletedVersionIds.Add(versionId);
+        if (DeleteException is not null)
+            throw DeleteException;
+
+        return Task.FromResult(Overrides.Remove(versionId));
+    }
+}
+
 internal sealed class FakeGameLauncher : IGameLauncher
 {
     public List<GameVersion> Versions { get; set; } = [];

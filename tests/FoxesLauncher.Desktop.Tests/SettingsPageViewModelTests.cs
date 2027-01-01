@@ -258,6 +258,8 @@ public sealed class SettingsPageViewModelTests
         };
 
         await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+        // 给 Progress<T> 投递的迟到回调留出运行机会：最终状态必须仍是失败/0%。
+        await Task.Delay(100);
 
         Assert.Equal([17], context.JavaInstall.RequestedMajors);
         Assert.Equal(originalPath, context.ViewModel.JavaExecutablePath);
@@ -272,6 +274,34 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal("下载并安装 Java", context.ViewModel.JavaDownloadButtonText);
         Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
         Assert.Equal(0, context.Settings.SaveCount);
+    }
+
+    [Fact]
+    public async Task DownloadJavaCommand_WhenLateProgressArrivesAfterCompletion_DoesNotOverwriteTerminalState()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        IProgress<JavaInstallProgress>? captured = null;
+        context.JavaInstall.Handler = (_, progress) =>
+        {
+            captured = progress;
+            progress?.Report(new JavaInstallProgress(0.2, "正在下载 Java 17 运行时…"));
+            return Task.FromResult(JavaInstallResult.Failure("下载 Java 运行时失败：连接超时"));
+        };
+
+        await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+        await Task.Delay(100);
+        // 完成后再报告一次进度（模拟排队中的回调），也必须被忽略。
+        captured?.Report(new JavaInstallProgress(0.8, "迟到的进度"));
+        await Task.Delay(100);
+
+        Assert.False(context.ViewModel.IsDownloadingJava);
+        Assert.False(context.ViewModel.ShowJavaDownloadProgress);
+        Assert.Equal(0, context.ViewModel.JavaDownloadProgressPercent);
+        Assert.True(context.ViewModel.HasJavaDownloadStatus);
+        Assert.True(context.ViewModel.JavaDownloadStatusIsError);
+        Assert.Contains("下载 Java 失败", context.ViewModel.JavaDownloadStatusMessage, StringComparison.Ordinal);
+        Assert.Contains("连接超时", context.ViewModel.JavaDownloadStatusMessage, StringComparison.Ordinal);
     }
 
     [Fact]
