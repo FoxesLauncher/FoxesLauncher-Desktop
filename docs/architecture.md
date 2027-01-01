@@ -38,15 +38,13 @@ FoxesLauncher Desktop 是一个全新的 Minecraft 启动器，不基于 PCL2 �
 
 ## 3. 组合根与启动顺序
 
-1. `Program.Main` 调用 `AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace().StartWithClassicDesktopLifetime(args)`。
-2. `App.OnFrameworkInitializationCompleted` 在桌面生命周期中调用 `AppHost.Create(args)`。
-3. `AppHost`：
-   - 调用 `AppPaths.Create()`（支持 `FOXESLAUNCHER_HOME` 覆盖），创建日志目录；
-   - 配置 Serilog：Debug + 按天滚动文件，默认 `Information`，`Microsoft` 类别降为 `Warning`；
-   - 用 `Host.CreateApplicationBuilder` 建立组合根，注册 `IAppPaths`、`AddHttpClient()`（为后续下载服务预留 `IHttpClientFactory`）、`AddPlatformServices()`、`AddProjBobcatBackend()`、`JsonSettingsService` 与 `AddDesktopServices()`；
-   - `host.Start()` 后返回 `IHost`。
+1. `Program.Main` 先解析 `AppPaths`（支持 `FOXESLAUNCHER_HOME` 覆盖），通过 `AppLogging.Create` 在 Avalonia 初始化之前建立 Serilog 文件/Debug 日志，然后写入第一条启动日志，再调用 `AppBuilder.Configure<App>().UsePlatformDetect().WithInterFont().LogToTrace().StartWithClassicDesktopLifetime(args)`。
+2. 如果启动过程中任何环节抛出异常（包括 Avalonia 初始化、组合根、窗口创建），`Program.Main` 会写入 `Log.Fatal`、`Console.Error` 与兜底文件 `startup-errors.log`，并在 Windows 交互会话中显示“FoxesLauncher 启动失败”对话框（`--no-error-dialog` 可跳过），最后返回退出码 1。`startup-errors.log` 优先写到应用日志目录，失败时回退 `%LOCALAPPDATA%\FoxesLauncher\logs` 或系统临时目录。
+3. `App.OnFrameworkInitializationCompleted` 在桌面生命周期中调用 `AppHost.Create(args)`。`AppHost` 复用已配置的 `Log.Logger`，用 `Host.CreateApplicationBuilder` 建立组合根，注册 `IAppPaths`、`AddHttpClient()`（为后续下载服务预留 `IHttpClientFactory`）、`AddPlatformServices()`、`AddProjBobcatBackend()`、`JsonSettingsService` 与 `AddDesktopServices()`，`host.Start()` 后返回 `IHost`。
 4. `App` 从容器解析 `MainWindowViewModel` 并设置到 `MainWindow`；`OnOpened` 等待 `MainWindowViewModel.InitializeAsync()`，触发当前页面的首次数据加载。
 5. 退出时 `App.OnDesktopExit` 停止并释放 Host、刷新 Serilog。
+
+**为什么把日志提前到 `Program.Main`？** 早期版本只有在 `AppHost` 才配置 Serilog；如果失败发生在 Avalonia 初始化或窗口创建之前，`Program` 的 catch 调用 `Log.Fatal` 时仍是无输出 Logger，`dotnet run` 会静默返回，用户既看不到窗口也找不到日志。现在无论失败发生在哪个阶段，都会留下日志与可见错误。`AppLogging`、`Program.ReportFatalStartupError` 与错误对话框只在启动失败路径使用，不影响正常启动。
 
 **为什么页面数据在 `OnOpened` 之后加载？** 页面 ViewModel 的构造不应触发 I/O 或 Java 探测；这样设计器、单元测试与真实启动都更可控，也避免在 Avalonia 同步上下文尚未就绪时启动异步回调。
 
@@ -212,6 +210,7 @@ ProjBobcat 2.1.2 的 `DefaultLauncherAccountParser` 构造函数会初始化 `La
 
 | 场景 | 线程 | 说明 |
 | --- | --- | --- |
+| 启动入口 / 日志初始化 | UI 线程（Avalonia 启动前） | `Program.Main` 建立日志；失败时显示对话框并返回 1 |
 | 页面首次加载 / 刷新 | UI 线程发起，I/O 由 `Task.Run` 或异步 API 完成 | Java 探测与版本扫描并行；恢复后回到 UI 上下文更新属性 |
 | 版本扫描 | 线程池 | ProjBobcat 同步遍历、解析与档案写入；入口只做轻量的路径规范化与存在性检查 |
 | Java 发现 / 探测 | 线程池（`DiscoverAsync`/`ProbeAsync` 内部用 `Task.Run` 包裹；每个 JVM 一个进程，串行） | 8 秒超时，取消令牌可中止；调用方线程不执行候选枚举、`File.Exists` 或进程启动 |

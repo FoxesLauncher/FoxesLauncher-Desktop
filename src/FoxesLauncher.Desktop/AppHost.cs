@@ -17,25 +17,9 @@ internal static class AppHost
 {
     public static IHost Create(string[] args)
     {
+        // 日志已在 Program.Main 中、Avalonia 初始化之前配置，这里复用同一个 Logger。
         var paths = AppPaths.Create();
-        Directory.CreateDirectory(paths.LogsDirectory);
-
-        Log.Logger = new LoggerConfiguration()
-            .MinimumLevel.Information()
-            .MinimumLevel.Override("Microsoft", Serilog.Events.LogEventLevel.Warning)
-            .Enrich.FromLogContext()
-            .WriteTo.Debug()
-            .WriteTo.File(
-                Path.Combine(paths.LogsDirectory, "foxeslauncher-.log"),
-                rollingInterval: RollingInterval.Day,
-                retainedFileCountLimit: 14,
-                rollOnFileSizeLimit: true,
-                fileSizeLimitBytes: 10 * 1024 * 1024,
-                shared: true,
-                outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff} [{Level:u3}] {SourceContext}: {Message:lj}{NewLine}{Exception}")
-            .CreateLogger();
-
-        Log.Information("FoxesLauncher {Version} 启动，配置目录：{ConfigDirectory}", AppInfo.Version, paths.ConfigDirectory);
+        Log.Information("应用宿主开始初始化，配置目录：{ConfigDirectory}", paths.ConfigDirectory);
 
         var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings
         {

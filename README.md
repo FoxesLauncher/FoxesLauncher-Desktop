@@ -92,6 +92,17 @@ dotnet run --project src/FoxesLauncher.Desktop
 2. 默认使用自动 Java 选择：启动器会扫描本机 Java，并按版本 JSON 中的 `javaVersion.majorVersion` 选择最合适的运行时。也可以在「设置」中填写 `java.exe` / `java` 的绝对路径。
 3. 首页选择版本后点击「启动游戏」。当前仅支持**离线模式**，玩家名在「设置」中修改（3–16 位字母、数字或下划线）。
 
+> 如果默认的 `%APPDATA%\.minecraft` 不存在或其中没有已安装版本，界面仍会正常打开，但会显示“暂无可用版本”，启动按钮不可用。此时请到「设置」把游戏目录改为已有 `.minecraft` 的位置，再回首页点击刷新。
+
+### 运行后没有看到窗口？
+
+正常情况下，`dotnet run` 会一直占用当前终端，直到关闭启动器窗口。如果命令立刻回到提示符，说明应用没有正常启动（或进程被环境提前终止）。
+
+- 查看启动日志：`%LOCALAPPDATA%\FoxesLauncher\logs\startup-errors.log` 与同目录下的 `foxeslauncher-*.log`。
+- 直接在终端运行已生成的可执行文件，排除 `dotnet run`/终端环境的影响：`src\FoxesLauncher.Desktop\bin\Debug\net10.0\FoxesLauncher.exe`。
+- Windows 上启动早期失败现在会弹出“FoxesLauncher 启动失败”对话框并显示日志路径；自动化脚本可加 `--no-error-dialog` 让错误只输出到终端与日志。
+- 如果连日志目录都没有产生，说明命令没有实际执行到应用入口（例如终端环境、进程被拦截或命令被中断）；请换一个普通 PowerShell 窗口重试，并反馈终端输出与上述日志。
+
 ### 测试与构建
 
 ```powershell
