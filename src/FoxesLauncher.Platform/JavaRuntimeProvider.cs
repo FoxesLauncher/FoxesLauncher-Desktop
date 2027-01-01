@@ -122,6 +122,10 @@ public sealed class JavaRuntimeProvider : IJavaRuntimeProvider
     {
         var executableName = OperatingSystem.IsWindows() ? "java.exe" : "java";
 
+        // 启动器自己下载到数据目录的 Java 排在前面，避免被系统里大量候选挤出 MaxCandidates 上限。
+        foreach (var path in EnumerateManagedCandidates(_paths.DataDirectory, executableName))
+            yield return path;
+
         foreach (var path in FromEnvironment(executableName))
             yield return path;
 
@@ -130,6 +134,30 @@ public sealed class JavaRuntimeProvider : IJavaRuntimeProvider
 
         foreach (var path in FromMinecraftRuntime(_paths.DefaultGameDirectory, executableName))
             yield return path;
+    }
+
+    /// <summary>
+    /// 启动器数据目录下安装的 Java 运行时候选。布局为 &lt;data&gt;/java/&lt;component&gt;/bin/&lt;exe&gt;（另兼容 macOS 的 Contents/Home）。
+    /// 安装过程中的 .staging-* 临时目录会被忽略。
+    /// </summary>
+    internal static IEnumerable<string> EnumerateManagedCandidates(string dataDirectory, string executableName)
+    {
+        if (string.IsNullOrWhiteSpace(dataDirectory))
+            yield break;
+
+        var javaRoot = Path.Combine(dataDirectory, LauncherRules.ManagedJavaDirectoryName);
+        if (!Directory.Exists(javaRoot))
+            yield break;
+
+        foreach (var directory in SafeEnumerateDirectories(javaRoot))
+        {
+            var name = Path.GetFileName(directory);
+            if (name.StartsWith('.'))
+                continue;
+
+            yield return Path.Combine(directory, "bin", executableName);
+            yield return Path.Combine(directory, "Contents", "Home", "bin", executableName);
+        }
     }
 
     private static IEnumerable<string> FromEnvironment(string executableName)

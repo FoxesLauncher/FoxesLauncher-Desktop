@@ -12,6 +12,12 @@ public static partial class LauncherRules
     public const int DefaultMinMemoryMb = 512;
     public const int DefaultMaxMemoryMb = 4096;
     public const string DefaultPlayerName = "Foxes";
+    public const string ManagedJavaDirectoryName = "java";
+
+    /// <summary>可自动下载的 Minecraft 官方 Java 运行时主版本。</summary>
+    public static IReadOnlyList<int> SupportedJavaDownloadMajors { get; } = [8, 17, 21, 25];
+
+    public static bool IsSupportedJavaDownloadMajor(int majorVersion) => majorVersion is 8 or 17 or 21 or 25;
     public const int MinWindowWidth = 640;
     public const int MaxWindowWidth = 7680;
     public const int MinWindowHeight = 360;

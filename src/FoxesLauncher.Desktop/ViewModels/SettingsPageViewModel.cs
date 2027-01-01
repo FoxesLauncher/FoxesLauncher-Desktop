@@ -2,6 +2,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using FoxesLauncher.Core.Abstractions;
 using FoxesLauncher.Core.Models;
+using FoxesLauncher.Core.Security;
 using FoxesLauncher.Core.Settings;
 using FoxesLauncher.Desktop.Services;
 using Microsoft.Extensions.Logging;
@@ -9,26 +10,30 @@ using Microsoft.Extensions.Logging;
 namespace FoxesLauncher.Desktop.ViewModels;
 
 /// <summary>
-/// “设置”页：编辑并校验游戏目录、Java、离线玩家名、内存、版本隔离、下载源与启动选项（窗口分辨率、GC、额外 JVM 参数）。
+/// “设置”页：编辑并校验游戏目录、Java、离线玩家名、内存、版本隔离、下载源与启动选项（窗口分辨率、GC、额外 JVM 参数）；可下载 Minecraft 官方 Java 运行时。
 /// 只有点击“保存设置”才会持久化；切换页面会丢弃未保存的修改。
 /// </summary>
 public sealed partial class SettingsPageViewModel : PageViewModelBase
 {
     private readonly ISettingsService _settingsService;
     private readonly IJavaRuntimeProvider _javaRuntimeProvider;
+    private readonly IJavaInstallService _javaInstallService;
     private readonly IAppPaths _appPaths;
     private readonly ILogger<SettingsPageViewModel> _logger;
     private bool _isSaving;
+    private int _javaDownloadSession;
 
     public SettingsPageViewModel(
         ISettingsService settingsService,
         IJavaRuntimeProvider javaRuntimeProvider,
+        IJavaInstallService javaInstallService,
         IAppPaths appPaths,
         ILogger<SettingsPageViewModel> logger)
         : base(PageKeys.Settings)
     {
         _settingsService = settingsService;
         _javaRuntimeProvider = javaRuntimeProvider;
+        _javaInstallService = javaInstallService;
         _appPaths = appPaths;
         _logger = logger;
         SettingsFilePath = _appPaths.SettingsFilePath;
@@ -87,6 +92,27 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
                 "不额外传递 GC 参数，交给 JVM 默认策略（Java 21 默认通常是 G1）。")
         ];
         SelectedGcMode = GcModeOptions[0];
+
+        JavaDownloadOptions =
+        [
+            new(
+                21,
+                "Java 21（推荐）",
+                "Minecraft 1.21.x 等现代版本需要；使用 Minecraft 官方运行时 java-runtime-delta。"),
+            new(
+                17,
+                "Java 17",
+                "适用于 Minecraft 1.18–1.20.x 等版本；使用 Minecraft 官方运行时 java-runtime-gamma。"),
+            new(
+                8,
+                "Java 8",
+                "适用于旧版 Minecraft；使用 Minecraft 官方运行时 jre-legacy。"),
+            new(
+                25,
+                "Java 25",
+                "适用于要求 Java 25 的更新版本（java-runtime-epsilon）；较旧系统可能无法运行。")
+        ];
+        SelectedJavaDownloadOption = JavaDownloadOptions[0];
     }
 
     [ObservableProperty]
@@ -121,6 +147,36 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
     [ObservableProperty]
     public partial string AdditionalJvmArguments { get; set; } = string.Empty;
 
+    public IReadOnlyList<JavaDownloadOption> JavaDownloadOptions { get; }
+
+    [ObservableProperty]
+    public partial JavaDownloadOption SelectedJavaDownloadOption { get; set; } = null!;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(DownloadJavaCommand))]
+    [NotifyPropertyChangedFor(nameof(JavaDownloadButtonText))]
+    public partial bool IsDownloadingJava { get; set; }
+
+    [ObservableProperty]
+    public partial double JavaDownloadProgressPercent { get; set; }
+
+    [ObservableProperty]
+    public partial bool ShowJavaDownloadProgress { get; set; }
+
+    [ObservableProperty]
+    public partial string JavaDownloadStatusMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasJavaDownloadStatus { get; set; }
+
+    [ObservableProperty]
+    public partial bool JavaDownloadStatusIsError { get; set; }
+
+    [ObservableProperty]
+    public partial bool JavaDownloadStatusIsSuccess { get; set; }
+
+    public string JavaDownloadButtonText => IsDownloadingJava ? "正在下载…" : "下载并安装 Java";
+
     public IReadOnlyList<VersionIsolationOption> VersionIsolationOptions { get; }
 
     [ObservableProperty]
@@ -134,6 +190,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReloadCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadJavaCommand))]
     public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
@@ -167,6 +224,79 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
     private async Task RefreshJavaAsync()
     {
         await DetectJavaAsync();
+    }
+
+    private bool CanDownloadJava() => !IsDownloadingJava && !IsLoading;
+
+    [RelayCommand(CanExecute = nameof(CanDownloadJava))]
+    private async Task DownloadJavaAsync()
+    {
+        if (IsDownloadingJava || IsLoading)
+            return;
+
+        var option = SelectedJavaDownloadOption;
+        IsDownloadingJava = true;
+        ShowJavaDownloadProgress = true;
+        JavaDownloadProgressPercent = 0;
+        HasJavaDownloadStatus = true;
+        JavaDownloadStatusIsError = false;
+        JavaDownloadStatusIsSuccess = false;
+        JavaDownloadStatusMessage = $"正在准备下载 Java {option.Major} 官方运行时…";
+
+        var session = ++_javaDownloadSession;
+        var progress = new Progress<JavaInstallProgress>(entry =>
+        {
+            if (!IsDownloadingJava || session != _javaDownloadSession)
+                return;
+
+            JavaDownloadProgressPercent = Math.Clamp(entry.Fraction * 100, 0, 100);
+            JavaDownloadStatusMessage = entry.Message;
+            HasJavaDownloadStatus = true;
+            JavaDownloadStatusIsError = false;
+            JavaDownloadStatusIsSuccess = false;
+        });
+
+        try
+        {
+            var result = await _javaInstallService.InstallAsync(option.Major, progress);
+            if (!result.Succeeded)
+            {
+                JavaDownloadProgressPercent = 0;
+                SetJavaDownloadStatus("下载 Java 失败：" + (result.ErrorMessage ?? "未知错误。"), isError: true);
+                _logger.LogWarning(
+                    "下载 Java {Major} 失败：{ErrorMessage}",
+                    option.Major,
+                    SensitiveDataRedactor.RedactAndTruncate(result.ErrorMessage ?? string.Empty, 300));
+                return;
+            }
+
+            JavaDownloadProgressPercent = 100;
+            JavaExecutablePath = result.ExecutablePath ?? JavaExecutablePath;
+            await DetectJavaAsync();
+            SetJavaDownloadStatus(
+                $"已下载并安装 Java {result.MajorVersion}（{result.DisplayName}）：{result.ExecutablePath}。已填入上方 Java 路径，请点击「保存设置」后生效。",
+                isError: false);
+            _logger.LogInformation(
+                "已下载 Minecraft 官方 Java {Major} 运行时：{Path}",
+                result.MajorVersion,
+                result.ExecutablePath);
+        }
+        catch (OperationCanceledException)
+        {
+            JavaDownloadProgressPercent = 0;
+            SetJavaDownloadStatus("Java 下载已取消。", isError: true);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "下载 Java 时出现未处理的异常");
+            JavaDownloadProgressPercent = 0;
+            SetJavaDownloadStatus("下载 Java 时出错：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300), isError: true);
+        }
+        finally
+        {
+            IsDownloadingJava = false;
+            ShowJavaDownloadProgress = false;
+        }
     }
 
     private bool CanSave() => !IsLoading && !_isSaving;
@@ -335,6 +465,14 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
             return int.MaxValue;
 
         return (int)decimal.Round(value);
+    }
+
+    private void SetJavaDownloadStatus(string message, bool isError)
+    {
+        JavaDownloadStatusMessage = SensitiveDataRedactor.RedactAndTruncate(message, 700);
+        HasJavaDownloadStatus = true;
+        JavaDownloadStatusIsError = isError;
+        JavaDownloadStatusIsSuccess = !isError;
     }
 
     private void SetSaveStatus(string message, bool isError)

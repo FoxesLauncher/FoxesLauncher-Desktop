@@ -16,6 +16,7 @@ public static class BackendServiceCollectionExtensions
         services.AddSingleton<IGameInstallService, GameInstallService>();
         services.AddSingleton<FabricLoaderInstallService>();
         services.AddSingleton<QuiltLoaderInstallService>();
+        services.AddSingleton<IJavaInstallService, MojangJavaRuntimeInstallService>();
         services.AddSingleton<IForgeInstallerRunner, ProcessForgeInstallerRunner>();
         services.AddSingleton<ForgeLoaderInstallService>();
         services.AddSingleton<ILoaderInstallService, CompositeLoaderInstallService>();

@@ -181,6 +181,100 @@ public sealed class SettingsPageViewModelTests
     }
 
     [Fact]
+    public async Task JavaDownloadOptions_DefaultToJava21AndExposeDescriptions()
+    {
+        using var context = new SettingsContext();
+
+        Assert.Equal(4, context.ViewModel.JavaDownloadOptions.Count);
+        Assert.Equal([21, 17, 8, 25], context.ViewModel.JavaDownloadOptions.Select(option => option.Major));
+        Assert.Equal(21, context.ViewModel.SelectedJavaDownloadOption.Major);
+        Assert.All(context.ViewModel.JavaDownloadOptions, option =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(option.Label));
+            Assert.False(string.IsNullOrWhiteSpace(option.Description));
+            Assert.Equal(option.Label, option.ToString());
+        });
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.Equal(21, context.ViewModel.SelectedJavaDownloadOption.Major);
+        Assert.Equal("下载并安装 Java", context.ViewModel.JavaDownloadButtonText);
+        Assert.Equal(0, context.Settings.SaveCount);
+    }
+
+    [Fact]
+    public async Task DownloadJavaCommand_WhenSucceeds_FillsPathRefreshesDiscoveryAndCanBeSaved()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        var downloaded = Path.Combine(
+            context.Temp.Path,
+            "data",
+            "java",
+            "java-runtime-delta",
+            "bin",
+            OperatingSystem.IsWindows() ? "java.exe" : "java");
+        Directory.CreateDirectory(Path.GetDirectoryName(downloaded)!);
+        await File.WriteAllTextAsync(downloaded, "stub");
+        context.JavaInstall.Handler = (major, progress) =>
+        {
+            progress?.Report(new JavaInstallProgress(0.4, "正在下载 Java 21 运行时…"));
+            return Task.FromResult(JavaInstallResult.Success(downloaded, 21, "Eclipse Adoptium 21.0.13.1 (x64)", 1024, 3));
+        };
+        context.Java.Runtimes.Insert(0, TestData.Java(21));
+
+        await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+
+        Assert.Equal([21], context.JavaInstall.RequestedMajors);
+        Assert.Equal(downloaded, context.ViewModel.JavaExecutablePath);
+        Assert.False(context.ViewModel.IsDownloadingJava);
+        Assert.False(context.ViewModel.ShowJavaDownloadProgress);
+        Assert.Equal(100, context.ViewModel.JavaDownloadProgressPercent);
+        Assert.True(context.ViewModel.HasJavaDownloadStatus);
+        Assert.True(context.ViewModel.JavaDownloadStatusIsSuccess);
+        Assert.False(context.ViewModel.JavaDownloadStatusIsError);
+        Assert.Contains("已下载并安装 Java 21", context.ViewModel.JavaDownloadStatusMessage, StringComparison.Ordinal);
+        Assert.Contains("保存设置", context.ViewModel.JavaDownloadStatusMessage, StringComparison.Ordinal);
+        Assert.Contains("已检测到 3 个 Java 运行时", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
+        Assert.Equal("下载并安装 Java", context.ViewModel.JavaDownloadButtonText);
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+
+        // 下载只填入路径，仍需要用户点击保存才会持久化。
+        Assert.Equal(0, context.Settings.SaveCount);
+        await context.ViewModel.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(1, context.Settings.SaveCount);
+        Assert.Equal(downloaded, context.Settings.LastSaved!.JavaExecutablePath);
+    }
+
+    [Fact]
+    public async Task DownloadJavaCommand_WhenFails_ShowsErrorAndKeepsJavaPath()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        var originalPath = context.ViewModel.JavaExecutablePath;
+        context.ViewModel.SelectedJavaDownloadOption = context.ViewModel.JavaDownloadOptions.Single(option => option.Major == 17);
+        context.JavaInstall.Handler = (major, progress) =>
+        {
+            progress?.Report(new JavaInstallProgress(0.2, "正在下载 Java 17 运行时…"));
+            return Task.FromResult(JavaInstallResult.Failure("下载 Java 运行时失败：连接超时"));
+        };
+
+        await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+
+        Assert.Equal([17], context.JavaInstall.RequestedMajors);
+        Assert.Equal(originalPath, context.ViewModel.JavaExecutablePath);
+        Assert.False(context.ViewModel.IsDownloadingJava);
+        Assert.False(context.ViewModel.ShowJavaDownloadProgress);
+        Assert.Equal(0, context.ViewModel.JavaDownloadProgressPercent);
+        Assert.True(context.ViewModel.HasJavaDownloadStatus);
+        Assert.True(context.ViewModel.JavaDownloadStatusIsError);
+        Assert.False(context.ViewModel.JavaDownloadStatusIsSuccess);
+        Assert.Contains("下载 Java 失败", context.ViewModel.JavaDownloadStatusMessage, StringComparison.Ordinal);
+        Assert.Contains("连接超时", context.ViewModel.JavaDownloadStatusMessage, StringComparison.Ordinal);
+        Assert.Equal("下载并安装 Java", context.ViewModel.JavaDownloadButtonText);
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+        Assert.Equal(0, context.Settings.SaveCount);
+    }
+
+    [Fact]
     public void GcModeOptions_DefaultToG1AndExposeDescriptions()
     {
         using var context = new SettingsContext();
@@ -260,6 +354,7 @@ public sealed class SettingsPageViewModelTests
             ViewModel = new SettingsPageViewModel(
                 Settings,
                 Java,
+                JavaInstall,
                 Paths,
                 NullLogger<SettingsPageViewModel>.Instance);
         }
@@ -273,6 +368,8 @@ public sealed class SettingsPageViewModelTests
         public FakeSettingsService Settings { get; }
 
         public FakeJavaRuntimeProvider Java { get; } = new();
+
+        public FakeJavaInstallService JavaInstall { get; } = new();
 
         public SettingsPageViewModel ViewModel { get; }
 

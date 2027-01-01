@@ -283,6 +283,29 @@ internal sealed class FakeLoaderInstallService : ILoaderInstallService
 }
 
 
+internal sealed class FakeJavaInstallService : IJavaInstallService
+{
+    public List<int> RequestedMajors { get; } = [];
+
+    public Func<int, IProgress<JavaInstallProgress>?, Task<JavaInstallResult>>? Handler { get; set; }
+
+    public Task<JavaInstallResult> InstallAsync(
+        int requiredMajorVersion,
+        IProgress<JavaInstallProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        RequestedMajors.Add(requiredMajorVersion);
+        return Handler is null
+            ? Task.FromResult(JavaInstallResult.Success(
+                Path.Combine(Path.GetTempPath(), "foxes-downloaded-java", "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"),
+                requiredMajorVersion,
+                "Eclipse Adoptium " + requiredMajorVersion,
+                1024,
+                3))
+            : Handler(requiredMajorVersion, progress);
+    }
+}
+
 internal sealed class FakeGameInstanceService : IGameInstanceService
 {
     public int ModCount { get; set; }

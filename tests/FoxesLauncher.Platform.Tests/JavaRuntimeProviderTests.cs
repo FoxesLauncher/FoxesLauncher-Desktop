@@ -28,6 +28,36 @@ public sealed class JavaRuntimeProviderTests
     }
 
     [Fact]
+    public void EnumerateManagedCandidates_FindsInstalledRuntimesAndSkipsStaging()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "foxes-launcher-tests", Guid.NewGuid().ToString("N"));
+        var javaRoot = Path.Combine(root, "java");
+        var executableName = OperatingSystem.IsWindows() ? "java.exe" : "java";
+        var installed = Path.Combine(javaRoot, "java-runtime-delta", "bin", executableName);
+        var macLayout = Path.Combine(javaRoot, "mac-jre", "Contents", "Home", "bin", executableName);
+        var staging = Path.Combine(javaRoot, ".staging-abc", "bin", executableName);
+        Directory.CreateDirectory(Path.GetDirectoryName(installed)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(macLayout)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(staging)!);
+        File.WriteAllText(installed, "stub");
+        File.WriteAllText(macLayout, "stub");
+        File.WriteAllText(staging, "stub");
+        try
+        {
+            var candidates = JavaRuntimeProvider.EnumerateManagedCandidates(root, executableName).ToList();
+
+            Assert.Contains(installed, candidates);
+            Assert.Contains(macLayout, candidates);
+            Assert.DoesNotContain(staging, candidates);
+            Assert.Empty(JavaRuntimeProvider.EnumerateManagedCandidates(Path.Combine(root, "missing"), executableName));
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task DiscoverAsync_ReturnsReadOnlyListEvenWhenNoJavaIsInstalled()
     {
         // 在隔离目录下运行不保证能找到 Java；这里只验证发现流程不抛异常且结果可枚举。

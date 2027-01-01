@@ -13,7 +13,7 @@
         <TextBlock Classes="eyebrow" Text="PREFERENCES" />
         <TextBlock Classes="page-title" Text="设置" />
         <TextBlock Classes="page-subtitle" MaxWidth="620"
-                   Text="调整游戏目录、Java、离线玩家名、版本隔离、下载源、内存与启动选项（窗口大小、GC、额外 JVM 参数）。保存后，返回首页、版本页或安装页时会按新设置重新检测。" />
+                   Text="调整游戏目录、Java、离线玩家名、版本隔离、下载源、内存与启动选项（窗口大小、GC、额外 JVM 参数）；缺少 Java 时可在 Java 区域下载 Minecraft 官方运行时。保存后，返回首页、版本页或安装页时会按新设置重新检测。" />
       </StackPanel>
 
       <!-- 可编辑设置 -->
@@ -61,6 +61,49 @@
                 <TextBlock Grid.Column="1" Text="{Binding JavaDiscoveryDetail}" FontSize="11.5" LineHeight="18"
                            Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
               </Grid>
+            </Border>
+
+            <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1" CornerRadius="12" Padding="12,10">
+              <StackPanel Spacing="8">
+                <StackPanel Spacing="2">
+                  <TextBlock Classes="field-label" Text="没有合适的 Java？下载 Minecraft 官方运行时" />
+                  <TextBlock Classes="helper" TextWrapping="Wrap"
+                             Text="按主版本下载 Mojang 官方 Java 运行时（例如 1.21.x 使用 java-runtime-delta）到启动器数据目录，逐文件校验 SHA1；不会改动系统已安装的 Java。" />
+                </StackPanel>
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                  <ComboBox ItemsSource="{Binding JavaDownloadOptions}"
+                            SelectedItem="{Binding SelectedJavaDownloadOption, Mode=TwoWay}"
+                            HorizontalAlignment="Stretch">
+                    <ComboBox.ItemTemplate>
+                      <DataTemplate x:DataType="vm:JavaDownloadOption">
+                        <TextBlock Text="{Binding Label}" FontSize="13.5" Foreground="{DynamicResource InkBrush}" />
+                      </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                  </ComboBox>
+                  <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
+                          Command="{Binding DownloadJavaCommand}" Padding="12,8" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <Path Data="{StaticResource IconDownload}" Width="13" Height="13" Stretch="Uniform"
+                            Stroke="{DynamicResource InkSecondaryBrush}" StrokeThickness="1.9"
+                            StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding JavaDownloadButtonText}" FontSize="12.5" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                </Grid>
+                <TextBlock Text="{Binding SelectedJavaDownloadOption.Description}" Classes="helper" TextWrapping="Wrap" />
+                <ProgressBar Value="{Binding JavaDownloadProgressPercent}" Maximum="100" Height="5"
+                             IsVisible="{Binding ShowJavaDownloadProgress}"
+                             Foreground="{DynamicResource AccentBrush}" />
+                <TextBlock Classes="save-status"
+                           Classes.error="{Binding JavaDownloadStatusIsError}"
+                           Classes.success="{Binding JavaDownloadStatusIsSuccess}"
+                           Text="{Binding JavaDownloadStatusMessage}"
+                           IsVisible="{Binding HasJavaDownloadStatus}" />
+                <TextBlock Classes="helper" TextWrapping="Wrap"
+                           Text="下载约 100 MB（因平台而异），需要访问 launchermeta.mojang.com 与 piston-data.mojang.com；安装完成后会自动探测并填入 Java 路径，点击「保存设置」后生效。" />
+              </StackPanel>
             </Border>
           </StackPanel>
 
@@ -226,7 +269,7 @@
                          Foreground="{DynamicResource InkBrush}" />
               <TextBlock FontSize="12.5" LineHeight="19" Foreground="{DynamicResource InkSecondaryBrush}"
                          TextWrapping="Wrap"
-                         Text="跨平台 Minecraft 启动器。已接入 ProjBobcat，可读取本地版本、自动隔离实例、离线启动，安装原版、Fabric、Quilt 与 Forge 并补全资源，支持内存、窗口分辨率、GC 与额外 JVM 参数；正版登录、其它加载器、整合包与联机等功能仍在规划中。" />
+                         Text="跨平台 Minecraft 启动器。已接入 ProjBobcat，可读取本地版本、自动隔离实例、离线启动，安装原版、Fabric、Quilt 与 Forge 并补全资源，支持下载 Minecraft 官方 Java 运行时、内存、窗口分辨率、GC 与额外 JVM 参数；正版登录、其它加载器、整合包与联机等功能仍在规划中。" />
             </StackPanel>
           </Grid>
 

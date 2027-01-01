@@ -109,15 +109,16 @@ gameDirectory
 
 候选来源：
 
-1. `JAVA_HOME`、`JDK_HOME` 下的 `bin/java[.exe]`；
-2. `PATH` 中的 `java[.exe]`；
-3. 各平台常见位置：
+1. 启动器数据目录下的 `java/<component>/bin/java[.exe]`（由「下载并安装 Java」安装；也兼容 `Contents/Home/bin` 布局，忽略 `.staging-*` 临时目录）；
+2. `JAVA_HOME`、`JDK_HOME` 下的 `bin/java[.exe]`；
+3. `PATH` 中的 `java[.exe]`；
+4. 各平台常见位置：
    - Windows：`Program Files` / `Program Files (x86)` / `LocalAppData` 下的 Java、Eclipse Adoptium、Microsoft、Zulu、BellSoft、Amazon Corretto、Azul、OpenJDK、JetBrains、Android Studio JBR；`Minecraft Launcher\runtime` 递归查找；
    - macOS：`/Library/Java/JavaVirtualMachines`、用户级同路径、`/opt/homebrew/opt/openjdk*`、`/usr/local/opt/openjdk*`、Android Studio JBR；
    - Linux：`/usr/lib/jvm`、`/usr/lib64/jvm`、`/usr/java`、`~/.jdks`、`~/.sdkman/candidates/java`、`/usr/local/sdkman/candidates/java`、常见 Android Studio / OpenJDK 路径；
-4. 默认游戏目录下的 `runtime/`（Minecraft 自带运行时）。
+5. 默认游戏目录下的 `runtime/`（Minecraft 自带运行时）。
 
-限制候选数量（48）并去重；每个候选执行 `java -XshowSettings:properties -version`，超时 8 秒。输出解析为纯函数 `JavaVersionOutputParser`：
+托管运行时排在最前，避免被系统里大量候选挤出上限。限制候选数量（48）并去重；每个候选执行 `java -XshowSettings:properties -version`，超时 8 秒。输出解析为纯函数 `JavaVersionOutputParser`：
 
 - 读取 `java.version`、`java.vendor`、`os.arch`，缺失时用版本横幅与主机架构回退；
 - 支持 `1.8.0_402`（主版本 8）与 `25.0.5`、`21`、`11.0.2+9` 等格式；
@@ -319,6 +320,21 @@ Core：`IGameInstanceService`（`CountModsAsync`、`DeleteVersionAsync`）、`In
 
 **边界**：启动选项为全局设置、不按版本保存；不支持全屏（`FullScreen` 在 ProjBobcat 2.1.2 中未被消费）；不检测 GC 与 Java 版本是否兼容（ZGC 需要 JDK 17+，不兼容时由 JVM 启动失败并显示日志）；额外 JVM 参数不支持引号与换行、不能含空格分隔的参数值；额外参数会原样出现在系统进程列表中（启动器日志只记录数量）。
 
+### 7.12 Java 运行时下载（`Backend/MojangJavaRuntimeInstallService.cs`、`Platform/JavaRuntimeProvider.cs`、`Desktop/ViewModels/SettingsPageViewModel.cs`）
+
+为没有合适 Java 的用户提供 Minecraft 官方 Java 运行时下载；由用户显式触发，不改动系统 Java：
+
+1. 接口与结果：Core `IJavaInstallService.InstallAsync(requiredMajorVersion, progress, ct)` → `JavaInstallResult`（成功：可执行文件路径、探测主版本、显示名、下载字节数、文件数；失败：中文原因）；进度为 `JavaInstallProgress`；`LauncherRules.IsSupportedJavaDownloadMajor` 限定 8 / 17 / 21 / 25，`ManagedJavaDirectoryName = "java"`。
+2. 组件映射：8 → `jre-legacy`、17 → `java-runtime-gamma`、21 → `java-runtime-delta`、25 → `java-runtime-epsilon`。平台键由 OS + 进程架构决定（Windows `windows-x64` / `windows-x86` / `windows-arm64`，macOS `mac-os` / `mac-os-arm64`，Linux `linux` / `linux-i386`；官方清单没有的平台/架构返回明确失败）。
+3. 清单：先取 `https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json`，按平台与组件找到 `manifest.url` / `sha1`；再下载运行时清单并校验 SHA1；解析 `files`（directory / file / link）。组件缺失或 `version.name` 为空（如 windows-x86 的 java-runtime-delta）视为不支持。
+4. 下载与校验：`files[].downloads.raw` 逐文件下载（8 路并发、单文件 120 秒超时、整体 600 秒超时），每个文件流式写入暂存目录并计算 SHA1，校验 `raw.sha1` 与 `raw.size`；任一失败即终止并清理。清单相对路径经 `ResolveUnderRoot` 校验，拒绝 `..`、绝对路径与越界目标（离线单测覆盖）。
+5. 组装：先下载到 `<data>/java/.staging-<guid>`；Unix 上为 `link` 创建符号链接、为 `executable` 文件补执行位；完成后删除已有的 `<data>/java/<component>` 并移动暂存目录为目标目录。最后 `ProbeAsync(<target>/bin/java[.exe])` 验证真实可执行；探测失败会删除目标目录并返回失败；`finally` 清理暂存目录。
+6. 发现：`JavaRuntimeProvider` 的候选列表最前面加入 `<data>/java/<component>/bin/java[.exe]`（及 `Contents/Home/bin` 布局），忽略 `.staging-*`；这样下载的运行时不会被系统里的 48 个候选挤掉，并可在留空 Java 路径时被自动选择。
+7. 界面：设置页 Java 区域新增「没有合适的 Java？下载 Minecraft 官方运行时」：主版本下拉（Java 21 推荐 / 17 / 8 / 25）、进度条与状态文本；下载期间禁用按钮；成功后自动探测并填入 `JavaExecutablePath`，提示点击「保存设置」后生效；保存时校验路径存在。加载/刷新设置页不会自动触发下载。
+8. **真实 E2E（2027-01-02，Windows，全新夹具）**：安装原版 1.21.8 后，在设置页选择 Java 21 并点击「下载并安装 Java」：实际下载并校验 402 个文件、100,488,844 字节，安装到 `data\java\java-runtime-delta`；`java.exe -version` 输出 `openjdk version "21.0.13.1"`（Microsoft build）；探测列表首项为 `Microsoft 21.0.13.1 (x64)` 并自动填入路径；保存后启动原版 1.21.8，启动日志显示 `使用 Java 21：…\data\java\java-runtime-delta\bin\java.exe`，进程 `ExecutablePath` 指向该下载运行时；进入 `Minecraft 1.21.8` 窗口，优雅关闭退出码 0。夹具（含下载的运行时）已清理。
+
+**边界**：只从 Mojang 官方运行时清单下载，没有镜像、断点续传或旧组件清理；每个运行时约 100 MB；重复安装会先删除同组件旧目录再移动新目录，若移动失败旧运行时不会回滚（需重新下载）；不修改系统 Java，也不在缺少 Java 时自动提示/自动触发下载；官方清单没有 Linux arm64 等平台，会提示不支持；只在 Windows 上真机验证，Linux/macOS 的链接/执行位与探测逻辑仅由单元测试与代码覆盖。下载、校验或探测失败不会留下目标运行时（暂存目录清理；探测失败会删除目标目录）。
+
 ## 8. 线程模型
 
 | 场景 | 线程 | 说明 |
@@ -332,6 +348,7 @@ Core：`IGameInstanceService`（`CountModsAsync`、`DeleteVersionAsync`）、`In
 | ProjBobcat 日志/退出事件 | 线程池 / 进程输出线程 | 转换为 `IProgress<LaunchLogEntry>`；UI 的 `Progress<T>` 会 post 回 UI 线程 |
 | 设置保存 | 异步 + 信号量 | 临时文件 + 原子移动，不阻塞 UI |
 | 启动选项校验与映射 | UI 线程（保存与构造请求）及启动准备线程（映射） | 纯计算，不访问网络或磁盘；日志只记录选项摘要，不打印额外参数内容 |
+| Java 运行时下载 | UI 线程发起，HTTP 与文件 I/O 异步；8 路并发 | 写入暂存目录并逐文件校验 SHA1；进度经 `Progress<T>` 回 UI；完成后探测可执行文件；不阻塞 UI |
 | 版本安装 / 补全资源 | UI 线程发起，HTTP 与文件 I/O 异步 | 8 路并发下载；进度经 `Progress<T>` 回 UI；预检/补全期间禁用冲突操作 |
 | Forge 安装器进程 | 后台进程 + 线程池 | stdout/stderr 逐行回调，仅关键行转为进度；整体 600 秒超时；取消/超时结束进程树；失败保留输出尾部 |
 | 退出清理 | UI 线程触发 Host 停止；会话释放可在线程池 | 见第 3、7 节 |
@@ -344,7 +361,7 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 - **安装版本页**：搜索 + “显示快照与旧版本”筛选远程版本；`ListBox` 虚拟化显示（默认只显示正式版）；选中版本后安装，显示进度条、状态与“已安装”标记；游戏目录与下载源取自设置。同一页的「安装 Fabric 加载器」区域列出已安装的原版版本（仅 Vanilla、非损坏）与 Fabric 版本（默认最新稳定版）；原版安装成功后会刷新并选中新版本，便于紧接着安装 Fabric。同页的「安装 Quilt 加载器」区域列出已安装的原版与 Quilt 版本（服务已按稳定版优先排序，默认选择最新稳定版）；原版安装成功后同样会刷新并选中新版本。同页的「安装 Forge 加载器」区域同样列出已安装的原版与 Forge 版本（默认最新），显示将创建的版本名与“由 Forge 官方安装器创建”；缺少原版时提示先安装原版；安装期间显示安装器关键输出行。进度与结果在底部统一显示；安装期间禁用按钮，避免并发安装。
 - **首页预检**：选中版本后异步调用 `CheckPreflightAsync`；通过/警告/错误分别展示，缺失可修复文件时显示「补全资源」；修复进度使用同一 `InstallProgress`。预检结果不阻塞版本切换；过期结果用请求编号丢弃。
 - **首页实例操作**：快捷启动卡显示 mod 数量，并提供「打开实例目录」「删除版本」；删除使用内联二次确认，失败原因显示在状态与日志中。
-- **设置页**：游戏目录、Java、玩家名、版本隔离、下载源、内存与「启动选项」（窗口宽度/高度、GC、额外 JVM 参数）分区展示；保存前统一校验，错误以中文列在保存按钮下方；「还原修改」重新读取上次保存值。GC 与启动选项下拉框的选项 `ToString()` 返回中文标签以便无障碍读取。
+- **设置页**：游戏目录、Java、玩家名、版本隔离、下载源、内存与「启动选项」（窗口宽度/高度、GC、额外 JVM 参数）分区展示；保存前统一校验，错误以中文列在保存按钮下方；「还原修改」重新读取上次保存值。GC 与启动选项下拉框的选项 `ToString()` 返回中文标签以便无障碍读取。Java 区域另有「没有合适的 Java？下载 Minecraft 官方运行时」：主版本下拉（Java 21 推荐 / 17 / 8 / 25）、进度条与状态；下载完成后自动探测并填入 Java 路径，需点击「保存设置」生效；下载状态与保存状态分别显示。
 - **MVVM**：CommunityToolkit.Mvvm 的 partial 属性与 `[RelayCommand]`；页面 VM 通过构造函数注入接口。项目启用 Avalonia 12 的编译绑定，每个 View / DataTemplate 都声明 `x:DataType`。
 - **图标**：界面内联图标是 `Styles/Icons.axaml` 的 `StreamGeometry`；侧边栏图标以 SVG 路径字符串放在 VM 中，由视图层 `GeometryConverter` 解析，使 VM 单元测试不依赖 Avalonia 平台初始化。
 - **主题**：`Styles/Palette.axaml` 定义暖纸色 + 深咖 + 狐狸橙的色板，并覆盖 Fluent 2 的 `SystemAccentColor`；按钮与侧边栏导航使用自定义 `ControlTheme`（不依赖 Fluent 2 内部模板），普通输入控件复用 Fluent 2 并调整密度与圆角。
@@ -357,10 +374,10 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 
 | 测试项目 | 覆盖重点 | 数量 |
 | --- | --- | --- |
-| `FoxesLauncher.Core.Tests` | 设置读写/损坏回退/校验/规范化、旧布尔字段迁移、版本隔离策略、启动/安装/Fabric/Quilt/Forge 加载器请求校验、窗口分辨率/GC/额外 JVM 参数校验与解析、Java 选择策略、版本自然排序、凭据脱敏 | 167 |
-| `FoxesLauncher.Platform.Tests` | 便携与默认路径布局、Java 输出解析、版本号/架构映射、探测健壮性 | 35 |
-| `FoxesLauncher.Backend.Tests` | 加载器/损坏原因映射（含自包含实例的 `mainClass`/`libraries` 识别）、真实 ProjBobcat 版本扫描与数字排序、启动前自检与可修复标记、原版安装/资源补全（版本清单、客户端/运行库/索引/资源下载、SHA1 校验、可重入、镜像优先与回退、429 回退、路径防护）、Fabric 安装（Meta 列表与 profile 保真、版本目录保护、幂等、镜像库、集成预检）、Quilt 安装（Meta v3 无序列表的稳定版排序与推断、profile 保真与只改写 id、目录保护、幂等、镜像库、集成预检）、Forge 安装（元数据排序与镜像回退、Java 选择、launcher_profiles 创建/损坏、安装器 SHA1、假安装器成功/失败/缺 JSON、镜像、幂等、目录保护、集成预检）、启动选项映射（内存、GC 模式、窗口分辨率、额外 JVM 参数、未定义枚举）、实例统计与安全删除（顶层 jar、仅删目标版本、链接拒绝、非法 ID）、显式 Java 探测、进程启动失败路径、启动/错误/退出日志脱敏 | 131 |
-| `FoxesLauncher.Desktop.Tests` | 首页环境加载/状态机/启动日志/错误重试/快速退出竞态、首页启动目录与 mod 数量显示、首页预检/补全、打开实例目录、删除二次确认/取消/失败/运行中禁用、安装页（原版列表/筛选/安装进度/错误 + Fabric/Quilt/Forge 版本选择、安装、错误与列表失败）、设置（隔离三态/下载源/启动选项保存还原与非法输入拒绝）、首页启动选项传入请求、版本页状态、导航 | 77 |
+| `FoxesLauncher.Core.Tests` | 设置读写/损坏回退/校验/规范化、旧布尔字段迁移、版本隔离策略、启动/安装/Fabric/Quilt/Forge 加载器请求校验、窗口分辨率/GC/额外 JVM 参数校验与解析、Java 下载主版本规则与安装结果、Java 选择策略、版本自然排序、凭据脱敏 | 174 |
+| `FoxesLauncher.Platform.Tests` | 便携与默认路径布局、Java 输出解析、版本号/架构映射、探测健壮性、启动器托管 Java 运行时扫描（含 macOS 布局与 `.staging-*` 忽略） | 36 |
+| `FoxesLauncher.Backend.Tests` | 加载器/损坏原因映射（含自包含实例的 `mainClass`/`libraries` 识别）、真实 ProjBobcat 版本扫描与数字排序、启动前自检与可修复标记、原版安装/资源补全（版本清单、客户端/运行库/索引/资源下载、SHA1 校验、可重入、镜像优先与回退、429 回退、路径防护）、Fabric 安装（Meta 列表与 profile 保真、版本目录保护、幂等、镜像库、集成预检）、Quilt 安装（Meta v3 无序列表的稳定版排序与推断、profile 保真与只改写 id、目录保护、幂等、镜像库、集成预检）、Forge 安装（元数据排序与镜像回退、Java 选择、launcher_profiles 创建/损坏、安装器 SHA1、假安装器成功/失败/缺 JSON、镜像、幂等、目录保护、集成预检）、Minecraft 官方 Java 运行时下载（组件映射、清单哈希、逐文件 SHA1/大小、路径越界防护、404、清理与探测、旧目录替换）、启动选项映射（内存、GC 模式、窗口分辨率、额外 JVM 参数、未定义枚举）、实例统计与安全删除（顶层 jar、仅删目标版本、链接拒绝、非法 ID）、显式 Java 探测、进程启动失败路径、启动/错误/退出日志脱敏 | 144 |
+| `FoxesLauncher.Desktop.Tests` | 首页环境加载/状态机/启动日志/错误重试/快速退出竞态、首页启动目录与 mod 数量显示、首页预检/补全、打开实例目录、删除二次确认/取消/失败/运行中禁用、安装页（原版列表/筛选/安装进度/错误 + Fabric/Quilt/Forge 版本选择、安装、错误与列表失败）、设置（隔离三态/下载源/启动选项保存还原与非法输入拒绝、Java 官方运行时下载成功/失败/填入路径/发现刷新）、首页启动选项传入请求、版本页状态、导航 | 80 |
 
 测试项目统一使用 **xunit.v3 3.2.2**。`.editorconfig` 对 `tests/**/*.cs` 关闭了 `xUnit1051`（测试中的临时文件调用无需逐一传取消令牌）；生产代码仍启用 `TreatWarningsAsErrors`。
 
@@ -370,9 +387,9 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 restore → build (Release) → test (Release, --no-build) → publish self-contained (win-x64 / linux-x64 / osx-arm64) → upload artifact (7 天)
 ```
 
-2027-01-02 的 `main` 运行（见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)）中，三个平台任务全部通过（构建、410 项测试、自包含发布、artifact 上传），产物为 `FoxesLauncher-win-x64`、`FoxesLauncher-linux-x64`、`FoxesLauncher-osx-arm64`。macOS 在 `macos-15-intel`（x64）runner 上构建与测试，并交叉发布 `osx-arm64` 自包含产物（arm64 池在本仓库多次长时间排队并被取消；测试与架构无关）；产物仍为 `FoxesLauncher-osx-arm64`。
+2027-01-02 的 `main` 运行（见 [CI 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)）中，三个平台任务全部通过（构建、434 项测试、自包含发布、artifact 上传），产物为 `FoxesLauncher-win-x64`、`FoxesLauncher-linux-x64`、`FoxesLauncher-osx-arm64`。macOS 在 `macos-15-intel`（x64）runner 上构建与测试，并交叉发布 `osx-arm64` 自包含产物（arm64 池在本仓库多次长时间排队并被取消；测试与架构无关）；产物仍为 `FoxesLauncher-osx-arm64`。
 
-**验证边界**：应用窗口、设置、真实游戏安装/预检/补全/启动由维护者在 Windows 本机验证（2027-01-02：在全新目录通过安装页以 BMCLAPI 安装原版 1.21.8，4359 个文件、约 530 MB；删除一个运行库后预检阻断并只补全该文件；启动到标题画面、退出码 0。随后在同一页安装 Fabric 0.20.1（8 个文件、约 4.7 MB；4357 个已有文件跳过），放入 4 个 mod 后在自动隔离实例中启动，日志显示 Fabric Loader 0.20.1 与 `Loading 50 mods:`，退出码 0。另用 `EndlessMC` 临时副本验证自动隔离下加载 148 个 mod、退出码 0；真实 `D:\PCL2\.minecraft` 未被写入。同一全新目录随后通过安装页安装 Forge 58.1.26：自动选择 Java 21，官方安装器成功写入版本，补全新增 0 个文件、跳过 4395 个已有文件；首页显示 Forge 并预检通过，启动 `Minecraft* Forge 1.21.8` 到标题画面（ModLauncher 10.2.4、`--launchTarget forge_client`），退出码 0。另在全新夹具安装原版 1.21.8 后，通过安装页安装 Quilt 0.30.2：安装页列出 313 个 Quilt 版本并默认选中最新稳定版，写入 `1.21.8-quilt-0.30.2.json`（`mainClass = org.quiltmc.loader.impl.launch.knot.KnotClient`，11 个库，保留 2 个官方 JVM 参数），补全新增 11 个文件（7,043,318 字节）、跳过 4357 个已有文件；首页显示 Quilt、预检通过，启动后日志显示 `Loading Minecraft 1.21.8 with Quilt Loader 0.30.2` 与 `Loading 4 mods:`，进入 `Minecraft* 1.21.8` 标题画面，退出码 0；原版目录未被修改。另在全新夹具安装原版 1.21.8 后，通过设置页把窗口设为 960×540、GC 选 ZGC、额外 JVM 参数填 `-Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options` 并保存（此前只填宽度与 `-Xmx2G` 的保存被拒绝并显示中文错误、未写文件）；启动后进程命令行确认含 `-Xms1024m -Xmx2048m -XX:+UseZGC -Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options --width 960 --height 540`，游戏窗口外框 962×572（客户区 960×540）并进入标题画面，退出码 0。三态版本隔离、旧设置迁移、加载器识别、启动前检查、原版安装/补全、Fabric 安装（Meta、profile 保真、目录保护、幂等、镜像回退）、Quilt 安装（Meta v3 无序列表排序与稳定版推断、profile 保真、目录保护、幂等、镜像库）、Forge 安装（元数据、Java 选择、`launcher_profiles.json`、安装器 SHA1、假安装器与失败路径、幂等、目录保护）、启动选项（窗口/GC/额外 JVM 参数的校验、默认值与 GameArguments 映射）、SHA1 校验与路径防护由单元测试覆盖（网络用本地 HTTP 桩离线测试；Forge 真实安装器仅用于手工 E2E）；真实网络只验证了 BMCLAPI 路径，Fabric Meta、Quilt Meta 与 Forge Maven 为官方源。Linux/macOS 已由 CI 验证构建、测试与自包含发布，但尚未做真机游戏启动验证；微软/外置正版账号、NeoForge/OptiFine 安装、全屏与按版本启动设置、旧版原版与整合包未验证。Backend 的启动成功路径没有自动化测试（需要真实 Minecraft 或可控制的模拟 JVM）；GameArguments 映射由单元测试覆盖，参数是否真正传给 JVM 与窗口尺寸由真实进程 E2E 验证（原版、Fabric、Forge 与 Quilt 实例，及自定义 960×540/ZGC/额外参数）。另用含 2 个版本与 3 个 mod 的临时夹具验证实例操作：首页显示“mods：3 个”、资源管理器打开版本目录、删除可取消、确认后仅目标版本目录被删除且同级版本与 assets 保留。
+**验证边界**：应用窗口、设置、真实游戏安装/预检/补全/启动由维护者在 Windows 本机验证（2027-01-02：在全新目录通过安装页以 BMCLAPI 安装原版 1.21.8，4359 个文件、约 530 MB；删除一个运行库后预检阻断并只补全该文件；启动到标题画面、退出码 0。随后在同一页安装 Fabric 0.20.1（8 个文件、约 4.7 MB；4357 个已有文件跳过），放入 4 个 mod 后在自动隔离实例中启动，日志显示 Fabric Loader 0.20.1 与 `Loading 50 mods:`，退出码 0。另用 `EndlessMC` 临时副本验证自动隔离下加载 148 个 mod、退出码 0；真实 `D:\PCL2\.minecraft` 未被写入。同一全新目录随后通过安装页安装 Forge 58.1.26：自动选择 Java 21，官方安装器成功写入版本，补全新增 0 个文件、跳过 4395 个已有文件；首页显示 Forge 并预检通过，启动 `Minecraft* Forge 1.21.8` 到标题画面（ModLauncher 10.2.4、`--launchTarget forge_client`），退出码 0。另在全新夹具安装原版 1.21.8 后，通过安装页安装 Quilt 0.30.2：安装页列出 313 个 Quilt 版本并默认选中最新稳定版，写入 `1.21.8-quilt-0.30.2.json`（`mainClass = org.quiltmc.loader.impl.launch.knot.KnotClient`，11 个库，保留 2 个官方 JVM 参数），补全新增 11 个文件（7,043,318 字节）、跳过 4357 个已有文件；首页显示 Quilt、预检通过，启动后日志显示 `Loading Minecraft 1.21.8 with Quilt Loader 0.30.2` 与 `Loading 4 mods:`，进入 `Minecraft* 1.21.8` 标题画面，退出码 0；原版目录未被修改。另在全新夹具安装原版 1.21.8 后，通过设置页把窗口设为 960×540、GC 选 ZGC、额外 JVM 参数填 `-Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options` 并保存（此前只填宽度与 `-Xmx2G` 的保存被拒绝并显示中文错误、未写文件）；启动后进程命令行确认含 `-Xms1024m -Xmx2048m -XX:+UseZGC -Dfile.encoding=UTF-8 -Dfoxes.e2e=launch-options --width 960 --height 540`，游戏窗口外框 962×572（客户区 960×540）并进入标题画面，退出码 0。另在全新夹具安装原版 1.21.8 后，在设置页选择 Java 21 并点击「下载并安装 Java」：实际下载并校验 402 个文件、100,488,844 字节的 `java-runtime-delta` 到 `data\java\java-runtime-delta`，`java.exe -version` 为 `openjdk version "21.0.13.1"`（Microsoft build），探测列表首项显示 `Microsoft 21.0.13.1 (x64)` 并自动填入路径；保存后启动原版 1.21.8，启动日志显示 `使用 Java 21：…\data\java\java-runtime-delta\bin\java.exe`，进程 `ExecutablePath` 指向该下载运行时，进入 `Minecraft 1.21.8` 窗口后优雅关闭，退出码 0；夹具（含下载的运行时）已清理。三态版本隔离、旧设置迁移、加载器识别、启动前检查、原版安装/补全、Fabric 安装（Meta、profile 保真、目录保护、幂等、镜像回退）、Quilt 安装（Meta v3 无序列表排序与稳定版推断、profile 保真、目录保护、幂等、镜像库）、Forge 安装（元数据、Java 选择、`launcher_profiles.json`、安装器 SHA1、假安装器与失败路径、幂等、目录保护）、Java 运行时下载（组件映射、清单与文件 SHA1、路径越界防护、清理与探测、托管目录扫描）、启动选项（窗口/GC/额外 JVM 参数的校验、默认值与 GameArguments 映射）、SHA1 校验与路径防护由单元测试覆盖（网络用本地 HTTP 桩离线测试；Forge 真实安装器仅用于手工 E2E）；真实网络只验证了 BMCLAPI 路径，Fabric Meta、Quilt Meta、Forge Maven 与 Mojang Java 运行时清单为官方源。Linux/macOS 已由 CI 验证构建、测试与自包含发布，但尚未做真机游戏启动验证，Java 运行时下载也只在 Windows 真机验证；微软/外置正版账号、NeoForge/OptiFine 安装、全屏与按版本启动设置、旧版原版与整合包未验证。Backend 的启动成功路径没有自动化测试（需要真实 Minecraft 或可控制的模拟 JVM）；GameArguments 映射由单元测试覆盖，参数是否真正传给 JVM 与窗口尺寸、以及下载的 Java 运行时是否真正用于启动，由真实进程 E2E 验证（原版、Fabric、Forge 与 Quilt 实例，及自定义 960×540/ZGC/额外参数与官方 Java 21 运行时）。另用含 2 个版本与 3 个 mod 的临时夹具验证实例操作：首页显示“mods：3 个”、资源管理器打开版本目录、删除可取消、确认后仅目标版本目录被删除且同级版本与 assets 保留。
 
 ## 11. ProjBobcat 2.1.2 集成备忘
 
@@ -426,9 +443,13 @@ restore → build (Release) → test (Release, --no-build) → publish self-cont
 
 Core 的 `IGameLauncher` 是唯一入口。新增 Backend 实现（如 CmlLib 适配器）后，在 `BackendServiceCollectionExtensions` 中替换注册即可；`Core` 与 `Desktop` 不需要改动。当前 `LaunchRequest` / `LaunchResult` / `LaunchLogEntry` 已避免暴露 ProjBobcat 类型。
 
+### 替换 Java 下载来源
+
+`Core/Abstractions/IJavaInstallService.cs` 是入口；当前 `MojangJavaRuntimeInstallService` 使用 Mojang 官方运行时清单。替换注册后，安装结果需写入 `<data>/java/<component>/` 布局（或让 `JavaRuntimeProvider` 能发现），并在成功后用 `IJavaRuntimeProvider.ProbeAsync` 验证；设置页只依赖 `IJavaInstallService`。
+
 ## 13. 已知技术债与后续优先级
 
-1. **更多加载器安装**（优先）：原版安装、按需补全、Fabric/Quilt/Forge 安装、实例管理与启动选项（窗口/GC/额外 JVM 参数）已完成并有真实 E2E；下一步评估 OptiFine，NeoForge 需先有可用的安装器来源（当前网络可达性不足）后再验证；全屏/按版本启动设置、Java 自动下载、账号与 Linux/macOS 真机游戏启动仍待后续。
+1. **更多加载器安装**（优先）：原版安装、按需补全、Fabric/Quilt/Forge 安装、实例管理、启动选项（窗口/GC/额外 JVM 参数）与 Java 运行时下载已完成并有真实 E2E；下一步评估 OptiFine，NeoForge 需先有可用的安装器来源（当前网络可达性不足）后再验证；全屏/按版本启动设置、账号与 Linux/macOS 真机游戏启动仍待后续；缺少 Java 时的自动提示/一键下载尚未实现。
 2. **预检/补全的深化**：预检已能提前展示并支持一键补全缺失/损坏的运行文件；后续把错误结构化（错误码与参数）、增加启动时自动修复、后台资源校验与下载测速/断点续传，以及更细的诊断（内存不足、原生库与平台不匹配、旧版 virtual assets、logging 配置）。
 3. **账号持久化与安全**：当前只支持离线；引入真实账号时使用系统凭据库。
 4. **UI 自动化与无障碍**：已补侧边栏可读名称与图标按钮名称、主要文字对比度；仍需表单标签关联、live region、日志复制、键盘导航测试与 headless 渲染测试。当前 UI 验证依赖手工操作。
@@ -444,5 +465,6 @@ Core 的 `IGameLauncher` 是唯一入口。新增 Backend 实现（如 CmlLib �
 14. **Forge / NeoForge 安装边界**：Forge 通过官方安装器（Java 进程）安装，整体 600 秒超时，没有百分比进度、只转发关键输出行，失败保留输出尾部；安装器会更新 `launcher_profiles.json` 并可能创建/更新 `versions/<mc>/<mc>.jar`；安装失败没有回滚/备份；NeoForge 因 `maven.neoforged.net` 在当前网络不可达而未实现/验证（`neoforged.forgecdn.net` 可访问，安装器能启动但依赖下载失败）。
 15. **启动选项范围**：窗口分辨率与 GC/额外 JVM 参数是全局设置，不按版本保存，不支持全屏；未检测 GC 与 Java 版本兼容性；额外 JVM 参数不支持引号/换行、禁止 `-Xms/-Xmx/-cp` 等；参数会出现在系统进程命令行中；后续可补全屏（通过游戏参数 `--fullscreen`）、按版本覆盖与参数预设。
 16. **Quilt 安装范围**：Quilt Meta v3 元数据无镜像回退；列表没有 stable 标记，稳定版依据版本号是否带 `-` 预发布后缀推断（`0.30.2` 稳定，`0.31.0-beta.1` 非稳定）；只实测了 1.21.8 + Quilt Loader 0.30.2，更旧版本与 Quilt 的其它库组合（如旧版 hashed/intermediary 处理）未验证；不提供自定义版本名；Quilt 与 Fabric 共用库下载/补全与目录保护逻辑。
+17. **Java 运行时下载范围**：只在设置页手动触发（8 / 17 / 21 / 25 映射 `jre-legacy` / `java-runtime-gamma` / `java-runtime-delta` / `java-runtime-epsilon`），只使用 Mojang 官方运行时清单，没有镜像、断点续传、断点恢复与旧组件清理；每个运行时约 100 MB；重复安装先删旧组件再移动新目录，移动失败时不回滚；官方清单没有 Linux arm64 等平台；未在缺少 Java 时自动提示或触发下载；Linux/macOS 下载与执行位/链接处理未真机验证；下载的运行时留在数据目录，无清理入口。
 
 以上内容在 [roadmap.md](roadmap.md) 中按阶段展开。
