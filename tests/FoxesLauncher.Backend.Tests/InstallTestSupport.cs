@@ -56,9 +56,8 @@ internal sealed class StubHttpMessageHandler : HttpMessageHandler
 
 internal sealed class StubHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
 {
-    private readonly HttpClient _client = new(handler);
-
-    public HttpClient CreateClient(string name) => _client;
+    // 与真实 IHttpClientFactory 一致：每次返回新的 HttpClient，调用方可以安全设置超时或默认请求头。
+    public HttpClient CreateClient(string name) => new(handler, disposeHandler: false);
 }
 
 /// <summary>

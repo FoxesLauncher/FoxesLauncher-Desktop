@@ -1933,6 +1933,131 @@ public sealed class HomePageViewModelTests
         Assert.False(context.ViewModel.SearchModrinthCommand.CanExecute(null));
     }
 
+    [Fact]
+    public async Task OnNavigatedToAsync_ExternalAccountNotLoggedIn_DisablesLaunchAndShowsHint()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            AccountMode = AccountMode.ExternalYggdrasil,
+            ExternalAuthServer = "http://127.0.0.1:18766",
+            ExternalEmail = "player@example.com"
+        };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Equal("外置账号 · 未登录", context.ViewModel.PlayerNameLabel);
+        Assert.True(context.ViewModel.HasAccountHint);
+        Assert.Contains("尚未登录", context.ViewModel.AccountHint, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("外置账号尚未登录", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_ExternalAccountLoggedIn_AllowsLaunchAndSendsAccountData()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            AccountMode = AccountMode.ExternalYggdrasil,
+            ExternalAuthServer = "http://127.0.0.1:18766",
+            ExternalEmail = "player@example.com"
+        };
+        context.ExternalAccount.CurrentSession = new ExternalAccountSessionInfo
+        {
+            AuthServer = "http://127.0.0.1:18766",
+            Email = "player@example.com",
+            PlayerName = "AuthProbe",
+            Uuid = "11111111-2222-3333-4444-555555555555"
+        };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.Launcher.LaunchHandler = (_, _) => Task.FromResult(LaunchResult.Success(4242, TimeSpan.FromMilliseconds(5)));
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Equal("外置账号 · AuthProbe", context.ViewModel.PlayerNameLabel);
+        Assert.False(context.ViewModel.HasAccountHint);
+        Assert.Equal(string.Empty, context.ViewModel.AccountHint);
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+        Assert.True(context.ViewModel.StatusIsSuccess);
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.Launcher.LaunchCount);
+        var request = context.Launcher.LastRequest;
+        Assert.NotNull(request);
+        Assert.Equal(AccountMode.ExternalYggdrasil, request.AccountMode);
+        Assert.Equal("http://127.0.0.1:18766", request.ExternalAuthServer);
+        Assert.Equal("player@example.com", request.ExternalEmail);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("账号：外置登录（AuthProbe）", StringComparison.Ordinal));
+        Assert.DoesNotContain(context.ViewModel.Logs, line => line.Message.Contains("player@example.com", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_ExternalAccountWithMismatchedSession_BlocksLaunch()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            AccountMode = AccountMode.ExternalYggdrasil,
+            ExternalAuthServer = "http://127.0.0.1:18766",
+            ExternalEmail = "player@example.com"
+        };
+        context.ExternalAccount.CurrentSession = new ExternalAccountSessionInfo
+        {
+            AuthServer = "https://other.example.com/api/yggdrasil",
+            Email = "player@example.com",
+            PlayerName = "OtherPlayer",
+            Uuid = "22222222-2222-3333-4444-555555555555"
+        };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Equal("外置账号 · 未就绪", context.ViewModel.PlayerNameLabel);
+        Assert.True(context.ViewModel.HasAccountHint);
+        Assert.Contains("已变更", context.ViewModel.AccountHint, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("外置账号信息已变更", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LaunchCommand_WhenExternalSessionDisappearsAfterLoad_RefusesToLaunch()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            AccountMode = AccountMode.ExternalYggdrasil,
+            ExternalAuthServer = "http://127.0.0.1:18766",
+            ExternalEmail = "player@example.com"
+        };
+        context.ExternalAccount.CurrentSession = new ExternalAccountSessionInfo
+        {
+            AuthServer = "http://127.0.0.1:18766",
+            Email = "player@example.com",
+            PlayerName = "AuthProbe",
+            Uuid = "11111111-2222-3333-4444-555555555555"
+        };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.Launcher.LaunchHandler = (_, _) => Task.FromResult(LaunchResult.Success(4242, TimeSpan.Zero));
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+        context.ExternalAccount.CurrentSession = null;
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.Launcher.LaunchCount);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("外置账号尚未登录", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
     private sealed class HomeContext : IDisposable
     {
         private readonly ScopedSynchronizationContext _syncContext = new();
@@ -1948,6 +2073,7 @@ public sealed class HomePageViewModelTests
                 Shell,
                 Java,
                 Settings,
+                ExternalAccount,
                 VersionLaunchOptions,
                 Navigation,
                 NullLogger<HomePageViewModel>.Instance);
@@ -1968,6 +2094,8 @@ public sealed class HomePageViewModelTests
         public FakeJavaRuntimeProvider Java { get; } = new();
 
         public FakeSettingsService Settings { get; }
+
+        public FakeExternalAccountService ExternalAccount { get; } = new();
 
         public FakeVersionLaunchOptionsService VersionLaunchOptions { get; } = new();
 

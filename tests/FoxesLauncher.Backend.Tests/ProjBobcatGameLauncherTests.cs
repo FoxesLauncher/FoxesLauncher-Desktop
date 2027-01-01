@@ -351,7 +351,7 @@ public sealed class ProjBobcatGameLauncherTests
     }
 
     private static ProjBobcatGameLauncher CreateLauncher(FakeJavaRuntimeProvider javaProvider) =>
-        new(javaProvider, NullLogger<ProjBobcatGameLauncher>.Instance);
+        LauncherTestSupport.Create(javaProvider);
 
     private static LaunchRequest CreateRequest(string gameDirectory) => new()
     {

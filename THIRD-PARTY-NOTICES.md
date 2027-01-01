@@ -4,7 +4,7 @@ FoxesLauncher Desktop 自身新增的代码、文档与原创美术资源以 [MI
 
 本项目不包含、不复制 PCL2（Plain Craft Launcher 2）或任何 PCL 分支的源码、图片、音频、字体或其他资源。
 
-以下列出直接依赖与随应用分发的第三方组件。完整依赖树以 `Directory.Packages.props`、各项目 `PackageReference` 与 NuGet 包内元数据为准。升级依赖时请同步更新本文件。
+以下列出直接依赖、随应用分发的第三方组件，以及在运行时按需下载的组件。完整依赖树以 `Directory.Packages.props`、各项目 `PackageReference` 与 NuGet 包内元数据为准。升级依赖时请同步更新本文件。
 
 ## 运行时依赖
 
@@ -20,6 +20,16 @@ FoxesLauncher Desktop 自身新增的代码、文档与原创美术资源以 [MI
 | [Serilog.Sinks.Debug](https://github.com/serilog/serilog-sinks-debug) | 3.0.1 | Apache-2.0 | Copyright (c) Serilog Contributors |
 
 NuGet 运行时依赖还会带入以下传递包（不直接出现在项目文件中）：DnsClient（MIT，Copyright (c) 2014-2024 Jason Woods）、Microsoft.IO.RecyclableMemoryStream（MIT，Microsoft Corporation）、SharpJsonRepair（MIT）、System.Management / System.Diagnostics.PerformanceCounter（MIT，.NET Foundation）、Microsoft.Windows.CsWin32（MIT，Microsoft Corporation，仅 ProjBobcat 构建期）。这些组件的许可与版权声明保留在对应 NuGet 包中。
+
+## 运行时按需下载的组件（不随应用分发）
+
+| 组件 | 版本 | 许可 | 版权 / 项目 |
+| --- | --- | --- | --- |
+| [authlib-injector](https://github.com/yushijinhun/authlib-injector) | 1.2.8（运行时从官方 `latest.json` 获取最新版本，或回退 BMCLAPI 镜像） | AGPL-3.0，附 authlib-injector 例外 | Copyright (c) yushijinhun and contributors |
+
+外置 Yggdrasil 登录会在用户点击「登录并准备」时从官方源（失败回退 BMCLAPI 镜像）下载 authlib-injector，并按元数据 SHA256 校验后缓存到启动器数据目录的 `authlib-injector/`；启动外置账号时以 Java Agent 方式加载（`-javaagent:<jar>=<API 根地址>`）。该组件**不随本项目的安装包或发布产物分发**，本项目也不修改它。
+
+authlib-injector 以 AGPL-3.0 发布，并附带 authlib-injector 例外：通过将未修改的二进制作为 Java Agent 加载，或通过其提供的进程间接口交互，不会使本项目适用 AGPL。许可全文与例外条款见 [COPYING.md](https://github.com/yushijinhun/authlib-injector/blob/develop/COPYING.md)；如自行再分发该二进制，请遵守其许可与署名要求。
 
 ## 开发与测试依赖（不随应用分发）
 

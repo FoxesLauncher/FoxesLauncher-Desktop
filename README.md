@@ -22,7 +22,7 @@
 
 - 解决方案分层：`Core`（领域与抽象）、`Platform`（系统能力）、`Backend`（ProjBobcat 适配）、`Desktop`（Avalonia 界面）。
 - Avalonia 12 / Fluent 2 桌面外壳：自有的狐狸品牌、暖色主题、侧边栏导航，以及首页、游戏版本、安装版本、设置四个页面。
-- 真实接入 **ProjBobcat 2.1.2**：扫描本地已安装版本，结合版本名、继承来源、`mainClass` 与 `libraries` 识别加载器，标记损坏版本，离线启动并接收启动进度与游戏日志。
+- 真实接入 **ProjBobcat 2.1.2**：扫描本地已安装版本，结合版本名、继承来源、`mainClass` 与 `libraries` 识别加载器，标记损坏版本，离线/外置登录启动并接收启动进度与游戏日志。
 - **自动版本隔离**：按版本目录内的实例数据（`mods`、`config`、`saves` 等）自动决定使用 `versions/<版本>` 还是共享 `.minecraft` 根目录；可在设置中选择“自动（推荐）/ 始终隔离 / 始终共享”，首页会显示本次实际启动目录。
 - **启动前检查与补全**：选中版本后即检查客户端 jar、解析后的运行库与本地库（按当前操作系统规则筛选后）以及资源索引，并给出隔离提示；缺文件时首页直接显示缺失项、禁用启动并可一键「补全资源」——只下载缺失或校验失败的文件并做 SHA1 校验。真正启动前后端还会再检查一次。
 - **启动前自动补全**：在「设置」→「启动前检查」勾选「启动前自动补全缺失或损坏的资源」后，如果预检发现可补全的缺失/损坏文件，首页仍允许点击「启动游戏」并在预检卡片与状态栏提示会先补全；启动时会重新预检，只补全缺失或校验失败的文件（复用与手动补全相同的下载/校验/进度/日志），再次预检通过后才继续启动。补全失败、补全后仍有问题或遇到不可补全的错误时不会启动并显示原因。默认关闭（保持“缺文件时禁用启动、手动点补全资源”的行为）。
@@ -37,9 +37,10 @@
 - **启动选项**：在「设置」页调整游戏窗口宽高（0 为游戏默认，宽高需同时设置）、垃圾回收器（G1 / ZGC / Parallel / Serial / 不指定）、额外 JVM 参数（空格分隔、带长度与危险参数校验）与全屏启动；启动时映射为 `-Xms/-Xmx`、GC 参数、`--width/--height`、额外 JVM 参数与 `--fullscreen`（全屏时不再传窗口宽高），并在首页日志显示选项摘要。
 - **按版本启动设置**：首页选中版本后点「启动设置」，可为该版本单独覆盖最小/最大内存、窗口宽高、GC、额外 JVM 参数与全屏启动；保存到配置目录的 `version-launch-options.json`，快速启动卡片显示“跟随全局”或“按版本覆盖”的生效摘要。未覆盖的版本继续使用设置页的全局启动选项；「恢复全局」删除该版本的覆盖；删除版本时同时清理其覆盖。Java、下载源、版本隔离与玩家名仍使用全局设置。
 - 本机 Java 发现与版本探测（`JAVA_HOME`、`PATH`、常见安装目录、Minecraft 自带运行时与启动器数据目录下已下载的运行时），按版本要求自动选择；也支持在设置里手动指定。
+- **账号与外置登录**：设置页「账号」区域支持离线模式（离线玩家名）与外置登录（第三方 Yggdrasil / authlib-injector）。外置登录填写 Yggdrasil API 根地址、邮箱/用户名与密码，点击「登录并准备」验证凭据并自动下载/校验 authlib-injector（官方 `latest.json`，失败回退 BMCLAPI 镜像，SHA256 校验，缓存到数据目录）；密码、访问令牌与登录状态只保存在本次运行的内存中，不写入 `settings.json` 或日志，重启启动器后需重新登录。启动外置账号时使用 ProjBobcat 的 `YggdrasilAuthenticator` 再次认证，并向 JVM 加入 `-javaagent:<authlib-injector>=<API 根地址>` 与 `-Dauthlibinjector.noLogFile`；首页显示账号状态与外置玩家名，未登录或账号信息变更时禁用启动并提示。
 - **Java 运行时下载**：在「设置」页的 Java 区域选择主版本（8 / 17 / 21 / 25）后点击「下载并安装 Java」，从 Minecraft 官方运行时清单（Mojang runtime manifest）下载对应组件（如 1.21.x 的 `java-runtime-delta`）到启动器数据目录的 `java` 子目录，逐文件校验 SHA1、校验清单哈希与路径安全；安装后自动探测并填入 Java 路径，不修改系统 Java。
 - 设置校验与 JSON 持久化；Serilog 文件日志；启动日志默认隐藏访问令牌等敏感内容。
-- 601 项自动化测试（Core 215 / Platform 36 / Backend 226 / Desktop 124），以及 Windows、Linux、macOS 三平台构建、测试、发布的 GitHub Actions 工作流。
+- 692 项自动化测试（Core 268 / Platform 36 / Backend 250 / Desktop 138），以及 Windows、Linux、macOS 三平台构建、测试、发布的 GitHub Actions 工作流。
 
 已经验证的内容：
 
@@ -59,9 +60,10 @@
 - **全屏启动端到端验证（Windows）**：全新夹具经安装页（BMCLAPI）安装原版 1.21.8 后，在首页「启动设置」勾选「全屏启动（忽略窗口宽高；使用显示器当前分辨率）」并保存（窗口字段仍填 1024×576 以验证被忽略）：`home\config\version-launch-options.json` 写入 `"launchFullscreen": true`，摘要显示“按版本覆盖 · 内存 1024–2048 MB，GC G1，窗口 全屏，额外 JVM 参数 0 项”。启动后进程命令行含 `--fullscreen`、不含 `--width`/`--height`，游戏窗口外框为整屏 `1366×768`（显示器分辨率），进入标题画面并优雅关闭，退出码 0。点「恢复全局」后覆盖文件为 `{"versions": {}}`、摘要回到“跟随全局 · … 窗口 游戏默认”；在设置页勾选「全屏启动（忽略窗口宽高；使用显示器当前分辨率）」并保存，`settings.json` 写入 `"launchFullscreen": true`、首页摘要显示“跟随全局 · … 窗口 全屏 …”，再次启动命令行同样含 `--fullscreen`、无 `--width`/`--height`，窗口为整屏 1366×768，退出码 0；夹具已清理；
 - **启动前自动补全端到端验证（Windows）**：全新夹具经安装页（BMCLAPI）安装原版 1.21.8 后，删除 `libraries\org\lwjgl\lwjgl\3.3.3\lwjgl-3.3.3.jar`（785,029 字节，SHA1 `29589B5F87ED335A6C7E7EE6A5775F81F97ECB84`）并刷新首页：默认（自动补全关闭）显示“启动前检查：发现 1 个问题，可补全资源”、`启动游戏` 禁用、可手动「补全资源」。在设置页勾选「启动前自动补全缺失或损坏的资源」并保存（`settings.json` 写入 `"autoRepairBeforeLaunch": true`）后回到首页：预检卡片显示“已开启启动前自动补全：点击「启动游戏」会先补全缺失文件，再继续启动。”，状态栏显示“先补全再启动”，`启动游戏` 可用。点击「启动游戏」后自动补全只下载 1 个文件（785,029 字节、跳过 4357 个已有文件），`lwjgl-3.3.3.jar` 恢复且 SHA1 与删除前一致；日志显示“启动前检查发现缺少运行文件，已开启自动补全：先补全资源，再启动游戏。”、“启动前自动补全 1.21.8 的缺失资源…”、“资源补全完成：新增 1 个文件，跳过 4357 个已有文件。”与“资源已自动补全，正在启动游戏…”，随后游戏（PID 41140）进入 `Minecraft 1.21.8` 标题画面，优雅关闭后退出码 0，首页恢复“启动前检查通过”。夹具已清理；
 - **Modrinth 搜索与安装端到端验证（Windows）**：全新夹具 `D:\FoxesModrinthE2E` 以 `FOXESLAUNCHER_HOME` 启动（实际游戏目录为便携默认 `home\.minecraft`），经安装页（BMCLAPI）安装原版 1.21.8 与 Fabric 0.20.1 后，在首页选择 `1.21.8-fabric-0.20.1 · Fabric` 并打开「管理 mod」：面板显示「从 Modrinth 安装 mod」及筛选条件“Fabric · Minecraft 1.21.8；安装到 versions/1.21.8-fabric-0.20.1/mods”。搜索 `sodium` 真实返回 8 项（Sodium、Sodium Extra、Reese's Sodium Options 等），Sodium 显示作者 jellysquid3 与 272,930,085 次下载。点击 Sodium 的「安装最新版」后：`sodium-fabric-0.7.3+mc1.21.8.jar` 写入 `versions\1.21.8-fabric-0.20.1\mods`（1,621,285 字节，SHA1 `c9ed2b00385ea191e81ea4da51c008755fe90a26`，与 Modrinth 记录一致）；面板显示“共 1 个 mod：1 个已启用，0 个已禁用。”、首页 `mods：1 个`、按钮变为「已安装」；日志记录“已从 Modrinth 安装 mod：sodium-fabric-0.7.3+mc1.21.8.jar（mc1.21.8-0.7.3-fabric，1621285 字节）”。随后点击「启动游戏」，窗口标题 `Minecraft* 1.21.8`；游戏日志 `versions\1.21.8-fabric-0.20.1\logs\latest.log` 显示 `Loading Minecraft 1.21.8 with Fabric Loader 0.20.1`、`Loading 12 mods:` 含 `- sodium 0.7.3+mc1.21.8` 及 `Loaded configuration file for Sodium: 42 options available`；优雅关闭后退出码 0。夹具已清理；
-- **三平台 CI 已通过**：Windows / Linux / macOS 均完成构建、601 项测试、自包含发布与产物上传，最新结果见 [Actions 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)。
+- **外置登录（Yggdrasil / authlib-injector）端到端验证（Windows）**：全新夹具 `D:\FoxesAuthE2E`（`FOXESLAUNCHER_HOME` 便携模式，游戏目录 `D:\FoxesAuthE2E\game`）经安装页（BMCLAPI）安装原版 1.21.8，并使用本地 mock Yggdrasil（`http://127.0.0.1:18766`，仅用于测试）与真实 authlib-injector 1.2.8。设置页选择「外置登录（Yggdrasil / authlib-injector）」并填写 API 根地址、邮箱 `player@example.com` 后：**错误密码** → mock 返回 403，界面显示“外置登录失败：邮箱/用户名或密码错误，或该账号无权登录。”；**正确密码** → 官方元数据下载并校验 `authlib-injector-1.2.8.jar`（349,681 字节，SHA256 `9c7f4343e6c82034958ffb48c14a2cb0c85928be7283103ce17da00c6d5a7b10`，缓存于 `home\data\authlib-injector`），界面显示“已登录：AuthProbe。请点击「保存设置」保存账号模式与服务器后再启动。”；保存后 `settings.json` 写入 `"accountMode": "externalYggdrasil"`、`"externalAuthServer": "http://127.0.0.1:18766"`、`"externalEmail": "player@example.com"`，不含密码/令牌。重启启动器后登录状态未保留：首页显示“外置登录 / 外置账号 · 未登录”、提示“外置账号尚未登录：请到「设置」→「账号」登录后再启动。”且 `启动游戏` 禁用；重新登录（复用缓存，不重复下载）后显示“已登录：AuthProbe。返回首页即可启动。”。启动 1.21.8 后进程命令行确认包含 `-Dauthlibinjector.noLogFile`、`-javaagent:"D:\FoxesAuthE2E\home\data\authlib-injector\authlib-injector-1.2.8.jar"=http://127.0.0.1:18766`、`--username AuthProbe`、`--uuid 11111111-2222-3333-4444-555555555555`、`--userType msa`（访问令牌存在但不输出）；游戏日志显示 `Environment: Environment[sessionHost=http://127.0.0.1:62923/https/sessionserver.mojang.com, servicesHost=...]` 与 `Setting user: AuthProbe`，窗口 `Minecraft 1.21.8`，优雅关闭后退出码 0；游戏目录未生成 `authlib-injector.log`；对 `home` 配置与日志扫描未发现测试密码或访问令牌。mock 日志确认登录、启动各认证一次并请求元数据与 profile。随后点击「退出登录」→ 首页回到“外置账号 · 未登录”且启动禁用。夹具、mock 与临时文件已清理；
+- **三平台 CI 已通过**：Windows / Linux / macOS 均完成构建、692 项测试、自包含发布与产物上传，最新结果见 [Actions 工作流](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)。
 
-**尚未验证**：微软/外置正版账号、Linux/macOS 真机游戏启动、OptiFine / LiteLoader 加载器安装、旧版原版与整合包，以及后台自动修复。NeoForge 目前只在 Windows 上实测了 1.21.8 + 21.8.57（元数据、安装器与依赖都走 ForgeCDN，需要该镜像可达）；其它 Minecraft 版本的版本前缀映射仅由单元测试覆盖。已有版本 JSON 自带的 Fabric / Quilt / Forge / NeoForge 等加载器无需“注入”即可随版本启动（已用 Fabric、Forge、Quilt 与 NeoForge 验证）；目前可安装的加载器为 Fabric、Quilt、Forge 与 NeoForge。Modrinth 只实测了 Windows 上 Fabric 1.21.8 + Sodium 0.7.3 的搜索与安装，其它加载器/版本与失败路径由单元测试覆盖。详见[路线图](docs/roadmap.md)。
+**尚未验证**：微软正版账号（Microsoft OAuth）、真实第三方 Yggdrasil 认证服务器（外置登录目前只以本地 mock Yggdrasil + 真实 authlib-injector 验证）、Linux/macOS 真机游戏启动、OptiFine / LiteLoader 加载器安装、旧版原版与整合包，以及后台自动修复。NeoForge 目前只在 Windows 上实测了 1.21.8 + 21.8.57（元数据、安装器与依赖都走 ForgeCDN，需要该镜像可达）；其它 Minecraft 版本的版本前缀映射仅由单元测试覆盖。已有版本 JSON 自带的 Fabric / Quilt / Forge / NeoForge 等加载器无需“注入”即可随版本启动（已用 Fabric、Forge、Quilt 与 NeoForge 验证）；目前可安装的加载器为 Fabric、Quilt、Forge 与 NeoForge。Modrinth 只实测了 Windows 上 Fabric 1.21.8 + Sodium 0.7.3 的搜索与安装，其它加载器/版本与失败路径由单元测试覆盖。详见[路线图](docs/roadmap.md)。
 
 ## 界面预览
 
@@ -84,7 +86,8 @@
 | 设置读写、校验、原子落盘、`FOXESLAUNCHER_HOME` 便携模式 | ✅ |
 | ProjBobcat 版本扫描、加载器识别（含自包含实例的 `mainClass`/`libraries` 判断）、损坏版本提示 | ✅ |
 | Java 发现 / 探测 / 按版本要求自动选择 / 手动指定 | ✅ |
-| 离线启动、启动前文件自检、实时启动与游戏日志、退出码、运行状态恢复 | ✅（合成版本 + 模拟 Java 验证；真实原版、Fabric、Quilt、Forge 与 NeoForge 实例验证） |
+| 离线/外置登录启动、启动前文件自检、实时启动与游戏日志、退出码、运行状态恢复 |（合成版本 + 模拟 Java 验证；真实原版、Fabric、Quilt、Forge 与 NeoForge 实例验证） |
+| 外置登录（Yggdrasil / authlib-injector） | ✅（真实 Windows 1.21.8 + 本地 mock Yggdrasil：错误密码被拒；登录并缓存 authlib-injector 1.2.8；重启后需重新登录；游戏以 `AuthProbe` 启动、日志 `Setting user: AuthProbe`、退出码 0；退出登录后禁用启动。真实第三方认证服务器未验证） |
 | 自动版本隔离（自动 / 始终隔离 / 始终共享）与旧设置迁移 | ✅（真实 EndlessMC 自动隔离验证） |
 | 首页启动前检查（缺文件时提示/默认禁用启动）与一键补全缺失/损坏文件 | ✅（真实删除运行库后默认阻断并只补全该文件） |
 | 启动前自动补全（设置开关；启动时先补全再启动；失败/仍缺文件不启动） | ✅（真实原版 1.21.8：删除 lwjgl 运行库后开启自动补全，点「启动游戏」只补 1 个文件并成功启动，退出码 0；失败/补全后仍失败/不可补全不启动由单元测试覆盖） |
@@ -100,7 +103,7 @@
 | Modrinth 搜索与安装（按加载器/版本筛选、最新兼容版、SHA1/大小校验、同名防护） | ✅（真实 Fabric 1.21.8：搜索 `sodium` 返回 8 项，安装 Sodium 0.7.3 到实例 mods；文件 1,621,285 字节、SHA1 与 Modrinth 一致；游戏日志 `Loading 12 mods:` 含 `- sodium 0.7.3+mc1.21.8`，退出码 0） |
 | 启动选项（窗口分辨率、GC、额外 JVM 参数、全屏） | ✅（真实原版 1.21.8 启动：命令行含 `-XX:+UseZGC`、`--width 960 --height 540` 与额外参数；窗口客户区 960×540；全屏时命令行含 `--fullscreen` 且无 `--width/--height`、窗口整屏 1366×768；非法组合保存被拒绝） |
 | 按版本启动设置（内存/窗口/GC/额外 JVM 参数/全屏覆盖、恢复全局、随版本删除清理） | ✅（真实原版 1.21.8：1536–2560 MB / 1024×576 / ParallelGC / 额外参数启动并退出码 0；全屏覆盖传入 `--fullscreen` 且窗口整屏 1366×768；重启后保留；恢复全局后回到 1024–2048 MB 与默认窗口） |
-| 微软 / 外置登录（Yggdrasil、authlib-injector）与账号库 | 计划中（阶段 1） |
+| 微软正版登录（Microsoft OAuth）与系统凭据库 | 计划中（阶段 1） |
 | Java 运行时下载（Minecraft 官方运行时清单、按主版本、逐文件 SHA1、自动探测与填入） | ✅（真实 Windows：Java 21 运行时 402 个文件约 100 MB；下载后用其启动原版 1.21.8 退出码 0；Linux/macOS 路径未真机验证） |
 | 全屏启动 | ✅（真实原版 1.21.8：全局与按版本覆盖均传入 `--fullscreen`、不传窗口宽高，窗口整屏 1366×768、退出码 0；不支持的版本见下方边界） |
 | OptiFine / LiteLoader 安装 | 计划中（阶段 2；OptiFine 需单独适配其安装器/下载流程，LiteLoader 与旧版 Forge 后续评估） |
@@ -144,7 +147,7 @@ dotnet run --project src/FoxesLauncher.Desktop
 
 1. 默认游戏目录为系统 Minecraft 目录（Windows：`%APPDATA%\.minecraft`；macOS：`~/Library/Application Support/minecraft`；Linux：`~/.minecraft`），可在「设置」中修改。
 2. 默认使用自动 Java 选择：启动器会扫描本机 Java（包括启动器数据目录下已下载的运行时），并按版本 JSON 中的 `javaVersion.majorVersion` 选择最合适的运行时。也可以在「设置」中填写 `java.exe` / `java` 的绝对路径。若本机没有合适的 Java，可在「设置」页 Java 区域选择主版本（如 Java 21）后点击「下载并安装 Java」：启动器会从 Minecraft 官方运行时清单下载对应组件（约 100 MB）到数据目录的 `java` 子目录，逐文件校验 SHA1，完成后自动填入 Java 路径，点击「保存设置」后生效。
-3. 首页选择版本后点击「启动游戏」。当前仅支持**离线模式**，玩家名在「设置」中修改（3–16 位字母、数字或下划线）。
+3. 首页选择版本后点击「启动游戏」。默认使用**离线模式**：在「设置」→「离线玩家名」填写 3–16 位玩家名。也可以使用**外置登录**：在「设置」→「账号」选择「外置登录（Yggdrasil / authlib-injector）」，填写 Yggdrasil API 根地址（例如 `https://littleskin.cn/api/yggdrasil`，不要包含 `/authserver`）、邮箱/用户名与密码，点击「登录并准备」，登录成功后再点击「保存设置」。登录状态只在本次运行有效，重启启动器后需重新登录。
 4. 版本隔离默认「自动」：版本目录里存在 `mods`、`config`、`saves`、`resourcepacks`、`shaderpacks`、`options.txt`、`servers.dat`、`.fabric`、`.mixin.out` 之一时，用 `versions/<版本名>` 作为游戏目录；否则共享 `.minecraft` 根目录。首页“快速启动”下方会显示本次实际使用的启动目录。设置中可改为「始终隔离」或「始终共享」。
 5. 还没有版本或想安装原版？打开「安装版本」页，搜索并选择版本后点击「安装所选版本」。默认下载源为 Mojang 官方源，国内网络建议在「设置」中改为 BMCLAPI 镜像；安装 1.21.8 约需下载 530 MB（4359 个文件）。
 6. 安装原版后，可以在同一页的「安装 Fabric 加载器」区域选择原版版本与 Fabric 版本，点击「安装 Fabric」。加载器库通常只有几 MB；随后把 mod 放进 `versions/<版本名>/mods`，回首页选择 Fabric 版本启动即可（Fabric API 等 mod 自行准备）。首页的「管理 mod」可以列出该实例的 mod，并直接启用/禁用或删除（详见下方“Mod 管理”说明）。
@@ -159,6 +162,7 @@ dotnet run --project src/FoxesLauncher.Desktop
 > 如果默认的 `%APPDATA%\.minecraft` 不存在或其中没有已安装版本，界面仍会正常打开，但会显示“暂无可用版本”，启动按钮不可用。此时请到「设置」把游戏目录改为已有 `.minecraft` 的位置，再回首页点击刷新。
 
 > 版本隔离保存在 `settings.json` 的 `"versionIsolationMode"`（`"auto"` / `"always"` / `"never"`）。旧版本的 `"enableVersionIsolation": true/false` 仅在不存在新字段时迁移：`true` → `"always"`，`false` → `"auto"`（旧默认值是 `false`，因此已有配置会变为自动隔离，实例型版本无需手动切换即可加载自带的 mod 与存档）；两字段同时存在时以新字段为准。下载源保存在 `"downloadSource"`（`"official"` / `"bmclapi"`），缺省为官方源；旧设置文件没有该字段时按官方源处理。启动选项保存在 `"windowWidth"` / `"windowHeight"`（默认 0/0）、`"gcMode"`（`"g1"` / `"zgc"` / `"parallel"` / `"serial"` / `"jvmDefault"`，默认 `"g1"`）与 `"additionalJvmArguments"`（默认空字符串）；旧设置文件缺少这些字段时使用默认值。
+> 账号保存在 `settings.json` 的 `"accountMode"`（`"offline"` / `"externalYggdrasil"`）、`"externalAuthServer"` 与 `"externalEmail"`（默认离线、空地址与空邮箱）；密码与访问令牌**不保存**。外置登录的登录状态只在当前进程内存中，重启启动器后首页会显示“外置账号 · 未登录”并禁用启动，需要重新登录。外置登录要求 HTTPS；只有本机回环地址（`localhost` / `127.0.0.1` / `::1`）可使用 HTTP。authlib-injector 缓存于数据目录的 `authlib-injector/authlib-injector-<版本>.jar`。
 
 ### 运行后没有看到窗口？
 
@@ -222,13 +226,13 @@ FoxesLauncher-Desktop/
 ├─ src/
 │  ├─ FoxesLauncher.Core/          # 领域模型、接口、设置、校验、Java 选择策略；不依赖 UI 或启动核心
 │  ├─ FoxesLauncher.Platform/      # 跨平台应用目录、Java 发现与探测（含启动器托管运行时）
-│  ├─ FoxesLauncher.Backend/       # ProjBobcat 适配器、原版安装/资源补全、Fabric/Quilt/Forge/NeoForge 安装、官方 Java 运行时下载、实例与 mod 管理、Modrinth 搜索与安装、下载源与镜像、启动前检查
+│  ├─ FoxesLauncher.Backend/       # ProjBobcat 适配器、原版安装/资源补全、Fabric/Quilt/Forge/NeoForge 安装、官方 Java 运行时下载、外置 Yggdrasil 登录与 authlib-injector、实例与 mod 管理、Modrinth 搜索与安装、下载源与镜像、启动前检查
 │  └─ FoxesLauncher.Desktop/       # Avalonia 应用：组合根、视图、ViewModel、主题、图标
 ├─ tests/
-│  ├─ FoxesLauncher.Core.Tests/    # 设置（含旧字段迁移与隔离策略、全屏/启动前自动补全字段往返）、启动/安装/Fabric/Quilt/Forge/NeoForge 加载器请求校验（含窗口、GC、JVM 参数）、按版本启动选项校验与 JSON 持久化（往返/损坏/非法项忽略/删除/大小写无关、全屏字段）、LauncherRules（含 Java 下载主版本与安装结果）、Java 选择、版本排序、脱敏：215 项
+│  ├─ FoxesLauncher.Core.Tests/    # 设置（含旧字段迁移与隔离策略、全屏/启动前自动补全/外置账号字段往返）、启动/安装/Fabric/Quilt/Forge/NeoForge 加载器请求校验（含窗口、GC、JVM 参数、外置账号）、按版本启动选项校验与 JSON 持久化（往返/损坏/非法项忽略/删除/大小写无关、全屏字段）、外置账号地址/邮箱/密码规则与设置校验、LauncherRules（含 Java 下载主版本与安装结果）、Java 选择、版本排序、脱敏：268 项
 │  ├─ FoxesLauncher.Platform.Tests/# 路径布局、Java 输出解析、启动器托管 Java 运行时扫描：36 项
-│  ├─ FoxesLauncher.Backend.Tests/ # 版本映射/加载器识别、版本发现、启动前自检、原版安装与资源补全、Fabric/Quilt/Forge 安装（HTTP 桩与假安装器；Quilt Meta v3 排序与稳定版推断）、NeoForge 安装（ForgeCDN 元数据过滤与稳定版优先、安装器 zip 内嵌依赖预取与 SHA1、已有效跳过、目录保护/幂等/失败路径）、Minecraft 官方 Java 运行时下载（清单/SHA1/路径安全/清理/探测）、Modrinth 搜索与安装（搜索 facets/解析/截断、加载器映射、版本与 loader/game_versions 筛选、release 优先、主文件、下载 SHA1/大小校验、同名一致跳过与不同拒绝覆盖、文件名/项目 ID/版本目录/链接与越界防护、HTTP 404/500/坏 JSON、临时文件清理）、GameArguments 映射（GC/分辨率/额外参数/全屏与 AdvanceArguments）、实例统计/安全删除与 mod 列表/启用禁用/删除（路径与链接防护）、日志脱敏与进程失败路径：226 项
-│  └─ FoxesLauncher.Desktop.Tests/ # 页面 ViewModel、导航、首页预检/补全/启动前自动补全（默认禁用/开启提示/自动补全再启动/无需补全直接启动/补全失败/补全后仍失败/预检变为不可补全）、实例操作/Mod 管理/Modrinth 搜索与安装（筛选参数、空查询、无结果、服务异常、已安装、游戏运行中拒绝、切换版本清理）/启动选项传递、首页按版本启动设置（面板/保存/校验/恢复全局/启动生效/切换版本/删除清理/加载失败/全屏覆盖）、安装页（原版 + Fabric + Quilt + Forge + NeoForge）、隔离/下载源/启动选项（含全屏保存/还原）/Java 下载设置（含迟到进度不覆盖终态）、启动状态与日志：124 项
+│  ├─ FoxesLauncher.Backend.Tests/ # 版本映射/加载器识别、版本发现、启动前自检、原版安装与资源补全、Fabric/Quilt/Forge 安装（HTTP 桩与假安装器；Quilt Meta v3 排序与稳定版推断）、NeoForge 安装（ForgeCDN 元数据过滤与稳定版优先、安装器 zip 内嵌依赖预取与 SHA1、已有效跳过、目录保护/幂等/失败路径）、Minecraft 官方 Java 运行时下载（清单/SHA1/路径安全/清理/探测）、Modrinth 搜索与安装（搜索 facets/解析/截断、加载器映射、版本与 loader/game_versions 筛选、release 优先、主文件、下载 SHA1/大小校验、同名一致跳过与不同拒绝覆盖、文件名/项目 ID/版本目录/链接与越界防护、HTTP 404/500/坏 JSON、临时文件清理）、外置登录（Yggdrasil 认证与错误映射、缺少 selectedProfile、authlib-injector 元数据/镜像回退/下载/SHA256/缓存与损坏替换、会话匹配与退出、Agent 参数引号与路径防护、未登录启动快速失败）、GameArguments 映射（GC/分辨率/额外参数/全屏与 AdvanceArguments）、实例统计/安全删除与 mod 列表/启用禁用/删除（路径与链接防护）、日志脱敏与进程失败路径：250 项
+│  └─ FoxesLauncher.Desktop.Tests/ # 页面 ViewModel、导航、首页预检/补全/启动前自动补全（默认禁用/开启提示/自动补全再启动/无需补全直接启动/补全失败/补全后仍失败/预检变为不可补全）、实例操作/Mod 管理/Modrinth 搜索与安装（筛选参数、空查询、无结果、服务异常、已安装、游戏运行中拒绝、切换版本清理）/启动选项传递、账号设置（外置登录模式/字段/登录成功与失败/退出登录/校验/保存无密码）、首页账号就绪（未登录与信息变更阻止启动、外置登录请求与日志、运行中会话消失拒绝）、首页按版本启动设置（面板/保存/校验/恢复全局/启动生效/切换版本/删除清理/加载失败/全屏覆盖）、安装页（原版 + Fabric + Quilt + Forge + NeoForge）、隔离/下载源/启动选项（含全屏保存/还原）/Java 下载设置（含迟到进度不覆盖终态）、启动状态与日志：138 项
 ├─ docs/
 │  ├─ architecture.md              # 架构、数据流、ProjBobcat 集成要点、扩展指南
 │  ├─ roadmap.md                   # 阶段规划与当前进度
@@ -292,16 +296,17 @@ flowchart LR
        └─ 「补全资源」：IGameInstallService.CompleteResourcesAsync
             └─ 校验已有文件 SHA1，只下载缺失或校验失败的客户端 jar、运行库/本地库、资源索引与资源
 
-设置页 → 校验（目录、玩家名、内存、Java 路径、窗口分辨率、GC、额外 JVM 参数、全屏等）→ settings.json（临时文件 + 原子替换）
+设置页 → 校验（账号、目录、玩家名、内存、Java 路径、窗口分辨率、GC、额外 JVM 参数、全屏等）→ settings.json（临时文件 + 原子替换）
+  ├─ 「登录并准备」→ IExternalAccountService.LoginAsync → YggdrasilAuthenticator 验证账号（要求 selectedProfile）→ 下载/校验 authlib-injector（官方或 BMCLAPI，SHA256）→ 仅内存会话
   └─ 「下载并安装 Java」→ IJavaInstallService（Mojang 官方运行时清单 → 逐文件下载/SHA1 → 数据目录 java/<component> → 探测）→ 填入 Java 路径
 
-点击「启动游戏」→ 校验启动请求 → 检查版本目录
+点击「启动游戏」→ 校验启动请求与账号（外置未登录/信息变更 → 禁用并提示）→ 检查版本目录
   └─ 解决 Java：手动探测，或发现（含数据目录 java 子目录中已下载的官方运行时）后按版本要求选择
        └─ 版本隔离策略（自动 / 始终隔离 / 始终共享）→ 计算本次游戏目录（与首页显示一致）
             └─ 启动前检查：解析后的 Libraries/Natives、客户端 jar、资源索引、隔离提示
                  ├─ 有阻断错误且未开启启动前自动补全 → 不启动，界面与日志列出缺失项
                  ├─ 开启启动前自动补全且有可补全错误 → 重新预检 → CompleteResourcesAsync（只补缺失/校验失败）→ 再预检 → 通过后继续；失败/仍缺文件/不可补全则不启动
-                 └─ 通过 → 构造 DefaultGameCore + LaunchSettings + OfflineAuthenticator
+                 └─ 通过 → 构造 DefaultGameCore + LaunchSettings + OfflineAuthenticator / YggdrasilAuthenticator（外置登录：加入 authlib-injector Agent 与 -Dauthlibinjector.noLogFile）
                       └─ GameLaunchOptionMapper（按版本覆盖优先，否则全局设置）：内存 → -Xms/-Xmx；GC → GcType；窗口 → --width/--height（全屏时不传）；额外 JVM 参数 → AdditionalJvmArguments；全屏 → AdvanceArguments = "--fullscreen"
                       └─ LaunchTaskAsync → 启动进度 / 游戏 stdout+stderr / 退出事件
                            └─ IProgress<LaunchLogEntry> → 首页日志面板与状态
@@ -319,15 +324,18 @@ flowchart LR
 | 日志 | `%LOCALAPPDATA%\FoxesLauncher\logs` | `~/Library/Logs/FoxesLauncher` | `<数据目录>/logs` |
 | 默认游戏目录 | `%APPDATA%\.minecraft` | `~/Library/Application Support/minecraft` | `~/.minecraft` |
 
+外置登录按需下载的 `authlib-injector-<版本>.jar` 保存在数据目录的 `authlib-injector/` 子目录（便携模式为 `<FOXESLAUNCHER_HOME>/data/authlib-injector/`）；认证服务器、邮箱与账号模式保存在配置目录的 `settings.json`，密码与访问令牌不落盘。
+
 ## 已知限制与设计取舍
 
-- **只支持离线启动**：没有账号系统，不接触微软凭据；离线玩家名只是本地生成的启动档案。骨架阶段账号解析器完全在内存中，不写入 `launcher_accounts.json`。
+- **账号范围**：支持离线模式与外置登录（第三方 Yggdrasil + authlib-injector）；**微软正版登录（Microsoft OAuth）尚未实现**，也不接触微软凭据。离线玩家名只是本地生成的启动档案；两种模式的账号解析器都只存在于本次进程内存中，不写入 `launcher_accounts.json`。外置登录的密码、访问令牌与登录状态同样只保存在内存中，不写入 `settings.json`、日志或磁盘；重启启动器需要重新登录。
+- **外置登录与 authlib-injector 的边界**：只支持 Yggdrasil 协议（`/authserver/authenticate`）与外置 authlib-injector；不实现微软 OAuth、多账号、令牌持久化/刷新或系统凭据库。认证服务器必须填写 Yggdrasil API 根地址（不要包含 `/authserver`），使用 HTTPS；仅 `localhost` / `127.0.0.1` / `::1` 允许 HTTP（便于本地认证服务器与测试）。登录要求认证服务器返回 `selectedProfile` 与访问令牌，否则无法确定档案；登录时验证一次，启动时由 ProjBobcat 的 `YggdrasilAuthenticator` 再次认证（可能产生两次认证请求），两次都使用内存中的凭据。authlib-injector 从官方 `latest.json` 获取最新版本（失败回退 BMCLAPI 镜像），下载后按元数据 SHA256 与 10 MB 大小上限校验，缓存到 `data/authlib-injector/authlib-injector-<版本>.jar`；元数据不可达时即使本地有缓存也不能完成登录；不提供自定义 Agent 版本、其它下载源或手动指定路径。启动时注入 `-Dauthlibinjector.noLogFile`（不写游戏目录 `authlib-injector.log`）与 `-javaagent:"<path>"=<API 根地址>`；Agent 路径支持空格（用引号包裹），但不能包含引号、等号或控制字符。不启用 authlib-injector 的 profile key / 聊天签名等额外功能；不保证与所有第三方认证服务器或所有 Minecraft 版本兼容。真实第三方服务器未验证，E2E 使用本地 mock Yggdrasil、真实 authlib-injector 1.2.8 与原版 1.21.8；认证服务器返回的档案名与 UUID 会作为游戏用户名/UUID，启动器只展示与使用 `selectedProfile`。authlib-injector 为第三方组件（AGPL-3.0，附 Java Agent 例外），不随应用分发，按需下载，详见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
 - **ProjBobcat 会写入游戏目录**：扫描已有版本时，其 `DefaultVersionLocator` 会创建 `versions/` 并向 `launcher_profiles.json` 写入档案条目。无版本或目录不存在时，本项目的适配层会提前返回，不创建 `versions/`。游戏目录需要可写；如果 `launcher_profiles.json` 损坏或不可读，版本扫描会返回空列表、启动会提示“无法准备启动环境”；安装、补全与预检同样依赖 locator，会以解析失败告终。当前不会自动重建损坏的档案，具体原因写入日志。后续计划替换档案存储或给出更明确的诊断与自愈。
 - **下载与补全的触发方式**：版本安装只在「安装版本」页点击安装时发生；默认情况下缺失文件只在首页点击「补全资源」时下载。可在设置中开启「启动前自动补全」：点击「启动游戏」时若预检有可补全问题，会先只补全缺失/校验失败的文件再启动（见下方边界）。没有后台校验、后台自动修复、断点续传或多源测速。补全只处理客户端 jar、运行库/本地库、资源索引与资源对象，不修复存档/配置，也不处理旧版 virtual assets 与 logging 配置。BMCLAPI 可能限流或重置连接，失败时会重试并回退官方源。原版安装目前仅支持带 `downloads.client` 与 `assetIndex` 的现代版本（正式版/快照）；更老的版本会返回明确错误。
 - **Java 选择是启发式的**：自动模式按版本 JSON 的 `javaVersion.majorVersion` 选择主版本一致或更高的 Java；未匹配到足够新的 Java 时会明确拒绝自动启动并提示。没有覆盖全部发行版安装位置；找不到时可在设置中手动指定，或使用下方说明的 Java 运行时下载。
 - **Java 运行时下载的边界**：在设置页手动选择主版本（8 / 17 / 21 / 25）后点击「下载并安装 Java」；只从 Mojang 官方运行时清单下载（按主版本映射到 `jre-legacy` / `java-runtime-gamma` / `java-runtime-delta` / `java-runtime-epsilon`），需要访问 `launchermeta.mojang.com` 与 `piston-data.mojang.com`，没有镜像、断点续传，也不会在缺少 Java 时自动提示或自动触发下载。每个运行时约 100 MB，安装到启动器数据目录的 `java/<component>`，重复安装会替换同组件目录；不修改系统 Java，不提供清理入口。官方清单没有 Linux arm64 等平台的运行时，这类平台会提示不支持。目前只在 Windows 上做了真机验证；下载的运行时由探测流程优先扫描，可通过「还原修改」或清空 Java 路径恢复自动/手动选择。
 - **启动前自动补全的边界**：默认关闭；开启后只在用户点击「启动游戏」时触发，且仅当重新预检报告存在可补全问题（`CanRepair`）时才自动调用补全；仍只处理客户端 jar、运行库/本地库、资源索引与资源对象，不修复损坏的版本 JSON、旧版 virtual assets、logging 配置、存档与 mods。补全复用与手动「补全资源」相同的下载/校验/镜像回退与进度/日志；补全失败、补全后预检仍有错误、或预检变为不可补全时不会启动并显示原因。不会进行后台自动修复或静默修复（必须用户点击启动）；不会改动其它版本与启动选项；自动补全前的重新预检会读取磁盘上的最新状态。补全期间复用首页预检进度条并禁用相关操作；不提供单独的取消按钮（可关闭启动器终止下载）。已实测 Windows 上原版 1.21.8（删除一个 lwjgl 运行库 → 自动只补 1 个文件并启动，退出码 0）；其它失败路径由单元测试覆盖。
-- **加载器与真实启动验证范围**：Windows 上已用真实 Fabric 1.21.8 模组实例验证自动隔离、加载器识别与启动（148 个 mod、退出码 0），用全新安装的原版 1.21.8 验证了安装、预检、补全与启动，在启动器内安装 Fabric 0.20.1 后加载 4 个 mod（共 50 个 mod 条目）正常启动，通过 Forge 官方安装器安装 Forge 58.1.26 启动到 `Minecraft* Forge 1.21.8` 标题画面（退出码 0），通过 Quilt Meta v3 安装 Quilt 0.30.2 启动到 `Minecraft* 1.21.8` 标题画面（日志显示 `Quilt Loader 0.30.2`，退出码 0），并通过 ForgeCDN 元数据/安装器与依赖预取安装 NeoForge 21.8.57 启动到 `Minecraft NeoForge* 1.21.8` 标题画面（日志显示 `Launching target 'neoforgeclient'` 与 `NeoForge mod loading, version 21.8.57`，退出码 0）。加载器来自版本 JSON / 安装器生成的 `mainClass` 与库，启动器**不需要也不执行“注入”**；目前**可以安装 Fabric、Quilt、Forge 与 NeoForge**：OptiFine、LiteLoader 等安装尚未实现。NeoForge 只实测了 Windows 上 1.21.8 + 21.8.57，且需要 `neoforged.forgecdn.net` 可达；其它 Minecraft 版本的版本前缀映射仅由单元测试覆盖。Linux/macOS 只在 CI 中验证了构建、测试与发布，尚未做真机游戏启动验证；微软/外置正版账号、旧版原版/整合包与后台自动修复也未验证；启动前自动补全只实测了原版 1.21.8；Modrinth 搜索与安装只在 Windows 上实测了 Fabric 1.21.8 + Sodium 0.7.3（真实搜索、下载、SHA1/大小校验并随游戏加载）。
+- **加载器与真实启动验证范围**：Windows 上已用真实 Fabric 1.21.8 模组实例验证自动隔离、加载器识别与启动（148 个 mod、退出码 0），用全新安装的原版 1.21.8 验证了安装、预检、补全与启动，在启动器内安装 Fabric 0.20.1 后加载 4 个 mod（共 50 个 mod 条目）正常启动，通过 Forge 官方安装器安装 Forge 58.1.26 启动到 `Minecraft* Forge 1.21.8` 标题画面（退出码 0），通过 Quilt Meta v3 安装 Quilt 0.30.2 启动到 `Minecraft* 1.21.8` 标题画面（日志显示 `Quilt Loader 0.30.2`，退出码 0），并通过 ForgeCDN 元数据/安装器与依赖预取安装 NeoForge 21.8.57 启动到 `Minecraft NeoForge* 1.21.8` 标题画面（日志显示 `Launching target 'neoforgeclient'` 与 `NeoForge mod loading, version 21.8.57`，退出码 0）。加载器来自版本 JSON / 安装器生成的 `mainClass` 与库，启动器**不需要也不执行加载器注入**；外置登录则通过 authlib-injector Java Agent 注入认证。目前**可以安装 Fabric、Quilt、Forge 与 NeoForge**：OptiFine、LiteLoader 等安装尚未实现。NeoForge 只实测了 Windows 上 1.21.8 + 21.8.57，且需要 `neoforged.forgecdn.net` 可达；其它 Minecraft 版本的版本前缀映射仅由单元测试覆盖。Linux/macOS 只在 CI 中验证了构建、测试与发布，尚未做真机游戏启动验证；微软正版账号、真实第三方 Yggdrasil 认证服务器、旧版原版/整合包与后台自动修复也未验证；启动前自动补全只实测了原版 1.21.8；Modrinth 搜索与安装只在 Windows 上实测了 Fabric 1.21.8 + Sodium 0.7.3（真实搜索、下载、SHA1/大小校验并随游戏加载）；外置登录只在 Windows 上以本地 mock Yggdrasil + 真实 authlib-injector 1.2.8 + 原版 1.21.8 验证（错误密码被拒、重启后需重新登录、游戏以 `AuthProbe` 启动退出码 0、退出登录后禁用启动）。
 - **实例管理的边界**：可以打开版本目录、显示 mod 数量、删除版本；删除不可恢复（含 mods、saves 与配置），不会备份，也不会清理 `launcher_profiles.json` 中残留的档案条目。版本重命名、备份/恢复与批量管理尚未实现。删除仅在本启动器认为“游戏未运行”时允许；如果游戏由其它进程启动，删除可能因文件占用而失败并给出提示。不要用「始终共享」模式下删除版本来清理共享目录的存档——共享模式下存档在 `.minecraft/saves`，不属于版本目录，不会被删除。
 - **Mod 管理的边界**：只管理 `versions/<版本名>/mods` 顶层的 `.jar` 与 `.jar.disabled` 文件；不识别其它扩展名、子目录 mod 与共享模式根目录 `mods`。禁用是追加 `.disabled` 后缀（加载器是否忽略取决于加载器本身，Fabric/Quilt 会忽略；Forge 也按扩展名忽略）；启用/禁用不会修改文件内容。若同一 mod 同时存在 `.jar` 与 `.jar.disabled`，启用/禁用会拒绝并提示先手动处理重复文件，不会覆盖。删除不可恢复、无备份；仅修改 mods 目录中的单个文件，不删除存档/配置。`mods` 目录若为链接（junction/符号链接）会拒绝启用/禁用与删除，避免改写外部目录；运行状态只来自本启动器当前会话，外部启动的游戏可能占用文件导致操作失败并提示。不读取 mod 元数据（名称取自文件名），不做依赖/版本兼容检查；Modrinth 搜索与安装见下条，CurseForge 未支持。
 - **Modrinth 搜索与安装的边界**：只支持 Fabric / Quilt / Forge / NeoForge 实例，首页选中原版、OptiFine 等其它加载器时显示不支持提示；筛选按实例声明的加载器精确匹配（Quilt 不会回退到 Fabric 版），并带上实例的 Minecraft 版本。搜索只返回相关度前 8 项，无分页、排序、类型/分类筛选、图标或项目页；安装只取版本列表中的最新兼容正式版（`release`），没有正式版时取首个兼容版本，不提供历史版本选择。不会自动安装依赖 mod，也不读取 Modrinth 的版本依赖字段；不检查已装 mod 的更新、不卸载、不解决冲突，也不读取 jar 元数据或判断实际运行兼容性。只下载版本的主文件（无主文件时取首个文件，要求 HTTPS、`.jar`、安全的纯文件名、大小不超过 256 MB），下载前查同名文件：SHA1 相同则跳过下载并提示，不同则拒绝覆盖并保留原文件；下载写入同目录临时 `.part` 文件，校验大小与 SHA1 后原子移动。仅写 `versions/<版本名>/mods`，不写共享模式根目录 `mods`；拒绝链接/联接形式的版本目录或 mods 目录、拒绝路径越界与项目 ID 非法。API 请求超时 30 秒、下载超时 180 秒；无镜像、无离线缓存，Modrinth 限流或网络失败只显示中文错误；没有下载进度百分比，只显示“正在安装…”与状态消息；安装后的 `.jar` 为启用状态，不处理 `.jar.disabled`。真实网络 E2E 只在 Windows 上验证了 Fabric 1.21.8 + Sodium 0.7.3（搜索、下载、SHA1/大小与游戏加载）；其它加载器、版本、mod 与失败路径由单元测试覆盖，CurseForge 未支持。
@@ -340,7 +348,7 @@ flowchart LR
 - **NeoForge 安装的边界**：元数据（版本列表）、安装器与安装器依赖全部来自 ForgeCDN 镜像（`neoforged.forgecdn.net` 的 `/api/maven/versions/releases/net/neoforged/neoforge` 与 `/releases/<maven 路径>`）；当前网络到 `maven.neoforged.net` 不可达，因此启动器会读取安装器内嵌的 `install_profile.json` 与 `version.json`，把其中 libraries 的 artifact 按 SHA1/大小从 ForgeCDN 预取到 `libraries`（1.21.8 / 21.8.57 共 56 个、约 19 MB），已存在且校验通过的文件跳过；缺少或校验失败时返回“准备 NeoForge 依赖失败”且不运行安装器。官方安装器的 `--mirror` 只影响 Mojang 下载、不改变它从 `maven.neoforged.net` 下载自身库的行为，因此这里没有使用 `--mirror`。版本列表按版本前缀映射过滤：1.21+ 用 `{次版本}.{补丁}.`（如 1.21.8 → `21.8.*`，共 56 个），1.20.1 → `47.1.*`、1.20.2 → `20.2.*`、1.20.3/4 → `20.4.*`、1.20.5/6 → `20.6.*`；稳定版（版本号不含 `-`）优先并按版本号倒序，默认最新稳定版，其它 Minecraft 版本没有映射时返回空列表；旧版映射仅经单元测试，未真机安装。版本目录固定为 `neoforge-<NeoForge 版本>`（不含 Minecraft 版本前缀）；已存在且是 NeoForge 实例（`inheritsFrom` 匹配且 `mainClass` 或库名带 NeoForge 特征）时跳过安装器只做资源补全，否则拒绝覆盖。需要先安装对应原版与可用 Java（按原版 JSON 的 `javaVersion.majorVersion` 选择；1.21.8 需要 Java 21）；安装耗时取决于网络，首次通常 1–3 分钟。安装器会更新 `launcher_profiles.json` 并可能创建/更新父版本客户端 jar，在游戏根目录留下 `neoforge-<版本>-installer.jar.log`；失败没有回滚，已下载的库与安装器写入的文件会保留。安装器使用 `--installClient`，进度没有百分比，只转发关键输出行（下载器输出另保留最后 30 行；进程整体 600 秒超时）。本机只在 Windows 上真机验证了 1.21.8 + NeoForge 21.8.57，Linux/macOS 与其它版本组合未验证。
 - **界面语言为简体中文**；暂未做多语言、深色主题与高对比度主题。当前固定浅色暖色主题。
 - **高 DPI / 小屏**：默认窗口为 1220×800（DIP），最小 1000×620；在 1366×768@150% 这类极小工作区下仍可能需要最大化或滚动，首页主视觉按固定宽度设计，尚未做断点式响应布局。
-- **无障碍**：主要文字对比度已按 WCAG AA 调整，侧边栏条目和仅图标的刷新按钮已提供可读名称；表单标签关联、状态实时播报（live region）与日志复制仍未实现。
+- **无障碍**：主要文字对比度已按 WCAG AA 调整，侧边栏条目、仅图标的刷新按钮与账号表单控件已提供可读名称；表单标签关联、状态实时播报（live region）与日志复制仍未实现。
 - **单实例与自动更新**尚未实现。
 - **许可证**：项目自身代码与原创资产采用 MIT（见 [LICENSE](LICENSE)）；PCL2 的任何代码、图片、音频等资源均未被复用。
 
@@ -361,6 +369,7 @@ flowchart LR
 - [.NET](https://dotnet.microsoft.com/)（MIT）与 [CommunityToolkit.Mvvm](https://github.com/CommunityToolkit/dotnet)（MIT）。
 - [Serilog](https://serilog.net/)（Apache-2.0）。
 - [Lucide](https://lucide.dev/)（ISC）：界面图标路径。
+- [authlib-injector](https://github.com/yushijinhun/authlib-injector)（AGPL-3.0，附 Java Agent 例外；不随应用分发，按需下载）：外置 Yggdrasil 登录的运行时 Agent。
 - 感谢 [PCL2](https://github.com/Meloong-Git/PCL) 社区在启动器功能与交互上的长期探索；本项目是独立实现，未使用其代码或资源。
 
 第三方组件的完整许可说明与版权信息见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。

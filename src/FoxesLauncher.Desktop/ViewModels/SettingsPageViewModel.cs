@@ -10,12 +10,13 @@ using Microsoft.Extensions.Logging;
 namespace FoxesLauncher.Desktop.ViewModels;
 
 /// <summary>
-/// “设置”页：编辑并校验游戏目录、Java、离线玩家名、内存、版本隔离、下载源与启动选项（窗口分辨率、GC、额外 JVM 参数）；可下载 Minecraft 官方 Java 运行时。
+/// “设置”页：管理账号（离线 / 外置 Yggdrasil 登录）、游戏目录、Java、离线玩家名、内存、版本隔离、下载源与启动选项（窗口分辨率、GC、额外 JVM 参数）；可下载 Minecraft 官方 Java 运行时。
 /// 只有点击“保存设置”才会持久化；切换页面会丢弃未保存的修改。
 /// </summary>
 public sealed partial class SettingsPageViewModel : PageViewModelBase
 {
     private readonly ISettingsService _settingsService;
+    private readonly IExternalAccountService _externalAccountService;
     private readonly IJavaRuntimeProvider _javaRuntimeProvider;
     private readonly IJavaInstallService _javaInstallService;
     private readonly IAppPaths _appPaths;
@@ -27,6 +28,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
 
     public SettingsPageViewModel(
         ISettingsService settingsService,
+        IExternalAccountService externalAccountService,
         IJavaRuntimeProvider javaRuntimeProvider,
         IJavaInstallService javaInstallService,
         IAppPaths appPaths,
@@ -34,6 +36,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         : base(PageKeys.Settings)
     {
         _settingsService = settingsService;
+        _externalAccountService = externalAccountService;
         _javaRuntimeProvider = javaRuntimeProvider;
         _javaInstallService = javaInstallService;
         _appPaths = appPaths;
@@ -70,6 +73,19 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         ];
         SelectedDownloadSource = DownloadSourceOptions[0];
 
+        AccountModeOptions =
+        [
+            new(
+                AccountMode.Offline,
+                "离线模式（默认）",
+                "不需要账号，使用离线玩家名；适合单机与本地测试。"),
+            new(
+                AccountMode.ExternalYggdrasil,
+                "外置登录（Yggdrasil / authlib-injector）",
+                "使用第三方 Yggdrasil 认证服务器；登录时验证凭据并准备 authlib-injector，启动时再次认证并注入游戏。")
+        ];
+        SelectedAccountMode = AccountModeOptions[0];
+
         GcModeOptions = GcModeOption.CreateDefaults();
         SelectedGcMode = GcModeOptions[0];
 
@@ -103,6 +119,57 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
 
     [ObservableProperty]
     public partial string PlayerName { get; set; } = string.Empty;
+
+    public IReadOnlyList<AccountModeOption> AccountModeOptions { get; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsExternalAccountSelected))]
+    [NotifyPropertyChangedFor(nameof(IsOfflineAccountSelected))]
+    [NotifyCanExecuteChangedFor(nameof(LoginExternalAccountCommand))]
+    public partial AccountModeOption SelectedAccountMode { get; set; } = null!;
+
+    public bool IsExternalAccountSelected => SelectedAccountMode?.Mode == AccountMode.ExternalYggdrasil;
+
+    public bool IsOfflineAccountSelected => SelectedAccountMode?.Mode == AccountMode.Offline;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(LoginExternalAccountCommand))]
+    public partial string ExternalAuthServer { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(LoginExternalAccountCommand))]
+    public partial string ExternalEmail { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(LoginExternalAccountCommand))]
+    public partial string ExternalPassword { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(LoginExternalAccountCommand))]
+    [NotifyCanExecuteChangedFor(nameof(LogoutExternalAccountCommand))]
+    [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ReloadCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadJavaCommand))]
+    [NotifyPropertyChangedFor(nameof(ExternalLoginButtonText))]
+    public partial bool IsLoggingInExternalAccount { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(LogoutExternalAccountCommand))]
+    public partial bool IsExternalLoggedIn { get; set; }
+
+    public string ExternalLoginButtonText => IsLoggingInExternalAccount ? "登录中…" : "登录并准备";
+
+    [ObservableProperty]
+    public partial string ExternalAccountStatusMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasExternalAccountStatus { get; set; }
+
+    [ObservableProperty]
+    public partial bool ExternalAccountStatusIsError { get; set; }
+
+    [ObservableProperty]
+    public partial bool ExternalAccountStatusIsSuccess { get; set; }
 
     [ObservableProperty]
     public partial decimal MinMemoryMb { get; set; } = LauncherRules.DefaultMinMemoryMb;
@@ -179,6 +246,8 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(SaveCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReloadCommand))]
     [NotifyCanExecuteChangedFor(nameof(DownloadJavaCommand))]
+    [NotifyCanExecuteChangedFor(nameof(LoginExternalAccountCommand))]
+    [NotifyCanExecuteChangedFor(nameof(LogoutExternalAccountCommand))]
     public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
@@ -214,7 +283,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         await DetectJavaAsync();
     }
 
-    private bool CanDownloadJava() => !IsDownloadingJava && !IsLoading;
+    private bool CanDownloadJava() => !IsDownloadingJava && !IsLoading && !IsLoggingInExternalAccount;
 
     [RelayCommand(CanExecute = nameof(CanDownloadJava))]
     private async Task DownloadJavaAsync()
@@ -313,9 +382,9 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         }
     }
 
-    private bool CanSave() => !IsLoading && !_isSaving;
+    private bool CanSave() => !IsLoading && !_isSaving && !IsLoggingInExternalAccount;
 
-    private bool CanReload() => !IsLoading && !_isSaving;
+    private bool CanReload() => !IsLoading && !_isSaving && !IsLoggingInExternalAccount;
 
     [RelayCommand(CanExecute = nameof(CanSave))]
     private async Task SaveAsync()
@@ -326,6 +395,8 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         _isSaving = true;
         SaveCommand.NotifyCanExecuteChanged();
         ReloadCommand.NotifyCanExecuteChanged();
+        LoginExternalAccountCommand.NotifyCanExecuteChanged();
+        LogoutExternalAccountCommand.NotifyCanExecuteChanged();
 
         ClearSaveStatus();
         try
@@ -360,6 +431,8 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
             _isSaving = false;
             SaveCommand.NotifyCanExecuteChanged();
             ReloadCommand.NotifyCanExecuteChanged();
+            LoginExternalAccountCommand.NotifyCanExecuteChanged();
+            LogoutExternalAccountCommand.NotifyCanExecuteChanged();
         }
     }
 
@@ -443,6 +516,12 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         GameDirectory = settings.GameDirectory;
         JavaExecutablePath = settings.JavaExecutablePath ?? string.Empty;
         PlayerName = settings.PlayerName;
+        SelectedAccountMode = AccountModeOptions.FirstOrDefault(option => option.Mode == settings.AccountMode)
+                              ?? AccountModeOptions[0];
+        ExternalAuthServer = settings.ExternalAuthServer;
+        ExternalEmail = settings.ExternalEmail;
+        ExternalPassword = string.Empty;
+        UpdateExternalAccountState();
         MinMemoryMb = settings.MinMemoryMb;
         MaxMemoryMb = settings.MaxMemoryMb;
         SelectedVersionIsolation = VersionIsolationOptions.FirstOrDefault(option => option.Mode == settings.VersionIsolationMode)
@@ -462,6 +541,9 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         GameDirectory = GameDirectory,
         JavaExecutablePath = string.IsNullOrWhiteSpace(JavaExecutablePath) ? null : JavaExecutablePath,
         PlayerName = PlayerName,
+        AccountMode = SelectedAccountMode.Mode,
+        ExternalAuthServer = ExternalAuthServer,
+        ExternalEmail = ExternalEmail,
         MinMemoryMb = ToInt(MinMemoryMb),
         MaxMemoryMb = ToInt(MaxMemoryMb),
         VersionIsolationMode = SelectedVersionIsolation.Mode,
@@ -473,6 +555,130 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         LaunchFullscreen = LaunchFullscreen,
         AutoRepairBeforeLaunch = AutoRepairBeforeLaunch
     };
+
+    private bool CanLoginExternalAccount() =>
+        !IsLoading &&
+        !_isSaving &&
+        !IsLoggingInExternalAccount &&
+        IsExternalAccountSelected &&
+        !string.IsNullOrWhiteSpace(ExternalAuthServer) &&
+        !string.IsNullOrWhiteSpace(ExternalEmail) &&
+        !string.IsNullOrEmpty(ExternalPassword);
+
+    private bool CanLogoutExternalAccount() => IsExternalLoggedIn && !IsLoggingInExternalAccount;
+
+    [RelayCommand(CanExecute = nameof(CanLoginExternalAccount))]
+    private async Task LoginExternalAccountAsync()
+    {
+        if (IsLoggingInExternalAccount)
+            return;
+
+        var errors = ExternalAccountRules.ValidateLogin(ExternalAuthServer, ExternalEmail, ExternalPassword);
+        if (errors.Count > 0)
+        {
+            SetExternalAccountStatus(string.Join(" ", errors), isError: true);
+            return;
+        }
+
+        // 规范化后发请求，避免用户粘贴末尾斜杠导致认证地址拼接为 //authserver。
+        ExternalAuthServer = ExternalAccountRules.NormalizeAuthServer(ExternalAuthServer);
+        ExternalEmail = ExternalAccountRules.NormalizeEmail(ExternalEmail);
+        IsLoggingInExternalAccount = true;
+        SetExternalAccountStatus("正在验证外置账号并准备 authlib-injector…", isError: false);
+        try
+        {
+            var result = await _externalAccountService.LoginAsync(ExternalAuthServer, ExternalEmail, ExternalPassword);
+            if (!result.Succeeded)
+            {
+                UpdateExternalAccountState();
+                var message = result.ErrorMessage ?? "外置登录失败。";
+                SetExternalAccountStatus(message, isError: true);
+                _logger.LogWarning("{Message}", SensitiveDataRedactor.RedactAndTruncate(message, 300));
+                return;
+            }
+
+            ExternalPassword = string.Empty;
+            UpdateExternalAccountState();
+            var saved = _settingsService.Current;
+            var savedMatches = saved is not null &&
+                               saved.AccountMode == AccountMode.ExternalYggdrasil &&
+                               string.Equals(ExternalAccountRules.NormalizeAuthServer(saved.ExternalAuthServer), ExternalAuthServer, StringComparison.OrdinalIgnoreCase) &&
+                               string.Equals(ExternalAccountRules.NormalizeEmail(saved.ExternalEmail), ExternalEmail, StringComparison.OrdinalIgnoreCase);
+            SetExternalAccountStatus(
+                savedMatches
+                    ? $"已登录：{result.PlayerName}。返回首页即可启动。"
+                    : $"已登录：{result.PlayerName}。请点击「保存设置」保存账号模式与服务器后再启动。",
+                isError: false);
+            _logger.LogInformation("外置登录成功：{PlayerName}", result.PlayerName);
+        }
+        catch (Exception exception)
+        {
+            UpdateExternalAccountState();
+            var message = "外置登录失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300);
+            SetExternalAccountStatus(message, isError: true);
+            _logger.LogWarning("外置登录出现未处理的错误：{ExceptionType}: {Message}", exception.GetType().Name, SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300));
+        }
+        finally
+        {
+            IsLoggingInExternalAccount = false;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanLogoutExternalAccount))]
+    private void LogoutExternalAccount()
+    {
+        _externalAccountService.Logout();
+        ExternalPassword = string.Empty;
+        UpdateExternalAccountState();
+        SetExternalAccountStatus("已退出外置登录；本次运行中的登录状态与密码已清除。", isError: false);
+        _logger.LogInformation("已退出外置登录");
+    }
+
+    private void UpdateExternalAccountState()
+    {
+        var session = _externalAccountService.CurrentSession;
+        IsExternalLoggedIn = session is not null;
+        if (!IsExternalAccountSelected)
+        {
+            ClearExternalAccountStatus();
+            return;
+        }
+
+        if (session is null)
+        {
+            ClearExternalAccountStatus();
+            return;
+        }
+
+        var expectedServer = ExternalAccountRules.NormalizeAuthServer(ExternalAuthServer);
+        var expectedEmail = ExternalAccountRules.NormalizeEmail(ExternalEmail);
+        var matches = string.Equals(ExternalAccountRules.NormalizeAuthServer(session.AuthServer), expectedServer, StringComparison.OrdinalIgnoreCase) &&
+                      string.Equals(ExternalAccountRules.NormalizeEmail(session.Email), expectedEmail, StringComparison.OrdinalIgnoreCase);
+        if (matches)
+        {
+            SetExternalAccountStatus($"已登录：{session.PlayerName}（{session.AuthServer}）。", isError: false);
+        }
+        else
+        {
+            SetExternalAccountStatus("已登录的账号与当前填写的服务器或邮箱不一致；请重新登录，或先退出登录。", isError: true);
+        }
+    }
+
+    private void SetExternalAccountStatus(string message, bool isError)
+    {
+        ExternalAccountStatusMessage = SensitiveDataRedactor.RedactAndTruncate(message, 500);
+        HasExternalAccountStatus = true;
+        ExternalAccountStatusIsError = isError;
+        ExternalAccountStatusIsSuccess = !isError;
+    }
+
+    private void ClearExternalAccountStatus()
+    {
+        ExternalAccountStatusMessage = string.Empty;
+        HasExternalAccountStatus = false;
+        ExternalAccountStatusIsError = false;
+        ExternalAccountStatusIsSuccess = false;
+    }
 
     private static int ToInt(decimal value)
     {

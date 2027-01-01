@@ -110,7 +110,7 @@
                 </StackPanel>
                 <TextBlock Text="ProjBobcat 2.1.2" FontSize="15" FontWeight="SemiBold"
                            Foreground="{DynamicResource SidebarTextBrush}" />
-                <TextBlock Text="版本发现 · 离线启动" FontSize="11"
+                <TextBlock Text="版本发现 · 账号登录" FontSize="11"
                            Foreground="{DynamicResource SidebarMutedBrush}" />
               </StackPanel>
             </Border>

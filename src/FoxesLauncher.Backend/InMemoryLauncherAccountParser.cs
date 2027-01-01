@@ -6,10 +6,11 @@ namespace FoxesLauncher.Backend;
 /// <summary>
 /// 仅用于当前进程的账号解析器。
 ///
-/// 骨架阶段只有离线启动，不需要把账号写入共享的 .minecraft/launcher_accounts.json；
+/// 离线启动与外置 Yggdrasil 登录都不需要把账号写入共享的 .minecraft/launcher_accounts.json；
 /// 同时这也绕开了 ProjBobcat 2.1.2 中 DefaultLauncherAccountParser 的 required 成员
 /// 与构造函数冲突的问题（CS9035），并避免无权限写入游戏目录时认证失败。
-/// 后续接入微软/外置登录时，应替换为持久化、加密保存的账号存储。
+/// 外置登录的密码与访问令牌另外保存在 ExternalAccountService 的内存会话中；
+/// 后续接入微软账号时，应替换为持久化、加密保存（系统凭据库）的账号存储。
 /// </summary>
 internal sealed class InMemoryLauncherAccountParser : ILauncherAccountParser
 {
@@ -92,6 +93,6 @@ internal sealed class InMemoryLauncherAccountParser : ILauncherAccountParser
 
     public void Save()
     {
-        // 有意不落盘：离线账号只需在本次进程内完成启动参数绑定。
+        // 有意不落盘：离线与外置账号都只在本次进程内完成启动参数绑定。
     }
 }

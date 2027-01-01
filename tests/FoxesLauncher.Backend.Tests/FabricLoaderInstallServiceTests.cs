@@ -204,7 +204,7 @@ public sealed class FabricLoaderInstallServiceTests
             Assert.Equal(InstallStage.Completed, progress.Values.Last().Stage);
 
             // 真实启动后端应能识别为新 Fabric 版本，并通过启动前检查。
-            using var launcher = new ProjBobcatGameLauncher(new FakeJavaRuntimeProvider(), NullLogger<ProjBobcatGameLauncher>.Instance);
+            using var launcher = LauncherTestSupport.Create(new FakeJavaRuntimeProvider());
             var installed = await launcher.GetInstalledVersionsAsync(game);
             Assert.Equal(2, installed.Count);
             var fabric = installed.Single(version => version.Id == TargetId);

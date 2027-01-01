@@ -20,8 +20,21 @@ public static class LaunchRequestValidator
             !Path.IsPathFullyQualified(request.GameDirectory))
             errors.Add("游戏目录必须是绝对路径。");
 
-        if (!LauncherRules.IsValidPlayerName(request.PlayerName))
-            errors.Add("离线玩家名需为 3–16 位字母、数字或下划线。");
+        if (!Enum.IsDefined(request.AccountMode))
+            errors.Add("账号类型无效。");
+
+        if (request.AccountMode == AccountMode.Offline)
+        {
+            if (!LauncherRules.IsValidPlayerName(request.PlayerName))
+                errors.Add("离线玩家名需为 3–16 位字母、数字或下划线。");
+        }
+        else if (request.AccountMode == AccountMode.ExternalYggdrasil)
+        {
+            if (ExternalAccountRules.ValidateAuthServer(request.ExternalAuthServer) is { } authServerError)
+                errors.Add(authServerError);
+            if (ExternalAccountRules.ValidateEmail(request.ExternalEmail) is { } externalEmailError)
+                errors.Add(externalEmailError);
+        }
 
         if (request.MaxMemoryMb is < LauncherRules.MinAllowedMemoryMb or > LauncherRules.MaxAllowedMemoryMb)
             errors.Add($"最大内存必须在 {LauncherRules.MinAllowedMemoryMb} MB 到 {LauncherRules.MaxAllowedMemoryMb} MB 之间。");

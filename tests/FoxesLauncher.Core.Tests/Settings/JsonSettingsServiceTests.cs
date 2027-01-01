@@ -217,6 +217,62 @@ public sealed class JsonSettingsServiceTests
         Assert.DoesNotContain("enableVersionIsolation", json);
     }
 
+    [Fact]
+    public async Task LoadAsync_WhenFileMissing_AccountDefaultsToOffline()
+    {
+        using var paths = new TestAppPaths();
+        using var service = CreateService(paths);
+
+        var settings = await service.LoadAsync();
+
+        Assert.Equal(AccountMode.Offline, settings.AccountMode);
+        Assert.Equal(string.Empty, settings.ExternalAuthServer);
+        Assert.Equal(string.Empty, settings.ExternalEmail);
+    }
+
+    [Fact]
+    public async Task SaveAsync_ExternalAccount_RoundTripsWithoutPersistingPassword()
+    {
+        using var paths = new TestAppPaths();
+        var settings = LauncherSettings.CreateDefault(paths.DefaultGameDirectory) with
+        {
+            AccountMode = AccountMode.ExternalYggdrasil,
+            ExternalAuthServer = "https://example.com/api/yggdrasil",
+            ExternalEmail = "player@example.com"
+        };
+
+        using (var service = CreateService(paths))
+            await service.SaveAsync(settings);
+
+        var json = await File.ReadAllTextAsync(paths.SettingsFilePath);
+        Assert.Contains("\"accountMode\": \"externalYggdrasil\"", json);
+        Assert.Contains("\"externalAuthServer\": \"https://example.com/api/yggdrasil\"", json);
+        Assert.Contains("\"externalEmail\": \"player@example.com\"", json);
+        Assert.DoesNotContain("password", json, StringComparison.OrdinalIgnoreCase);
+
+        using var reloadedService = CreateService(paths);
+        var reloaded = await reloadedService.LoadAsync();
+        Assert.Equal(settings, reloaded);
+    }
+
+    [Fact]
+    public async Task SaveAsync_ExternalAccountWithInvalidServer_ThrowsAndDoesNotWriteFile()
+    {
+        using var paths = new TestAppPaths();
+        using var service = CreateService(paths);
+        var settings = LauncherSettings.CreateDefault(paths.DefaultGameDirectory) with
+        {
+            AccountMode = AccountMode.ExternalYggdrasil,
+            ExternalAuthServer = "http://example.com/api/yggdrasil",
+            ExternalEmail = "player@example.com"
+        };
+
+        var exception = await Assert.ThrowsAsync<SettingsValidationException>(() => service.SaveAsync(settings));
+
+        Assert.Contains(exception.Errors, error => error.Contains("HTTPS", StringComparison.Ordinal));
+        Assert.False(File.Exists(paths.SettingsFilePath));
+    }
+
     private static JsonSettingsService CreateService(TestAppPaths paths) =>
         new(paths, NullLogger<JsonSettingsService>.Instance);
 }

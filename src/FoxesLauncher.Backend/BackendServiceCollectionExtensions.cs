@@ -24,6 +24,8 @@ public static class BackendServiceCollectionExtensions
         services.AddSingleton<ILoaderInstallService, CompositeLoaderInstallService>();
         services.AddSingleton<IGameInstanceService, GameInstanceService>();
         services.AddSingleton<IModCatalogService, ModrinthService>();
+        services.AddSingleton<ExternalAccountService>();
+        services.AddSingleton<IExternalAccountService>(provider => provider.GetRequiredService<ExternalAccountService>());
 
         // 安装与补全自行用取消令牌控制每次请求的超时；HttpClient 默认的 100 秒总超时会截断慢速大文件。
         services.AddHttpClient(GameInstallService.HttpClientName, client => client.Timeout = Timeout.InfiniteTimeSpan);

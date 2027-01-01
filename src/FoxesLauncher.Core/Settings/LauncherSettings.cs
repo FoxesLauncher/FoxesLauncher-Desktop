@@ -16,6 +16,15 @@ public sealed record LauncherSettings
     /// <summary>离线模式玩家名。</summary>
     public string PlayerName { get; init; } = LauncherRules.DefaultPlayerName;
 
+    /// <summary>启动账号类型，默认离线；外置登录的密码与访问令牌不会写入设置文件。</summary>
+    public AccountMode AccountMode { get; init; } = AccountMode.Offline;
+
+    /// <summary>外置 Yggdrasil 认证服务器的 API 根地址（仅账号类型为外置登录时使用）。</summary>
+    public string ExternalAuthServer { get; init; } = string.Empty;
+
+    /// <summary>外置登录的邮箱/用户名（仅账号类型为外置登录时使用；密码不保存）。</summary>
+    public string ExternalEmail { get; init; } = string.Empty;
+
     public int MinMemoryMb { get; init; } = LauncherRules.DefaultMinMemoryMb;
 
     public int MaxMemoryMb { get; init; } = LauncherRules.DefaultMaxMemoryMb;

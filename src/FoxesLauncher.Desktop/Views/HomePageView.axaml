@@ -53,7 +53,7 @@
                         BorderThickness="1" CornerRadius="99" Padding="11,6">
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <Ellipse Width="6" Height="6" Fill="#7CD8A8" VerticalAlignment="Center" />
-                    <TextBlock Text="离线模式" FontSize="11.5" FontWeight="Medium"
+                    <TextBlock Text="{Binding AccountModeLabel}" FontSize="11.5" FontWeight="Medium"
                                Foreground="{DynamicResource HeroTextBrush}" />
                   </StackPanel>
                 </Border>
@@ -110,6 +110,9 @@
                 <TextBlock Text="{Binding SelectedVersionLaunchLabel}" FontSize="11"
                            Foreground="{DynamicResource InkMutedBrush}" TextWrapping="Wrap"
                            ToolTip.Tip="{Binding SelectedVersionLaunchLabel}" />
+                <TextBlock Text="{Binding AccountHint}" FontSize="11"
+                           Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap"
+                           IsVisible="{Binding HasAccountHint}" />
 
                 <!-- 实例操作：打开目录 / 管理 mod / 启动设置 / 删除版本（带二次确认） -->
                 <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="8">

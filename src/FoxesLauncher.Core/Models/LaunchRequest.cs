@@ -16,6 +16,15 @@ public sealed record LaunchRequest
     /// <summary>离线模式使用的玩家名。</summary>
     public required string PlayerName { get; init; }
 
+    /// <summary>本次启动使用的账号类型，默认离线；外置登录由后端读取内存会话并使用 authlib-injector。</summary>
+    public AccountMode AccountMode { get; init; } = AccountMode.Offline;
+
+    /// <summary>外置登录的认证服务器 API 根地址（用于与内存会话匹配；不含密码）。</summary>
+    public string ExternalAuthServer { get; init; } = string.Empty;
+
+    /// <summary>外置登录的邮箱/用户名（用于与内存会话匹配；不含密码）。</summary>
+    public string ExternalEmail { get; init; } = string.Empty;
+
     public int MinMemoryMb { get; init; } = LauncherRules.DefaultMinMemoryMb;
 
     public int MaxMemoryMb { get; init; } = LauncherRules.DefaultMaxMemoryMb;

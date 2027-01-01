@@ -20,25 +20,31 @@ namespace FoxesLauncher.Backend;
 
 /// <summary>
 /// 基于 ProjBobcat 2.1.2 的启动后端。
-/// 负责版本枚举、Java 选择、离线认证、启动配置映射，以及把 ProjBobcat 的事件转换为 Core 层的日志进度。
+/// 负责版本枚举、Java 选择、离线/外置 Yggdrasil 认证与 authlib-injector 注入、启动配置映射，以及把 ProjBobcat 的事件转换为 Core 层的日志进度。
 /// </summary>
 public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
 {
     private const string LauncherName = "Foxes";
 
     // ProjBobcat 使用 clientToken 生成启动器档案；同一启动器保持稳定即可。
-    private static readonly Guid ClientToken = new("f0e5a0d1-7c3b-4a5e-9d2f-1b6c8e4a2d70");
+    internal static readonly Guid ClientToken = new("f0e5a0d1-7c3b-4a5e-9d2f-1b6c8e4a2d70");
 
     private readonly IJavaRuntimeProvider _javaRuntimeProvider;
+    private readonly IHttpClientFactory _httpClientFactory;
+    private readonly ExternalAccountService _externalAccountService;
     private readonly ILogger<ProjBobcatGameLauncher> _logger;
     private readonly ConcurrentDictionary<Guid, LaunchSession> _sessions = new();
     private bool _disposed;
 
     public ProjBobcatGameLauncher(
         IJavaRuntimeProvider javaRuntimeProvider,
+        IHttpClientFactory httpClientFactory,
+        ExternalAccountService externalAccountService,
         ILogger<ProjBobcatGameLauncher> logger)
     {
         _javaRuntimeProvider = javaRuntimeProvider;
+        _httpClientFactory = httpClientFactory;
+        _externalAccountService = externalAccountService;
         _logger = logger;
     }
 
@@ -197,6 +203,45 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
         if (validationErrors.Count > 0)
             return Fail(string.Join(" ", validationErrors), stopwatch, progress);
 
+        ExternalAccountLaunchContext? externalAccount = null;
+        IReadOnlyList<string> injectedJvmArguments = [];
+        if (request.AccountMode == AccountMode.ExternalYggdrasil)
+        {
+            // 在解析版本/预检之前先确认内存会话与 Agent 就绪，避免缺账号时仍进行下载与扫描。
+            if (!_externalAccountService.TryGetLaunchContext(request.ExternalAuthServer, request.ExternalEmail, out var context))
+            {
+                return Fail(
+                    "外置账号尚未登录或账号信息已变更；请前往「设置」→「账号」重新登录后再启动。",
+                    stopwatch,
+                    progress);
+            }
+
+            if (!File.Exists(context.AuthlibInjectorPath))
+            {
+                return Fail(
+                    "authlib-injector 文件不存在；请前往「设置」→「账号」重新登录以重新准备。",
+                    stopwatch,
+                    progress);
+            }
+
+            try
+            {
+                injectedJvmArguments = ExternalAuthLaunchArguments.Build(
+                    context.AuthlibInjectorPath,
+                    context.Info.AuthServer);
+            }
+            catch (ArgumentException exception)
+            {
+                return Fail("无法构造外置登录启动参数：" + exception.Message, stopwatch, progress, exception);
+            }
+
+            externalAccount = context;
+            Report(
+                progress,
+                LaunchLogKind.Launcher,
+                $"外置登录：{context.Info.PlayerName}（{context.Info.AuthServer}），authlib-injector {context.AuthlibInjectorVersion}。");
+        }
+
         string root;
         try
         {
@@ -305,6 +350,25 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
 
             var gameOptions = GameLaunchOptionMapper.Map(request);
 
+            var accountParser = locator.LauncherAccountParser
+                ?? throw new InvalidOperationException("ProjBobcat 账号解析器未初始化。");
+            IAuthenticator authenticator = externalAccount is null
+                ? new OfflineAuthenticator
+                {
+                    Username = request.PlayerName,
+                    LauncherAccountParser = accountParser
+                }
+                : new YggdrasilAuthenticator
+                {
+                    Email = externalAccount.Info.Email,
+                    Password = externalAccount.Password,
+                    AuthServer = externalAccount.Info.AuthServer,
+                    HttpClientFactory = new ExternalAuthHttpClientFactory(
+                        _httpClientFactory,
+                        TimeSpan.FromSeconds(ExternalAccountService.AuthTimeoutSeconds)),
+                    LauncherAccountParser = accountParser
+                };
+
             var launchSettings = new LaunchSettings
             {
                 GameName = string.IsNullOrWhiteSpace(versionInfo.Name) ? versionId : versionInfo.Name,
@@ -314,12 +378,7 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
                 UseShellExecute = false,
                 NativeReplacementPolicy = NativeReplacementPolicy.Disabled,
                 VersionLocator = locator,
-                Authenticator = new OfflineAuthenticator
-                {
-                    Username = request.PlayerName,
-                    LauncherAccountParser = locator.LauncherAccountParser
-                        ?? throw new InvalidOperationException("ProjBobcat 账号解析器未初始化。")
-                },
+                Authenticator = authenticator,
                 VersionInsulation = useVersionIsolation,
                 LauncherName = LauncherName,
                 EnableXmlLoggingOutput = false,
@@ -333,7 +392,7 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
                     MaxMemory = gameOptions.MaxMemoryMb,
                     GcType = gameOptions.GcType,
                     Resolution = gameOptions.Resolution,
-                    AdditionalJvmArguments = gameOptions.AdditionalJvmArguments,
+                    AdditionalJvmArguments = [.. gameOptions.AdditionalJvmArguments, .. injectedJvmArguments],
                     // ProjBobcat 2.1.2 的 ParseAdditionalArguments 在 ServerSettings 与回退 ServerSettings 均为 null 时提前返回，
                     // AdvanceArguments 不会被输出（--fullscreen 无法追加）。这里传一个默认（空地址/端口 0）对象：
                     // IsDefault() 为 true，不会产生任何服务器参数，只是让解析继续走到 AdvanceArguments。
@@ -367,7 +426,8 @@ public sealed class ProjBobcatGameLauncher : IGameLauncher, IDisposable
                     error?.Error,
                     error?.ErrorMessage,
                     error?.Cause,
-                    error?.Exception);
+                    error?.Exception,
+                    externalAccount is not null);
                 ReleaseSession(session.Id);
                 return Fail(errorMessage, stopwatch, progress);
             }

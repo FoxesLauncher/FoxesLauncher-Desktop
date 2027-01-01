@@ -44,12 +44,13 @@ internal static class LaunchLogSanitizer
         string? error,
         string? errorMessage,
         string? cause,
-        Exception? exception)
+        Exception? exception,
+        bool externalAccount = false)
     {
         var prefix = errorType switch
         {
             LaunchErrorType.NoJava => "未找到可用的 Java 运行时",
-            LaunchErrorType.AuthFailed => "离线认证失败",
+            LaunchErrorType.AuthFailed => externalAccount ? "外置账号认证失败" : "账号认证失败",
             LaunchErrorType.DecompressFailed => "解压游戏运行库失败",
             LaunchErrorType.UnsupportedOperatingSystem => "当前操作系统不受支持",
             LaunchErrorType.IncompleteArguments => "启动参数不完整",

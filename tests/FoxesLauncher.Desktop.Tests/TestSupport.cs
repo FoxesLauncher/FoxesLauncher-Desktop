@@ -196,6 +196,46 @@ internal sealed class FakeModCatalogService : IModCatalogService
     }
 }
 
+internal sealed class FakeExternalAccountService : IExternalAccountService
+{
+    public ExternalAccountSessionInfo? CurrentSession { get; set; }
+
+    public Func<string, string, string, ExternalAccountLoginResult>? LoginHandler { get; set; }
+
+    public int LoginCount { get; private set; }
+
+    public string? LastAuthServer { get; private set; }
+
+    public string? LastEmail { get; private set; }
+
+    public string? LastPassword { get; private set; }
+
+    public int LogoutCount { get; private set; }
+
+    public Task<ExternalAccountLoginResult> LoginAsync(
+        string authServer,
+        string email,
+        string password,
+        CancellationToken cancellationToken = default)
+    {
+        LoginCount++;
+        LastAuthServer = authServer;
+        LastEmail = email;
+        LastPassword = password;
+        CurrentSession = null;
+        if (LoginHandler is null)
+            return Task.FromResult(ExternalAccountLoginResult.Failure("测试未配置 LoginHandler。"));
+
+        return Task.FromResult(LoginHandler(authServer, email, password));
+    }
+
+    public void Logout()
+    {
+        LogoutCount++;
+        CurrentSession = null;
+    }
+}
+
 internal sealed class FakeGameLauncher : IGameLauncher
 {
     public List<GameVersion> Versions { get; set; } = [];

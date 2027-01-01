@@ -180,7 +180,7 @@ public sealed class NeoForgeLoaderInstallServiceTests
             Assert.Empty(Directory.EnumerateFiles(game, "*.part", SearchOption.AllDirectories));
 
             // 真实启动后端应识别为 NeoForge 版本并通过启动前检查。
-            using var launcher = new ProjBobcatGameLauncher(new FakeJavaRuntimeProvider(), NullLogger<ProjBobcatGameLauncher>.Instance);
+            using var launcher = LauncherTestSupport.Create(new FakeJavaRuntimeProvider());
             var installed = await launcher.GetInstalledVersionsAsync(game);
             Assert.Equal(2, installed.Count);
             var neoForge = installed.Single(version => version.Id == NeoForgeFixture.TargetId);

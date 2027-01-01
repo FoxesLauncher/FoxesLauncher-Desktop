@@ -129,6 +129,59 @@ public sealed class LaunchRequestValidatorTests
         Assert.Empty(errors);
     }
 
+    [Fact]
+    public void Validate_ExternalAccountRequest_DoesNotRequireOfflinePlayerName()
+    {
+        var request = CreateRequest() with
+        {
+            AccountMode = AccountMode.ExternalYggdrasil,
+            PlayerName = "bad name",
+            ExternalAuthServer = "https://example.com/api/yggdrasil",
+            ExternalEmail = "player@example.com"
+        };
+
+        Assert.Empty(LaunchRequestValidator.Validate(request));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("http://example.com/api/yggdrasil")]
+    [InlineData("https://example.com/api/yggdrasil/authserver")]
+    public void Validate_ExternalAccountRequest_WithInvalidServer_IsRejected(string authServer)
+    {
+        var request = CreateRequest() with
+        {
+            AccountMode = AccountMode.ExternalYggdrasil,
+            ExternalAuthServer = authServer,
+            ExternalEmail = "player@example.com"
+        };
+
+        Assert.NotEmpty(LaunchRequestValidator.Validate(request));
+    }
+
+    [Fact]
+    public void Validate_ExternalAccountRequest_WithInvalidEmail_IsRejected()
+    {
+        var request = CreateRequest() with
+        {
+            AccountMode = AccountMode.ExternalYggdrasil,
+            ExternalAuthServer = "https://example.com/api/yggdrasil",
+            ExternalEmail = "bad name"
+        };
+
+        var errors = LaunchRequestValidator.Validate(request);
+
+        Assert.Contains(errors, error => error.Contains("邮箱/用户名", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Validate_UnknownAccountMode_IsRejected()
+    {
+        var errors = LaunchRequestValidator.Validate(CreateRequest() with { AccountMode = (AccountMode)99 });
+
+        Assert.Contains(errors, error => error.Contains("账号类型无效", StringComparison.Ordinal));
+    }
+
     private static LaunchRequest CreateRequest() => new()
     {
         GameDirectory = Path.Combine(Path.GetTempPath(), "foxes-game"),

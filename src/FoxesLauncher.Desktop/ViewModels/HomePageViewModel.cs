@@ -12,7 +12,7 @@ using Microsoft.Extensions.Logging;
 namespace FoxesLauncher.Desktop.ViewModels;
 
 /// <summary>
-/// 首页：展示本地环境概览，并承载“选择版本 → 离线启动 → 查看日志”的纵向切片。
+/// 首页：展示本地环境概览，并承载“选择版本 → 离线/外置账号启动 → 查看日志”的纵向切片。
 /// </summary>
 public sealed partial class HomePageViewModel : PageViewModelBase
 {
@@ -25,6 +25,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private readonly IExternalShell _externalShell;
     private readonly IJavaRuntimeProvider _javaRuntimeProvider;
     private readonly ISettingsService _settingsService;
+    private readonly IExternalAccountService _externalAccountService;
     private readonly IVersionLaunchOptionsService _versionLaunchOptionsService;
     private readonly INavigationService _navigation;
     private readonly ILogger<HomePageViewModel> _logger;
@@ -50,6 +51,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         IExternalShell externalShell,
         IJavaRuntimeProvider javaRuntimeProvider,
         ISettingsService settingsService,
+        IExternalAccountService externalAccountService,
         IVersionLaunchOptionsService versionLaunchOptionsService,
         INavigationService navigation,
         ILogger<HomePageViewModel> logger)
@@ -62,6 +64,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         _externalShell = externalShell;
         _javaRuntimeProvider = javaRuntimeProvider;
         _settingsService = settingsService;
+        _externalAccountService = externalAccountService;
         _versionLaunchOptionsService = versionLaunchOptionsService;
         _navigation = navigation;
         SelectedVersionLaunchGcMode = GcModeOptions[0];
@@ -213,6 +216,17 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     [ObservableProperty]
     public partial string PlayerNameLabel { get; set; } = "离线玩家";
+
+    /// <summary>当前账号模式的简短标签，例如“离线模式”或“外置登录”。</summary>
+    [ObservableProperty]
+    public partial string AccountModeLabel { get; set; } = "离线模式";
+
+    /// <summary>外置账号未登录或与设置不一致时的首页提示；离线模式为空。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAccountHint))]
+    public partial string AccountHint { get; set; } = string.Empty;
+
+    public bool HasAccountHint => !string.IsNullOrEmpty(AccountHint);
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNoLogs))]
@@ -1260,6 +1274,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     private bool CanLaunch() =>
         !IsLoading &&
+        IsAccountReady() &&
         !IsLaunching &&
         !IsGameRunning &&
         !IsRepairing &&
@@ -1268,6 +1283,53 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         _settingsValid &&
         (!PreflightHasErrors || (_settings.AutoRepairBeforeLaunch && PreflightCanRepair)) &&
         SelectedVersion is { IsBroken: false };
+
+    private bool IsAccountReady() =>
+        _settings.AccountMode != AccountMode.ExternalYggdrasil || IsExternalAccountSessionMatching();
+
+    private bool IsExternalAccountSessionMatching()
+    {
+        var session = _externalAccountService.CurrentSession;
+        return session is not null &&
+               string.Equals(
+                   ExternalAccountRules.NormalizeAuthServer(session.AuthServer),
+                   ExternalAccountRules.NormalizeAuthServer(_settings.ExternalAuthServer),
+                   StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(
+                   ExternalAccountRules.NormalizeEmail(session.Email),
+                   ExternalAccountRules.NormalizeEmail(_settings.ExternalEmail),
+                   StringComparison.OrdinalIgnoreCase);
+    }
+
+    private void UpdateAccountState()
+    {
+        var session = _externalAccountService.CurrentSession;
+        if (_settings.AccountMode == AccountMode.ExternalYggdrasil)
+        {
+            AccountModeLabel = "外置登录";
+            if (session is null)
+            {
+                PlayerNameLabel = "外置账号 · 未登录";
+                AccountHint = "外置账号尚未登录：请到「设置」→「账号」登录后再启动。";
+            }
+            else if (!IsExternalAccountSessionMatching())
+            {
+                PlayerNameLabel = "外置账号 · 未就绪";
+                AccountHint = "外置账号信息已变更：请到「设置」→「账号」重新登录后再启动。";
+            }
+            else
+            {
+                PlayerNameLabel = $"外置账号 · {session.PlayerName}";
+                AccountHint = string.Empty;
+            }
+        }
+        else
+        {
+            AccountModeLabel = "离线模式";
+            PlayerNameLabel = $"离线玩家 · {_settings.PlayerName}";
+            AccountHint = string.Empty;
+        }
+    }
 
     private bool CanRepair() =>
         !IsLoading &&
@@ -1319,7 +1381,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             var errors = LauncherSettingsValidator.Validate(_settings);
             _settingsValid = errors.Count == 0;
 
-            PlayerNameLabel = $"离线玩家 · {_settings.PlayerName}";
+            UpdateAccountState();
 
             var gameDirectory = _settings.GameDirectory;
             var gameDirectoryValid = !string.IsNullOrWhiteSpace(gameDirectory) && Path.IsPathFullyQualified(gameDirectory);
@@ -1414,6 +1476,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
                 {
                     ClearPreflightState();
                 }
+
+                if (!IsAccountReady())
+                    SetStatus(AccountHint, HomeStatusTone.Warning);
             }
         }
         catch (Exception exception)
@@ -1786,6 +1851,13 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             return;
         }
 
+        UpdateAccountState();
+        if (!IsAccountReady())
+        {
+            SetStatus(AccountHint, HomeStatusTone.Error);
+            return;
+        }
+
         CloseVersionLaunchPanel();
         Logs.Clear();
         HasLogs = false;
@@ -1793,6 +1865,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         AddLog(_versionLaunchOptions.ContainsKey(selected.Id)
             ? $"启动选项：使用版本 {selected.Id} 的专属设置。"
             : "启动选项：使用全局设置。");
+        AddLog(_settings.AccountMode == AccountMode.ExternalYggdrasil
+            ? $"账号：外置登录（{_externalAccountService.CurrentSession?.PlayerName}）。"
+            : $"账号：离线（{_settings.PlayerName}）。");
 
         // 用会话编号隔离迟到的进度/退出回调；UI 同一时间只允许一次启动，但回调可能晚于新一次启动到达。
         var sessionId = ++_launchSessionId;
@@ -1809,6 +1884,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             VersionId = selected.Id,
             JavaExecutablePath = _settings.JavaExecutablePath,
             PlayerName = _settings.PlayerName,
+            AccountMode = _settings.AccountMode,
+            ExternalAuthServer = _settings.ExternalAuthServer,
+            ExternalEmail = _settings.ExternalEmail,
             MinMemoryMb = launchOptions.MinMemoryMb,
             MaxMemoryMb = launchOptions.MaxMemoryMb,
             VersionIsolationMode = _settings.VersionIsolationMode,

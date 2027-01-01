@@ -1,5 +1,6 @@
 using FoxesLauncher.Core.Abstractions;
 using FoxesLauncher.Core.Models;
+using Microsoft.Extensions.Logging.Abstractions;
 using System.IO.Compression;
 
 namespace FoxesLauncher.Backend.Tests;
@@ -171,4 +172,44 @@ internal static class GameFixtures
         Architecture = architecture,
         Vendor = "Test Runtime"
     };
+}
+
+internal sealed class TestAppPaths : IAppPaths
+{
+    public TestAppPaths(string root)
+    {
+        Root = root;
+    }
+
+    public string Root { get; }
+
+    public string ConfigDirectory => Path.Combine(Root, "config");
+
+    public string DataDirectory => Path.Combine(Root, "data");
+
+    public string CacheDirectory => Path.Combine(Root, "cache");
+
+    public string LogsDirectory => Path.Combine(Root, "logs");
+
+    public string DefaultGameDirectory => Path.Combine(Root, ".minecraft");
+
+    public string SettingsFilePath => Path.Combine(ConfigDirectory, "settings.json");
+}
+
+internal static class LauncherTestSupport
+{
+    public static ProjBobcatGameLauncher Create(
+        IJavaRuntimeProvider javaRuntimeProvider,
+        StubHttpClientFactory? httpClientFactory = null,
+        ExternalAccountService? externalAccountService = null)
+    {
+        var factory = httpClientFactory ?? new StubHttpClientFactory(new StubHttpMessageHandler());
+        var external = externalAccountService ??
+                       new ExternalAccountService(factory, new TestAppPaths(Path.Combine(Path.GetTempPath(), "foxes-launcher-backend-tests", Guid.NewGuid().ToString("N"))), NullLogger<ExternalAccountService>.Instance);
+        return new ProjBobcatGameLauncher(
+            javaRuntimeProvider,
+            factory,
+            external,
+            NullLogger<ProjBobcatGameLauncher>.Instance);
+    }
 }

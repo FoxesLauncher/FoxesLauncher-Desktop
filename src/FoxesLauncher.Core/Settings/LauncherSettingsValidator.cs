@@ -23,6 +23,8 @@ public static class LauncherSettingsValidator
             GameDirectory = NormalizePath(settings.GameDirectory),
             JavaExecutablePath = javaPath,
             PlayerName = settings.PlayerName.Trim(),
+            ExternalAuthServer = ExternalAccountRules.NormalizeAuthServer(settings.ExternalAuthServer),
+            ExternalEmail = ExternalAccountRules.NormalizeEmail(settings.ExternalEmail),
             AdditionalJvmArguments = (settings.AdditionalJvmArguments ?? string.Empty).Trim()
         };
     }
@@ -46,8 +48,19 @@ public static class LauncherSettingsValidator
             errors.Add("游戏目录必须是绝对路径。");
         }
 
-        if (!LauncherRules.IsValidPlayerName(normalized.PlayerName))
+        if (normalized.AccountMode == AccountMode.Offline && !LauncherRules.IsValidPlayerName(normalized.PlayerName))
             errors.Add("离线玩家名需为 3–16 位字母、数字或下划线。");
+
+        if (!Enum.IsDefined(normalized.AccountMode))
+            errors.Add("账号类型无效。");
+
+        if (normalized.AccountMode == AccountMode.ExternalYggdrasil)
+        {
+            if (ExternalAccountRules.ValidateAuthServer(normalized.ExternalAuthServer) is { } authServerError)
+                errors.Add(authServerError);
+            if (ExternalAccountRules.ValidateEmail(normalized.ExternalEmail) is { } externalEmailError)
+                errors.Add(externalEmailError);
+        }
 
         if (normalized.MaxMemoryMb is < LauncherRules.MinAllowedMemoryMb or > LauncherRules.MaxAllowedMemoryMb)
         {

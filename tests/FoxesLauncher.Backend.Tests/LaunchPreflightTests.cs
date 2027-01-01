@@ -6,7 +6,7 @@ namespace FoxesLauncher.Backend.Tests;
 public sealed class LaunchPreflightTests
 {
     private static ProjBobcatGameLauncher CreateLauncher() =>
-        new(new FakeJavaRuntimeProvider(), NullLogger<ProjBobcatGameLauncher>.Instance);
+        LauncherTestSupport.Create(new FakeJavaRuntimeProvider());
 
     private static LaunchPreflightRequest Request(string gameDirectory, string versionId, VersionIsolationMode mode = VersionIsolationMode.Auto) => new()
     {

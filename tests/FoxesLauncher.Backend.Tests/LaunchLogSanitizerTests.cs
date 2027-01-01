@@ -60,7 +60,7 @@ public sealed class LaunchLogSanitizerTests
     [Fact]
     public void FormatError_WithNoDetails_UsesErrorTypePrefix()
     {
-        Assert.Equal("离线认证失败。", LaunchLogSanitizer.FormatError(LaunchErrorType.AuthFailed, null, null, null, null));
+        Assert.Equal("账号认证失败。", LaunchLogSanitizer.FormatError(LaunchErrorType.AuthFailed, null, null, null, null));
         Assert.Equal("未找到可用的 Java 运行时。", LaunchLogSanitizer.FormatError(LaunchErrorType.NoJava, null, null, null, null));
     }
 

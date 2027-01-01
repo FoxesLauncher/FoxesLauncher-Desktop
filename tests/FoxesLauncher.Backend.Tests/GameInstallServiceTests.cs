@@ -77,7 +77,7 @@ public sealed class GameInstallServiceTests
         Assert.Equal(5, completed.TotalFiles);
 
         // 安装结果应能被真实的启动后端识别，并通过启动前检查。
-        using var launcher = new ProjBobcatGameLauncher(new FakeJavaRuntimeProvider(), NullLogger<ProjBobcatGameLauncher>.Instance);
+        using var launcher = LauncherTestSupport.Create(new FakeJavaRuntimeProvider());
         var installed = await launcher.GetInstalledVersionsAsync(game);
         var version = Assert.Single(installed);
         Assert.Equal(InstallFixture.VersionId, version.Id);

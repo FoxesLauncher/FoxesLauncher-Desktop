@@ -382,6 +382,250 @@ public sealed class SettingsPageViewModelTests
         Assert.Contains("已检测到 3 个 Java 运行时", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task OnNavigatedToAsync_ExternalAccountSettings_LoadsModeFieldsAndNotLoggedInState()
+    {
+        using var context = new SettingsContext();
+        context.Settings.Settings = context.DefaultSettings with
+        {
+            AccountMode = AccountMode.ExternalYggdrasil,
+            ExternalAuthServer = "https://example.com/api/yggdrasil",
+            ExternalEmail = "player@example.com"
+        };
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.IsExternalAccountSelected);
+        Assert.False(context.ViewModel.IsOfflineAccountSelected);
+        Assert.Equal("https://example.com/api/yggdrasil", context.ViewModel.ExternalAuthServer);
+        Assert.Equal("player@example.com", context.ViewModel.ExternalEmail);
+        Assert.Equal(string.Empty, context.ViewModel.ExternalPassword);
+        Assert.False(context.ViewModel.IsExternalLoggedIn);
+        Assert.False(context.ViewModel.HasExternalAccountStatus);
+        Assert.False(context.ViewModel.LogoutExternalAccountCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task LoginExternalAccountCommand_WhenSucceeds_StoresSessionAndPromptsToSave()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ExternalAccount.LoginHandler = (server, email, _) =>
+        {
+            context.ExternalAccount.CurrentSession = new ExternalAccountSessionInfo
+            {
+                AuthServer = server,
+                Email = email,
+                PlayerName = "AuthProbe",
+                Uuid = "11111111-2222-3333-4444-555555555555"
+            };
+            return ExternalAccountLoginResult.Success("AuthProbe", "11111111-2222-3333-4444-555555555555", "1.2.8");
+        };
+        context.ViewModel.SelectedAccountMode = context.ViewModel.AccountModeOptions.Single(option => option.Mode == AccountMode.ExternalYggdrasil);
+        context.ViewModel.ExternalAuthServer = "  http://127.0.0.1:18766/  ";
+        context.ViewModel.ExternalEmail = " player@example.com ";
+        context.ViewModel.ExternalPassword = "secret-password";
+        Assert.True(context.ViewModel.LoginExternalAccountCommand.CanExecute(null));
+
+        await context.ViewModel.LoginExternalAccountCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ExternalAccount.LoginCount);
+        Assert.Equal("http://127.0.0.1:18766", context.ExternalAccount.LastAuthServer);
+        Assert.Equal("player@example.com", context.ExternalAccount.LastEmail);
+        Assert.Equal("secret-password", context.ExternalAccount.LastPassword);
+        Assert.Equal("http://127.0.0.1:18766", context.ViewModel.ExternalAuthServer);
+        Assert.Equal("player@example.com", context.ViewModel.ExternalEmail);
+        Assert.Equal(string.Empty, context.ViewModel.ExternalPassword);
+        Assert.True(context.ViewModel.IsExternalLoggedIn);
+        Assert.True(context.ViewModel.LogoutExternalAccountCommand.CanExecute(null));
+        Assert.True(context.ViewModel.HasExternalAccountStatus);
+        Assert.False(context.ViewModel.ExternalAccountStatusIsError);
+        Assert.Contains("已登录：AuthProbe", context.ViewModel.ExternalAccountStatusMessage, StringComparison.Ordinal);
+        Assert.Contains("保存设置", context.ViewModel.ExternalAccountStatusMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("secret-password", context.ViewModel.ExternalAccountStatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LoginExternalAccountCommand_AfterSave_ReportsReadyForHome()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ExternalAccount.LoginHandler = (server, email, _) =>
+        {
+            context.ExternalAccount.CurrentSession = new ExternalAccountSessionInfo
+            {
+                AuthServer = server,
+                Email = email,
+                PlayerName = "AuthProbe",
+                Uuid = "11111111-2222-3333-4444-555555555555"
+            };
+            return ExternalAccountLoginResult.Success("AuthProbe", "11111111-2222-3333-4444-555555555555", "1.2.8");
+        };
+        context.ViewModel.SelectedAccountMode = context.ViewModel.AccountModeOptions.Single(option => option.Mode == AccountMode.ExternalYggdrasil);
+        context.ViewModel.ExternalAuthServer = "http://127.0.0.1:18766";
+        context.ViewModel.ExternalEmail = "player@example.com";
+        await context.ViewModel.SaveCommand.ExecuteAsync(null);
+        context.ViewModel.ExternalPassword = "secret-password";
+
+        await context.ViewModel.LoginExternalAccountCommand.ExecuteAsync(null);
+
+        Assert.True(context.ViewModel.ExternalAccountStatusIsSuccess);
+        Assert.Contains("返回首页即可启动", context.ViewModel.ExternalAccountStatusMessage, StringComparison.Ordinal);
+        Assert.Equal(AccountMode.ExternalYggdrasil, context.Settings.LastSaved?.AccountMode);
+        Assert.Equal("http://127.0.0.1:18766", context.Settings.LastSaved?.ExternalAuthServer);
+        Assert.Equal("player@example.com", context.Settings.LastSaved?.ExternalEmail);
+    }
+
+    [Fact]
+    public async Task LoginExternalAccountCommand_WhenFails_ShowsErrorAndClearsLoggedInState()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ExternalAccount.LoginHandler = (_, _, _) =>
+        {
+            context.ExternalAccount.CurrentSession = null;
+            return ExternalAccountLoginResult.Failure("外置登录失败：邮箱/用户名或密码错误。");
+        };
+        context.ViewModel.SelectedAccountMode = context.ViewModel.AccountModeOptions.Single(option => option.Mode == AccountMode.ExternalYggdrasil);
+        context.ViewModel.ExternalAuthServer = "http://127.0.0.1:18766";
+        context.ViewModel.ExternalEmail = "player@example.com";
+        context.ViewModel.ExternalPassword = "wrong-password";
+
+        await context.ViewModel.LoginExternalAccountCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ExternalAccount.LoginCount);
+        Assert.True(context.ViewModel.ExternalAccountStatusIsError);
+        Assert.Contains("邮箱/用户名或密码错误", context.ViewModel.ExternalAccountStatusMessage, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.IsExternalLoggedIn);
+        Assert.Equal("wrong-password", context.ViewModel.ExternalPassword);
+        Assert.False(context.ViewModel.LogoutExternalAccountCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task LoginExternalAccountCommand_WithNonLoopbackHttpServer_ShowsValidationErrorWithoutRequest()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.SelectedAccountMode = context.ViewModel.AccountModeOptions.Single(option => option.Mode == AccountMode.ExternalYggdrasil);
+        context.ViewModel.ExternalAuthServer = "http://example.com/api/yggdrasil";
+        context.ViewModel.ExternalEmail = "player@example.com";
+        context.ViewModel.ExternalPassword = "secret";
+
+        await context.ViewModel.LoginExternalAccountCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.ExternalAccount.LoginCount);
+        Assert.True(context.ViewModel.ExternalAccountStatusIsError);
+        Assert.Contains("HTTPS", context.ViewModel.ExternalAccountStatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LoginExternalAccountCommand_WhenFieldsMissing_CannotExecute()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.False(context.ViewModel.LoginExternalAccountCommand.CanExecute(null));
+        context.ViewModel.SelectedAccountMode = context.ViewModel.AccountModeOptions.Single(option => option.Mode == AccountMode.ExternalYggdrasil);
+        context.ViewModel.ExternalAuthServer = "http://127.0.0.1:18766";
+        context.ViewModel.ExternalEmail = "player@example.com";
+        context.ViewModel.ExternalPassword = "secret";
+
+        Assert.True(context.ViewModel.LoginExternalAccountCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task LogoutExternalAccountCommand_ClearsSessionAndPassword()
+    {
+        using var settings = new SettingsContext();
+        await settings.ViewModel.OnNavigatedToAsync();
+        settings.ViewModel.SelectedAccountMode = settings.ViewModel.AccountModeOptions.Single(option => option.Mode == AccountMode.ExternalYggdrasil);
+        settings.ViewModel.ExternalAuthServer = "http://127.0.0.1:18766";
+        settings.ViewModel.ExternalEmail = "player@example.com";
+        settings.ExternalAccount.CurrentSession = new ExternalAccountSessionInfo
+        {
+            AuthServer = "http://127.0.0.1:18766",
+            Email = "player@example.com",
+            PlayerName = "AuthProbe",
+            Uuid = "11111111-2222-3333-4444-555555555555"
+        };
+        await settings.ViewModel.SaveCommand.ExecuteAsync(null);
+        settings.ViewModel.ExternalPassword = "secret-password";
+        Assert.True(settings.ViewModel.IsExternalLoggedIn);
+        Assert.True(settings.ViewModel.LogoutExternalAccountCommand.CanExecute(null));
+
+        settings.ViewModel.LogoutExternalAccountCommand.Execute(null);
+
+        Assert.Equal(1, settings.ExternalAccount.LogoutCount);
+        Assert.Null(settings.ExternalAccount.CurrentSession);
+        Assert.False(settings.ViewModel.IsExternalLoggedIn);
+        Assert.Equal(string.Empty, settings.ViewModel.ExternalPassword);
+        Assert.Contains("已退出外置登录", settings.ViewModel.ExternalAccountStatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SaveCommand_ExternalAccount_PersistsModeServerAndEmailWithoutPassword()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.SelectedAccountMode = context.ViewModel.AccountModeOptions.Single(option => option.Mode == AccountMode.ExternalYggdrasil);
+        context.ViewModel.ExternalAuthServer = "  http://127.0.0.1:18766/  ";
+        context.ViewModel.ExternalEmail = " player@example.com ";
+        context.ViewModel.ExternalPassword = "secret-password";
+
+        await context.ViewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.Settings.SaveCount);
+        Assert.Equal(AccountMode.ExternalYggdrasil, context.Settings.LastSaved?.AccountMode);
+        Assert.Equal("http://127.0.0.1:18766", context.Settings.LastSaved?.ExternalAuthServer);
+        Assert.Equal("player@example.com", context.Settings.LastSaved?.ExternalEmail);
+        Assert.Equal(string.Empty, context.ViewModel.ExternalPassword);
+        Assert.True(context.ViewModel.HasSaveStatus);
+        Assert.True(context.ViewModel.SaveStatusIsSuccess);
+    }
+
+    [Fact]
+    public async Task SaveCommand_ExternalAccountWithUnsafeServer_ShowsErrorAndDoesNotPersist()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.SelectedAccountMode = context.ViewModel.AccountModeOptions.Single(option => option.Mode == AccountMode.ExternalYggdrasil);
+        context.ViewModel.ExternalAuthServer = "http://example.com/api/yggdrasil";
+        context.ViewModel.ExternalEmail = "player@example.com";
+
+        await context.ViewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.Settings.SaveCount);
+        Assert.True(context.ViewModel.HasSaveStatus);
+        Assert.True(context.ViewModel.SaveStatusIsError);
+        Assert.Contains("HTTPS", context.ViewModel.SaveStatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WithExistingSession_MarksLoggedIn()
+    {
+        using var context = new SettingsContext();
+        var settings = context.DefaultSettings with
+        {
+            AccountMode = AccountMode.ExternalYggdrasil,
+            ExternalAuthServer = "http://127.0.0.1:18766",
+            ExternalEmail = "player@example.com"
+        };
+        context.Settings.Settings = settings;
+        context.ExternalAccount.CurrentSession = new ExternalAccountSessionInfo
+        {
+            AuthServer = "http://127.0.0.1:18766",
+            Email = "player@example.com",
+            PlayerName = "AuthProbe",
+            Uuid = "11111111-2222-3333-4444-555555555555"
+        };
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.IsExternalLoggedIn);
+        Assert.True(context.ViewModel.HasExternalAccountStatus);
+        Assert.Contains("已登录：AuthProbe", context.ViewModel.ExternalAccountStatusMessage, StringComparison.Ordinal);
+    }
+
     private sealed class SettingsContext : IDisposable
     {
         private readonly ScopedSynchronizationContext _syncContext = new();
@@ -395,6 +639,7 @@ public sealed class SettingsPageViewModelTests
             Java.Runtimes.Add(TestData.Java(21));
             ViewModel = new SettingsPageViewModel(
                 Settings,
+                ExternalAccount,
                 Java,
                 JavaInstall,
                 Paths,
@@ -408,6 +653,8 @@ public sealed class SettingsPageViewModelTests
         public LauncherSettings DefaultSettings { get; }
 
         public FakeSettingsService Settings { get; }
+
+        public FakeExternalAccountService ExternalAccount { get; } = new();
 
         public FakeJavaRuntimeProvider Java { get; } = new();
 

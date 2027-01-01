@@ -13,7 +13,7 @@
         <TextBlock Classes="eyebrow" Text="PREFERENCES" />
         <TextBlock Classes="page-title" Text="设置" />
         <TextBlock Classes="page-subtitle" MaxWidth="620"
-                   Text="调整游戏目录、Java、离线玩家名、版本隔离、下载源、内存、启动选项（窗口大小、GC、额外 JVM 参数、全屏）与启动前自动补全；缺少 Java 时可在 Java 区域下载 Minecraft 官方运行时。保存后，返回首页、版本页或安装页时会按新设置重新检测。" />
+                   Text="调整账号（离线 / 外置 Yggdrasil 登录）、游戏目录、Java、离线玩家名、版本隔离、下载源、内存、启动选项（窗口大小、GC、额外 JVM 参数、全屏）与启动前自动补全；缺少 Java 时可在 Java 区域下载 Minecraft 官方运行时。保存后，返回首页、版本页或安装页时会按新设置重新检测。" />
       </StackPanel>
 
       <!-- 可编辑设置 -->
@@ -105,6 +105,80 @@
                            Text="下载约 100 MB（因平台而异），需要访问 launchermeta.mojang.com 与 piston-data.mojang.com；安装完成后会自动探测并填入 Java 路径，点击「保存设置」后生效。" />
               </StackPanel>
             </Border>
+          </StackPanel>
+
+          <Border Height="1" Background="{DynamicResource DividerBrush}" />
+
+          <!-- 账号 -->
+          <StackPanel Spacing="10">
+            <StackPanel Spacing="3">
+              <TextBlock Classes="field-label" Text="账号" />
+              <TextBlock Classes="helper" TextWrapping="Wrap"
+                         Text="选择启动时使用的账号。外置登录使用第三方 Yggdrasil 认证服务器（authlib-injector）；密码与访问令牌只保存在本次运行的内存中，不会写入 settings.json 或日志。" />
+            </StackPanel>
+            <ComboBox ItemsSource="{Binding AccountModeOptions}"
+                      SelectedItem="{Binding SelectedAccountMode, Mode=TwoWay}"
+                      AutomationProperties.Name="账号类型"
+                      Width="420" HorizontalAlignment="Left">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:AccountModeOption">
+                  <TextBlock Text="{Binding Label}" FontSize="14"
+                             Foreground="{DynamicResource InkBrush}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <TextBlock Classes="helper" Text="{Binding SelectedAccountMode.Description}" TextWrapping="Wrap" />
+
+            <Border IsVisible="{Binding IsExternalAccountSelected}"
+                    Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1" CornerRadius="12" Padding="14,12">
+              <StackPanel Spacing="8">
+                <StackPanel Spacing="5">
+                  <TextBlock Classes="field-label" Text="Yggdrasil API 根地址" />
+                  <TextBox Text="{Binding ExternalAuthServer, Mode=TwoWay}" MaxLength="300"
+                           AutomationProperties.Name="Yggdrasil API 根地址"
+                           PlaceholderText="例如 https://littleskin.cn/api/yggdrasil" />
+                  <TextBlock Classes="helper" TextWrapping="Wrap"
+                             Text="填写 API 根地址，不要包含 /authserver 等接口路径。必须使用 HTTPS；本机回环地址（localhost / 127.0.0.1 / ::1）可使用 HTTP。" />
+                </StackPanel>
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="14">
+                  <StackPanel Spacing="5">
+                    <TextBlock Classes="field-label" Text="邮箱 / 用户名" />
+                    <TextBox Text="{Binding ExternalEmail, Mode=TwoWay}" MaxLength="254"
+                             AutomationProperties.Name="外置登录邮箱或用户名"
+                             PlaceholderText="认证服务器上的账号" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Spacing="5">
+                    <TextBlock Classes="field-label" Text="密码（不保存）" />
+                    <TextBox Text="{Binding ExternalPassword, Mode=TwoWay}" MaxLength="512"
+                             AutomationProperties.Name="外置登录密码"
+                             PasswordChar="●" PlaceholderText="仅用于本次登录" />
+                  </StackPanel>
+                </Grid>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Theme="{StaticResource PrimaryButtonTheme}" Command="{Binding LoginExternalAccountCommand}" Padding="14,8"
+                          AutomationProperties.Name="登录外置账号">
+                    <TextBlock Text="{Binding ExternalLoginButtonText}" FontSize="13" FontWeight="SemiBold"
+                               Foreground="#FFFFFF" />
+                  </Button>
+                  <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding LogoutExternalAccountCommand}"
+                          AutomationProperties.Name="退出外置登录"
+                          IsVisible="{Binding IsExternalLoggedIn}" Padding="12,8">
+                    <TextBlock Text="退出登录" FontSize="13" FontWeight="SemiBold"
+                               Foreground="{DynamicResource InkSecondaryBrush}" />
+                  </Button>
+                </StackPanel>
+                <TextBlock Classes="save-status"
+                           Classes.error="{Binding ExternalAccountStatusIsError}"
+                           Classes.success="{Binding ExternalAccountStatusIsSuccess}"
+                           Text="{Binding ExternalAccountStatusMessage}"
+                           IsVisible="{Binding HasExternalAccountStatus}" />
+                <TextBlock Classes="helper" TextWrapping="Wrap"
+                           Text="登录会验证账号并下载/校验 authlib-injector（约 340 KB，缓存于启动器数据目录），启动时再认证一次并注入游戏。登录后请点击「保存设置」保存账号模式与服务器；登录状态仅在本次运行有效，重启启动器后需要重新登录。" />
+              </StackPanel>
+            </Border>
+            <TextBlock Classes="helper" IsVisible="{Binding IsOfflineAccountSelected}"
+                       Text="离线模式使用下方的离线玩家名，不需要密码。" />
           </StackPanel>
 
           <Border Height="1" Background="{DynamicResource DividerBrush}" />
@@ -287,7 +361,7 @@
                          Foreground="{DynamicResource InkBrush}" />
               <TextBlock FontSize="12.5" LineHeight="19" Foreground="{DynamicResource InkSecondaryBrush}"
                          TextWrapping="Wrap"
-                         Text="跨平台 Minecraft 启动器。已接入 ProjBobcat，可读取本地版本、自动隔离实例、离线启动，安装原版、Fabric、Quilt、Forge 与 NeoForge 并补全资源，支持下载 Minecraft 官方 Java 运行时、内存、窗口分辨率、GC 与额外 JVM 参数；正版登录、其它加载器、整合包与联机等功能仍在规划中。" />
+                         Text="跨平台 Minecraft 启动器。已接入 ProjBobcat，可读取本地版本、自动隔离实例、离线启动，安装原版、Fabric、Quilt、Forge 与 NeoForge 并补全资源，支持下载 Minecraft 官方 Java 运行时、内存、窗口分辨率、GC 与额外 JVM 参数；离线与外置 Yggdrasil 登录（authlib-injector）已支持，微软正版登录、其它加载器、整合包与联机等功能仍在规划中。" />
             </StackPanel>
           </Grid>
 
