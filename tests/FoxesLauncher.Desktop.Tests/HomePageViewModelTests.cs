@@ -1365,6 +1365,8 @@ public sealed class HomePageViewModelTests
 
     private sealed class HomeContext : IDisposable
     {
+        private readonly ScopedSynchronizationContext _syncContext = new();
+
         public HomeContext()
         {
             Settings = new FakeSettingsService(LauncherSettings.CreateDefault(Path.Combine(Temp.Path, "game")));
@@ -1400,6 +1402,10 @@ public sealed class HomePageViewModelTests
 
         public HomePageViewModel ViewModel { get; }
 
-        public void Dispose() => Temp.Dispose();
+        public void Dispose()
+        {
+            _syncContext.Dispose();
+            Temp.Dispose();
+        }
     }
 }

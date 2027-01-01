@@ -374,6 +374,8 @@ public sealed class SettingsPageViewModelTests
 
     private sealed class SettingsContext : IDisposable
     {
+        private readonly ScopedSynchronizationContext _syncContext = new();
+
         public SettingsContext()
         {
             Paths = AppPaths.CreatePortable(Temp.Path);
@@ -403,6 +405,10 @@ public sealed class SettingsPageViewModelTests
 
         public SettingsPageViewModel ViewModel { get; }
 
-        public void Dispose() => Temp.Dispose();
+        public void Dispose()
+        {
+            _syncContext.Dispose();
+            Temp.Dispose();
+        }
     }
 }

@@ -843,6 +843,8 @@ public sealed class InstallPageViewModelTests
 
     private sealed class InstallContext : IDisposable
     {
+        private readonly ScopedSynchronizationContext _syncContext = new();
+
         public InstallContext()
         {
             Temp = new TempDirectory();
@@ -902,6 +904,10 @@ public sealed class InstallPageViewModelTests
 
         public InstallPageViewModel ViewModel { get; }
 
-        public void Dispose() => Temp.Dispose();
+        public void Dispose()
+        {
+            _syncContext.Dispose();
+            Temp.Dispose();
+        }
     }
 }

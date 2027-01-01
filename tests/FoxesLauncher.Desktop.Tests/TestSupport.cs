@@ -31,6 +31,32 @@ internal sealed class TempDirectory : IDisposable
     }
 }
 
+/// <summary>
+/// 测试用同步上下文：把 Post/Send 直接在当前线程执行。xUnit v3 不会为测试安装 UI 同步上下文，
+/// 若不安装，ViewModel 里的 Progress&lt;T&gt; 回调会在线程池上异步执行，可能和测试线程并发修改
+/// ObservableCollection 或终态属性（表现为偶发 “Collection was modified” 或百分比被迟到回调覆盖）。
+/// 安装后 Report 立即执行，测试可以确定性验证进度与日志。
+/// </summary>
+internal sealed class InlineSynchronizationContext : SynchronizationContext
+{
+    public override void Post(SendOrPostCallback d, object? state) => d(state);
+
+    public override void Send(SendOrPostCallback d, object? state) => d(state);
+}
+
+internal sealed class ScopedSynchronizationContext : IDisposable
+{
+    private readonly SynchronizationContext? _previous;
+
+    public ScopedSynchronizationContext()
+    {
+        _previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new InlineSynchronizationContext());
+    }
+
+    public void Dispose() => SynchronizationContext.SetSynchronizationContext(_previous);
+}
+
 internal sealed class FakeSettingsService : ISettingsService
 {
     public FakeSettingsService(LauncherSettings settings)
