@@ -247,10 +247,12 @@ ViewModels 不在后台线程直接操作 Avalonia 控件。除 `Progress<T>` �
 `.github/workflows/ci.yml` 在 Windows、Ubuntu、macOS 上执行：
 
 ```text
-restore → build (Release) → test (Release, --no-build) → publish self-contained (win-x64 / linux-x64 / osx-arm64)
+restore → build (Release) → test (Release, --no-build) → publish self-contained (win-x64 / linux-x64 / osx-arm64) → upload artifact (7 天)
 ```
 
-**验证边界**：本机只在 Windows 上运行过应用与测试；Linux/macOS 的编译与测试依赖 CI 实跑。Backend 的启动成功路径没有自动化测试（需要真实 Minecraft 或可控制的模拟 JVM）；本次骨架通过手工的合成版本目录 + 模拟 Java 运行时验证了成功、失败、日志与退出恢复。
+2027-01-01 的 [运行 #53151462854](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/runs/53151462854) 中，三个平台任务全部通过（构建、170 项测试、自包含发布、artifact 上传），产物为 `FoxesLauncher-win-x64`、`FoxesLauncher-linux-x64`、`FoxesLauncher-osx-arm64`。
+
+**验证边界**：应用窗口、设置、真实游戏启动由维护者在 Windows 本机验证（`D:\PCL2\.minecraft\versions\EndlessMC`，启动正常；版本隔离与加载器注入尚未实现，因此不会自动加载 modloader）。Linux/macOS 已由 CI 验证构建、测试与自包含发布，但尚未做真机游戏启动验证；微软/外置正版账号与资源自动补全未验证。Backend 的启动成功路径没有自动化测试（需要真实 Minecraft 或可控制的模拟 JVM）；骨架通过手工的合成版本目录 + 模拟 Java 运行时验证了成功、失败、日志与退出恢复。
 
 ## 11. ProjBobcat 2.1.2 集成备忘
 
@@ -300,11 +302,11 @@ Core 的 `IGameLauncher` 是唯一入口。新增 Backend 实现（如 CmlLib �
 
 ## 13. 已知技术债与后续优先级
 
-1. **真实 Minecraft 启动验证**（阻塞级）：在干净机器/CI 的 Windows 上安装一个原版版本并真实启动；随后在 Linux/macOS 上验证。合成夹具只能证明适配链路。
+1. **版本隔离与加载器注入**（优先）：Windows 上真实版本已可启动，但尚未实现实例目录隔离与 Forge/Fabric 等 modloader 的自动加载；Linux/macOS 真机游戏启动仍待验证。
 2. **启动前资源校验/补全**：把“缺 jar/libraries 导致 JVM 参数错位”的错误变成明确的启动前提示或自动补全。
 3. **账号持久化与安全**：当前只支持离线；引入真实账号时使用系统凭据库。
 4. **UI 自动化与无障碍**：已补侧边栏可读名称与图标按钮名称、主要文字对比度；仍需表单标签关联、live region、日志复制、键盘导航测试与 headless 渲染测试。当前 UI 验证依赖手工操作。
-5. **CI 三平台实跑**：工作流已写好，需要推送后在 GitHub 上确认，尤其是 Linux/macOS 的测试和发布。
+5. **CI 产物与覆盖**：三平台 CI 已通过（run #53151462854），自包含产物保留 7 天；后续可增加 NuGet lock、代码覆盖率、构建签名与基于 tag 的 Release 发布。
 6. **本地化与主题**：当前固定简体中文与浅色主题；后续抽出资源字典与主题切换。
 7. **单实例、自更新、崩溃报告**：产品化前必须补齐。
 8. **版本扫描性能**：每次进入首页/版本页都会重新扫描版本与 Java；后续可引入缓存与失效通知（当前 Java 探测是主要耗时）。

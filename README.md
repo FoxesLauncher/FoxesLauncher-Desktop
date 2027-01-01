@@ -27,7 +27,14 @@
 - 设置校验与 JSON 持久化；Serilog 文件日志；启动日志默认隐藏访问令牌等敏感内容。
 - 170 项自动化测试（Core / Platform / Backend / Desktop），以及 Windows、Linux、macOS 三平台构建、测试、发布的 GitHub Actions 工作流。
 
-已经真实验证过的内容是：Windows 上窗口与页面渲染、导航、设置保存与校验、ProjBobcat 本地版本扫描，以及使用**合成版本目录 + 模拟 Java 运行时**跑通“离线认证 → 生成参数 → 启动进程 → 转发日志 → 退出并恢复状态”的完整链路。**真实 Minecraft 客户端、真实正版账号与 Linux/macOS 运行尚未在本机验证**；CI 工作流已提供但尚未在 GitHub 上实际运行。详见[路线图](docs/roadmap.md)。
+已经验证的内容：
+
+- Windows 上窗口与页面渲染、导航、设置保存与校验、ProjBobcat 本地版本扫描；
+- 使用**合成版本目录 + 模拟 Java 运行时**跑通“离线认证 → 生成参数 → 启动进程 → 转发日志 → 退出并恢复状态”的完整链路；
+- 维护者已在本机用真实游戏目录（`D:\PCL2\.minecraft\versions\EndlessMC`）验证 Windows 真实启动；目前尚未实现版本隔离与加载器注入，因此不会自动加载 modloader（属预期）；
+- **三平台 CI 已通过**：[CI 运行 #53151462854](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/runs/53151462854) 在 Windows / Linux / macOS 上完成构建、170 项测试、自包含发布与产物上传。
+
+**尚未验证**：微软/外置正版账号、Linux/macOS 真机游戏启动、加载器安装/注入与资源自动下载。详见[路线图](docs/roadmap.md)。
 
 ## 界面预览
 
@@ -47,7 +54,7 @@
 | ProjBobcat 版本扫描、加载器识别、损坏版本提示 | ✅ |
 | Java 发现 / 探测 / 按版本要求自动选择 / 手动指定 | ✅ |
 | 离线启动、实时启动与游戏日志、退出码、运行状态恢复 | ✅（合成版本 + 模拟 Java 验证） |
-| 真实 Minecraft 原版启动 | ⏳ 待真实客户端验证 |
+| 真实 Minecraft 启动（Windows 本机） | ✅ 已验证；版本隔离 / 加载器注入尚未实现 |
 | 原版下载、补全、校验与镜像源 | 计划中（阶段 1） |
 | 微软 / 外置登录（Yggdrasil、authlib-injector）与账号库 | 计划中（阶段 1） |
 | Java 自动下载与安装 | 计划中（阶段 1） |
@@ -119,6 +126,8 @@ dotnet publish src/FoxesLauncher.Desktop/FoxesLauncher.Desktop.csproj `
 ```
 
 可用的运行时标识：`win-x64`、`linux-x64`、`osx-x64`、`osx-arm64`。CI 目前分别验证 `win-x64`、`linux-x64` 与 `osx-arm64`。
+
+每次推送到 `main` 或提交 PR，GitHub Actions 都会自动在三平台执行“还原 → 构建 → 测试 → 自包含发布 → 上传 artifact”，产物保留 7 天。最新一次运行见 [CI 运行记录](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/workflows/ci.yml)；点进具体运行即可在 **Artifacts** 区域下载 `FoxesLauncher-win-x64`、`FoxesLauncher-linux-x64`、`FoxesLauncher-osx-arm64`。
 
 ### 便携模式 / 隔离测试
 
@@ -229,7 +238,7 @@ flowchart LR
 - **ProjBobcat 会写入游戏目录**：扫描已有版本时，其 `DefaultVersionLocator` 会创建 `versions/` 并向 `launcher_profiles.json` 写入档案条目。无版本或目录不存在时，本项目的适配层会提前返回，不创建 `versions/`。游戏目录需要可写；如果 `launcher_profiles.json` 损坏或不可读，版本扫描会返回空列表、启动会提示“无法准备启动环境”，具体原因写入日志。后续计划替换档案存储或给出更明确的诊断。
 - **不会补全资源**：当前不下载缺失的 libraries / assets / 游戏 jar。合成或残缺版本可能在启动时失败；用真实完整的版本目录启动。骨架阶段没有做“启动前资源完整性检查与补全”，这是阶段 1 的重点。
 - **Java 选择是启发式的**：自动模式按版本 JSON 的 `javaVersion.majorVersion` 选择主版本一致或更高的 Java；未匹配到足够新的 Java 时会明确拒绝自动启动并提示。不会自动下载 Java，也没有覆盖全部发行版安装位置；找不到时请在设置中手动指定。
-- **未在真实 Minecraft 上验证**：当前验证使用合成的版本 JSON 与模拟 Java 运行时；真实客户端启动因环境没有安装游戏而未验证。CI 工作流尚未在 GitHub 上实跑。
+- **真实启动验证范围**：Windows 上已由维护者用真实游戏目录验证启动链路；但**版本隔离与加载器（Forge/Fabric 等）注入尚未实现**，启动真实模组版本时不会自动带上 modloader，这属于当前阶段的预期限制。Linux/macOS 只在 CI 中验证了构建、测试与发布，尚未做真机游戏启动验证；微软/外置正版账号与资源自动补全也未验证。
 - **界面语言为简体中文**；暂未做多语言、深色主题与高对比度主题。当前固定浅色暖色主题。
 - **高 DPI / 小屏**：默认窗口为 1220×800（DIP），最小 1000×620；在 1366×768@150% 这类极小工作区下仍可能需要最大化或滚动，首页主视觉按固定宽度设计，尚未做断点式响应布局。
 - **无障碍**：主要文字对比度已按 WCAG AA 调整，侧边栏条目和仅图标的刷新按钮已提供可读名称；表单标签关联、状态实时播报（live region）与日志复制仍未实现。

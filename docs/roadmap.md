@@ -1,7 +1,7 @@
 # 路线图
 
 > 更新日期：2027-01-01
-> 状态：阶段 0 骨架已完成，等待真实游戏与三平台 CI 实跑验证
+> 状态：阶段 0 骨架完成；Windows 真实游戏启动已由维护者验证；三平台 CI 已通过（2027-01-01）。版本隔离、加载器注入与 Linux/macOS 真机游戏启动待后续阶段。
 
 技术选型已确定：**.NET 10 / C# / Avalonia 12 / ProjBobcat 2.1.2**，采用 Core / Platform / Backend / Desktop 分层。总规划见团队规划文档；本文件记录本仓库的实际进度与下一步。
 
@@ -16,11 +16,11 @@
 | 接入 ProjBobcat：扫描本地版本 | ✅ | 原版/Forge/NeoForge/Fabric/Quilt/OptiFine/LiteLoader 识别、损坏版本标记 |
 | 接入 ProjBobcat：离线启动、日志、退出状态 | ✅（合成验证） | 使用合成版本目录 + 模拟 Java 运行时验证了成功、失败、日志与状态恢复 |
 | 170 项自动化测试 | ✅ | Core 76 / Platform 35 / Backend 36 / Desktop 23；含快速退出竞态与多类脱敏回归 |
-| GitHub Actions 三平台构建、测试、发布 | ⏳ 已配置，未实跑 | `.github/workflows/ci.yml` |
-| 真实 Minecraft 原版启动验证 | ⏳ 待进行 | 需要真实已安装版本；当前环境未安装 Minecraft |
-| 真实 Java 17 启动完整版本 | ⏳ 待进行 | 合成夹具缺少 classpath 时会按预期启动失败，不能替代真实版本验证 |
+| GitHub Actions 三平台构建、测试、发布 | ✅ | [运行 #53151462854](https://github.com/FoxesLauncher/FoxesLauncher-Desktop/actions/runs/53151462854) 在 win-x64 / linux-x64 / osx-arm64 上全部通过，并上传 3 个自包含构建 artifact |
+| 真实游戏启动验证（Windows 本机） | ✅ | 维护者使用 `D:\PCL2\.minecraft\versions\EndlessMC` 验证启动正常；版本隔离与加载器注入尚未实现，modloader 不会自动加载 |
+| Linux / macOS 真机游戏启动 | ⏳ 待进行 | CI 已验证构建、170 项测试与自包含发布；尚未在真机上启动游戏 |
 
-**阶段 0 出口标准（建议）**：在 Windows 上使用真实原版版本完成一次启动并看到游戏日志与正常退出；推送仓库后确认三平台 CI 通过；在 Linux（至少）做一次启动验证。
+**阶段 0 出口标准**：Windows 真实启动 ✅；三平台 CI ✅；Linux/macOS 真机启动仍待验证。版本隔离与加载器注入应在阶段 1 中补全后再做完整的 modloader 验证。
 
 ## 阶段 1：MVP 启动器
 
@@ -66,8 +66,8 @@
 
 按优先级：
 
-1. **真实游戏启动**：在 Windows 上准备一个真实 1.20.1 版本并启动，记录并修复问题；补充“启动前 classpath/资源完整性”提示。
-2. **CI 实跑**：创建 GitHub 仓库并推送后确认三平台工作流通过；处理跨平台测试差异（Java 探测、文件权限、发布产物）。
+1. **版本隔离、加载器注入与启动前检查**：真实游戏已可在 Windows 启动，但尚未按实例隔离游戏目录，也不会自动加载 Forge/Fabric 等 modloader；需补齐实例隔离与加载器参数，并增加“启动前 classpath/资源完整性”提示。Linux/macOS 真机启动验证排在其后。
+2. **CI 持续维护**：三平台工作流已通过并上传自包含产物；后续按需增加签名/Release 发布、依赖锁定、缓存与覆盖率，PR 检查保持开启。
 3. **提升后端健壮性**：
    - 启动前检查 Java 可执行文件、版本目录 JSON、客户端 jar/libraries 是否存在；
    - 把内部 `LaunchSession` 提升为 Core 的 `IGameSession`（Exited/Kill/状态），并增加后端级重复启动互斥；
