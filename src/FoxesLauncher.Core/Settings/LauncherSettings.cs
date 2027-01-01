@@ -41,6 +41,9 @@ public sealed record LauncherSettings
     /// <summary>是否以全屏启动游戏（向游戏参数追加 --fullscreen）；默认关闭。全屏时忽略窗口宽高。</summary>
     public bool LaunchFullscreen { get; init; }
 
+    /// <summary>启动前检查发现可补全的缺失/损坏文件时，点击启动会先自动补全再启动；默认关闭。</summary>
+    public bool AutoRepairBeforeLaunch { get; init; }
+
     public static LauncherSettings CreateDefault(string gameDirectory) => new()
     {
         GameDirectory = gameDirectory

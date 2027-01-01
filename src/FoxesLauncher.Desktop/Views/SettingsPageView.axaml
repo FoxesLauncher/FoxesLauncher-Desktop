@@ -13,7 +13,7 @@
         <TextBlock Classes="eyebrow" Text="PREFERENCES" />
         <TextBlock Classes="page-title" Text="设置" />
         <TextBlock Classes="page-subtitle" MaxWidth="620"
-                   Text="调整游戏目录、Java、离线玩家名、版本隔离、下载源、内存与启动选项（窗口大小、GC、额外 JVM 参数）；缺少 Java 时可在 Java 区域下载 Minecraft 官方运行时。保存后，返回首页、版本页或安装页时会按新设置重新检测。" />
+                   Text="调整游戏目录、Java、离线玩家名、版本隔离、下载源、内存、启动选项（窗口大小、GC、额外 JVM 参数、全屏）与启动前自动补全；缺少 Java 时可在 Java 区域下载 Minecraft 官方运行时。保存后，返回首页、版本页或安装页时会按新设置重新检测。" />
       </StackPanel>
 
       <!-- 可编辑设置 -->
@@ -222,6 +222,21 @@
               <TextBlock Classes="helper"
                          Text="按空格分隔为多个参数；不支持引号、换行与 -Xms/-Xmx（内存请在上方调整），也不要填写 -cp/-classpath/-jar。" />
             </StackPanel>
+          </StackPanel>
+
+          <Border Height="1" Background="{DynamicResource DividerBrush}" />
+
+          <!-- 启动前检查 -->
+          <Border Height="1" Background="{DynamicResource DividerBrush}" />
+
+          <StackPanel Spacing="10">
+            <StackPanel Spacing="3">
+              <TextBlock Classes="field-label" Text="启动前检查" />
+              <TextBlock Classes="helper" TextWrapping="Wrap"
+                         Text="开启后，启动前检查发现缺少或损坏的客户端、运行库或资源文件时，点击「启动游戏」会先只下载缺失/校验失败的文件，再继续启动；不会改动存档与 mods。补全失败或遇到不可补全的问题时不会启动。" />
+            </StackPanel>
+            <CheckBox IsChecked="{Binding AutoRepairBeforeLaunch, Mode=TwoWay}"
+                      Content="启动前自动补全缺失或损坏的资源" />
           </StackPanel>
 
           <Border Height="1" Background="{DynamicResource DividerBrush}" />

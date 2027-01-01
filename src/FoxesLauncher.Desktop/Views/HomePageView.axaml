@@ -185,6 +185,9 @@
                     </Grid>
                     <TextBlock Text="{Binding PreflightDetail}" FontSize="11" LineHeight="16"
                                Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock Text="已开启启动前自动补全：点击「启动游戏」会先补全缺失文件，再继续启动。" FontSize="10.5"
+                               Foreground="{DynamicResource AccentTextBrush}" TextWrapping="Wrap"
+                               IsVisible="{Binding ShowAutoRepairHint}" />
                     <ProgressBar IsVisible="{Binding IsRepairing}"
                                  Value="{Binding RepairProgressPercent}" Maximum="100" Height="3"
                                  Foreground="{DynamicResource AccentBrush}" />

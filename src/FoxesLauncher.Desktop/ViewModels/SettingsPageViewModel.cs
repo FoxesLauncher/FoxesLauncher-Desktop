@@ -131,6 +131,10 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
     [ObservableProperty]
     public partial bool LaunchFullscreen { get; set; }
 
+    /// <summary>启动前自动补全缺失或损坏的资源；默认关闭。</summary>
+    [ObservableProperty]
+    public partial bool AutoRepairBeforeLaunch { get; set; }
+
     public IReadOnlyList<JavaDownloadOption> JavaDownloadOptions { get; }
 
     [ObservableProperty]
@@ -450,6 +454,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         SelectedGcMode = GcModeOptions.FirstOrDefault(option => option.Mode == settings.GcMode) ?? GcModeOptions[0];
         AdditionalJvmArguments = settings.AdditionalJvmArguments ?? string.Empty;
         LaunchFullscreen = settings.LaunchFullscreen;
+        AutoRepairBeforeLaunch = settings.AutoRepairBeforeLaunch;
     }
 
     private LauncherSettings BuildDraft() => new()
@@ -465,7 +470,8 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         WindowHeight = ToInt(WindowHeight),
         GcMode = SelectedGcMode.Mode,
         AdditionalJvmArguments = AdditionalJvmArguments ?? string.Empty,
-        LaunchFullscreen = LaunchFullscreen
+        LaunchFullscreen = LaunchFullscreen,
+        AutoRepairBeforeLaunch = AutoRepairBeforeLaunch
     };
 
     private static int ToInt(decimal value)

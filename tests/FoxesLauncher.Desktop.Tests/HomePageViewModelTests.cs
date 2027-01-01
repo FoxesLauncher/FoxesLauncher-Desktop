@@ -372,6 +372,7 @@ public sealed class HomePageViewModelTests
         Assert.Contains("缺少客户端 jar", context.ViewModel.PreflightDetail, StringComparison.Ordinal);
         Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
         Assert.True(context.ViewModel.RepairResourcesCommand.CanExecute(null));
+        Assert.False(context.ViewModel.ShowAutoRepairHint);
         Assert.True(context.ViewModel.StatusIsWarning);
         Assert.Contains("补全资源", context.ViewModel.StatusMessage, StringComparison.Ordinal);
         Assert.Equal(1, context.Launcher.PreflightRequestCount);
@@ -1439,6 +1440,211 @@ public sealed class HomePageViewModelTests
         Assert.False(request!.LaunchFullscreen);
         Assert.Equal(1024, request.WindowWidth);
         Assert.Equal(576, request.WindowHeight);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WithAutoRepairEnabled_RepairableErrorsEnableLaunchAndShowHint()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with { AutoRepairBeforeLaunch = true };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.Launcher.PreflightHandler = _ => Task.FromResult(new LaunchPreflightResult
+        {
+            Errors = ["缺少客户端 jar：versions/1.20.1/1.20.1.jar"],
+            CanRepair = true
+        });
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.PreflightHasErrors);
+        Assert.True(context.ViewModel.PreflightCanRepair);
+        Assert.True(context.ViewModel.ShowAutoRepairHint);
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+        Assert.True(context.ViewModel.RepairResourcesCommand.CanExecute(null));
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("自动补全", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("先补全再启动", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task LaunchCommand_WithAutoRepairEnabled_RepairsThenLaunches()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            AutoRepairBeforeLaunch = true,
+            DownloadSource = DownloadSource.Bmclapi
+        };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        var preflightCalls = 0;
+        context.Launcher.PreflightHandler = _ =>
+        {
+            preflightCalls++;
+            return Task.FromResult(preflightCalls < 3
+                ? new LaunchPreflightResult { Errors = ["缺少运行库/本地库：org/example/demo/1.0/demo-1.0.jar"], CanRepair = true }
+                : LaunchPreflightResult.Clean);
+        };
+        context.InstallService.CompleteHandler = (request, progress) =>
+        {
+            progress?.Report(new InstallProgress
+            {
+                Stage = InstallStage.VersionFiles,
+                Message = "正在补全版本文件（1/2）",
+                Fraction = 0.5
+            });
+            return Task.FromResult(InstallResult.Success(request.VersionId, 1, 3, 2048));
+        };
+        context.Launcher.LaunchHandler = (_, _) => Task.FromResult(LaunchResult.Success(4242, TimeSpan.FromMilliseconds(10)));
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.InstallService.CompleteCount);
+        Assert.Equal("1.20.1", context.InstallService.LastCompleteRequest?.VersionId);
+        Assert.Equal(context.Settings.Settings.GameDirectory, context.InstallService.LastCompleteRequest?.GameDirectory);
+        Assert.Equal(DownloadSource.Bmclapi, context.InstallService.LastCompleteRequest?.DownloadSource);
+        Assert.Equal(1, context.Launcher.LaunchCount);
+        Assert.Equal("1.20.1", context.Launcher.LastRequest?.VersionId);
+        Assert.Equal(3, context.Launcher.PreflightRequestCount);
+        Assert.False(context.ViewModel.PreflightHasErrors);
+        Assert.False(context.ViewModel.ShowAutoRepairHint);
+        Assert.Equal("启动前检查通过", context.ViewModel.PreflightHeadline);
+        Assert.False(context.ViewModel.IsRepairing);
+        Assert.False(context.ViewModel.IsLaunching);
+        Assert.True(context.ViewModel.IsGameRunning);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("PID 4242", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal(0, context.ViewModel.RepairProgressPercent);
+        var logs = context.ViewModel.Logs.Select(line => line.Message).ToList();
+        Assert.Contains(logs, message => message.Contains("先补全资源，再启动游戏", StringComparison.Ordinal));
+        Assert.Contains(logs, message => message.Contains("自动补全 1.20.1 的缺失资源", StringComparison.Ordinal));
+        Assert.Contains(logs, message => message.Contains("资源补全完成", StringComparison.Ordinal));
+        Assert.Contains(logs, message => message.Contains("游戏进程已启动", StringComparison.Ordinal));
+        // Logs 新的在前：补全日志必须早于启动日志。
+        var repairIndex = logs.FindIndex(message => message.Contains("自动补全 1.20.1 的缺失资源", StringComparison.Ordinal));
+        var launchedIndex = logs.FindIndex(message => message.Contains("游戏进程已启动", StringComparison.Ordinal));
+        Assert.True(repairIndex > launchedIndex);
+    }
+
+    [Fact]
+    public async Task LaunchCommand_WithAutoRepairEnabled_WhenNoRepairNeeded_LaunchesWithoutRepair()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with { AutoRepairBeforeLaunch = true };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.Launcher.LaunchHandler = (_, _) => Task.FromResult(LaunchResult.Success(4242, TimeSpan.Zero));
+        await context.ViewModel.OnNavigatedToAsync();
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.InstallService.CompleteCount);
+        Assert.Equal(1, context.Launcher.LaunchCount);
+        Assert.Equal(2, context.Launcher.PreflightRequestCount);
+        Assert.True(context.ViewModel.IsGameRunning);
+        Assert.False(context.ViewModel.IsRepairing);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.DoesNotContain(context.ViewModel.Logs, line => line.Message.Contains("自动补全", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task LaunchCommand_WithAutoRepairEnabled_WhenRepairFails_ShowsErrorAndDoesNotLaunch()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with { AutoRepairBeforeLaunch = true };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.Launcher.PreflightHandler = _ => Task.FromResult(new LaunchPreflightResult
+        {
+            Errors = ["缺少运行库/本地库：org/example/demo/1.0/demo-1.0.jar"],
+            CanRepair = true
+        });
+        context.InstallService.CompleteHandler = (_, _) => Task.FromResult(
+            InstallResult.Failure("有 1 个文件下载失败：libraries/demo.jar。请检查网络后重试。"));
+        context.Launcher.LaunchHandler = (_, _) => Task.FromResult(LaunchResult.Success(4242, TimeSpan.Zero));
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.InstallService.CompleteCount);
+        Assert.Equal(0, context.Launcher.LaunchCount);
+        Assert.False(context.ViewModel.IsRepairing);
+        Assert.False(context.ViewModel.IsLaunching);
+        Assert.False(context.ViewModel.IsGameRunning);
+        Assert.True(context.ViewModel.PreflightHasErrors);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("启动前自动补全失败", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("请检查网络后重试", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("启动前自动补全失败", StringComparison.Ordinal));
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+        Assert.True(context.ViewModel.RepairResourcesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task LaunchCommand_WithAutoRepairEnabled_WhenPreflightStillFailsAfterRepair_DoesNotLaunch()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with { AutoRepairBeforeLaunch = true };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        context.Launcher.PreflightHandler = _ => Task.FromResult(new LaunchPreflightResult
+        {
+            Errors = ["缺少客户端 jar：versions/1.20.1/1.20.1.jar"],
+            CanRepair = true
+        });
+        context.InstallService.CompleteHandler = (request, _) => Task.FromResult(InstallResult.Success(request.VersionId, 0, 3, 0));
+        context.Launcher.LaunchHandler = (_, _) => Task.FromResult(LaunchResult.Success(4242, TimeSpan.Zero));
+        await context.ViewModel.OnNavigatedToAsync();
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.InstallService.CompleteCount);
+        Assert.Equal(0, context.Launcher.LaunchCount);
+        Assert.False(context.ViewModel.IsRepairing);
+        Assert.False(context.ViewModel.IsLaunching);
+        Assert.True(context.ViewModel.PreflightHasErrors);
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("自动补全后仍未通过启动前检查", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("资源补全完成", StringComparison.Ordinal));
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task LaunchCommand_WithAutoRepairEnabled_WhenPreflightBecomesNonRepairable_ShowsErrorWithoutRepairOrLaunch()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with { AutoRepairBeforeLaunch = true };
+        context.Launcher.Versions = [TestData.Version("1.20.1")];
+        context.Java.Runtimes.Add(TestData.Java(17));
+        var preflightCalls = 0;
+        context.Launcher.PreflightHandler = _ =>
+        {
+            preflightCalls++;
+            return Task.FromResult(preflightCalls == 1
+                ? LaunchPreflightResult.Clean
+                : new LaunchPreflightResult { Errors = ["版本 JSON 缺少 mainClass，无法启动。"], CanRepair = false });
+        };
+        context.Launcher.LaunchHandler = (_, _) => Task.FromResult(LaunchResult.Success(4242, TimeSpan.Zero));
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.True(context.ViewModel.LaunchCommand.CanExecute(null));
+
+        await context.ViewModel.LaunchCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.InstallService.CompleteCount);
+        Assert.Equal(0, context.Launcher.LaunchCount);
+        Assert.Equal(2, context.Launcher.PreflightRequestCount);
+        Assert.False(context.ViewModel.IsRepairing);
+        Assert.False(context.ViewModel.IsLaunching);
+        Assert.True(context.ViewModel.PreflightHasErrors);
+        Assert.False(context.ViewModel.PreflightCanRepair);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("启动前检查未通过", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain(context.ViewModel.Logs, line => line.Message.Contains("自动补全", StringComparison.Ordinal));
+        Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
     }
 
     private sealed class HomeContext : IDisposable

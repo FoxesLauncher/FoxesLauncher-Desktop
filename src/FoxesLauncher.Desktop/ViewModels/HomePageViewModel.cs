@@ -214,13 +214,16 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
+    [NotifyPropertyChangedFor(nameof(ShowAutoRepairHint))]
     public partial bool PreflightHasErrors { get; set; }
 
     [ObservableProperty]
     public partial bool PreflightHasWarnings { get; set; }
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(LaunchCommand))]
     [NotifyCanExecuteChangedFor(nameof(RepairResourcesCommand))]
+    [NotifyPropertyChangedFor(nameof(ShowAutoRepairHint))]
     public partial bool PreflightCanRepair { get; set; }
 
     [ObservableProperty]
@@ -268,6 +271,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     public string ModsPanelButtonText => IsModsPanelOpen ? "收起 mod 列表" : "管理 mod";
 
     public bool ShowNoModsHint => IsModsPanelOpen && !HasMods && !IsLoadingMods && !HasModsPanelError;
+
+    /// <summary>预检有可补全错误且开启了启动前自动补全时，在预检卡片中提示会先补全再启动。</summary>
+    public bool ShowAutoRepairHint => _settings.AutoRepairBeforeLaunch && PreflightHasErrors && PreflightCanRepair;
 
     public IReadOnlyList<GcModeOption> GcModeOptions { get; } = GcModeOption.CreateDefaults();
 
@@ -1001,7 +1007,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         !IsDeletingVersion &&
         !IsConfirmingDelete &&
         _settingsValid &&
-        !PreflightHasErrors &&
+        (!PreflightHasErrors || (_settings.AutoRepairBeforeLaunch && PreflightCanRepair)) &&
         SelectedVersion is { IsBroken: false };
 
     private bool CanRepair() =>
@@ -1049,6 +1055,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         try
         {
             _settings = await _settingsService.LoadAsync();
+            OnPropertyChanged(nameof(ShowAutoRepairHint));
             await LoadVersionLaunchOptionsAsync();
             var errors = LauncherSettingsValidator.Validate(_settings);
             _settingsValid = errors.Count == 0;
@@ -1138,7 +1145,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
                     {
                         SetStatus(
                             PreflightCanRepair
-                                ? "启动前检查发现缺少运行文件，可点击“补全资源”修复。"
+                                ? BuildRepairablePreflightStatusMessage()
                                 : "启动前检查未通过，请根据提示处理后再启动。",
                             HomeStatusTone.Warning);
                         _preflightWarningShown = true;
@@ -1197,12 +1204,55 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             return;
         }
 
+        await RunRepairAsync(selected, autoRepair: false);
+    }
+
+    /// <summary>启动流程中尝试自动补全；返回是否可以继续启动。</summary>
+    private async Task<bool> TryAutoRepairBeforeLaunchAsync(VersionOptionViewModel selected)
+    {
+        // 重新做一次预检，避免使用可能过期的首页状态（例如文件在界面外被删除或损坏）。
+        await RefreshPreflightAsync(updateStatus: false);
+        if (!PreflightHasErrors)
+            return true;
+
+        if (!PreflightCanRepair)
+        {
+            SetStatus("启动前检查未通过，请根据提示处理后再启动。", HomeStatusTone.Error);
+            return false;
+        }
+
+        AddLog("启动前检查发现缺少运行文件，已开启自动补全：先补全资源，再启动游戏。");
+        var repaired = await RunRepairAsync(selected, autoRepair: true);
+        if (!repaired)
+        {
+            if (!StatusIsError)
+            {
+                SetStatus(
+                    "资源自动补全后仍未通过启动前检查：" + (PreflightDetail.Length > 0 ? PreflightDetail : "请检查启动前检查结果。"),
+                    HomeStatusTone.Warning);
+            }
+
+            return false;
+        }
+
+        SetStatus("资源已自动补全，正在启动游戏…", HomeStatusTone.Neutral);
+        return true;
+    }
+
+    /// <summary>
+    /// 补全缺失或损坏的资源并重新预检。手动按钮与启动前自动补全共用；
+    /// 返回是否补全成功且预检通过。
+    /// </summary>
+    private async Task<bool> RunRepairAsync(VersionOptionViewModel selected, bool autoRepair)
+    {
         IsRepairing = true;
         RepairProgressPercent = 0;
         PreflightIsChecking = false;
         PreflightHeadline = "正在补全资源…";
         PreflightDetail = "正在准备下载缺失或损坏的文件…";
-        AddLog($"开始补全 {selected.Id} 的缺失资源…");
+        AddLog(autoRepair
+            ? $"启动前自动补全 {selected.Id} 的缺失资源…"
+            : $"开始补全 {selected.Id} 的缺失资源…");
 
         // Progress<T> 异步投递，甚至可能与完成代码并发；补全结束后迟到的进度不能覆盖重新检查的结果。
         lock (_repairProgressGate)
@@ -1241,9 +1291,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             if (!result.Succeeded)
             {
                 var message = result.ErrorMessage ?? "补全资源失败。";
-                AddLog("补全资源失败：" + message, isError: true);
-                SetStatus("补全资源失败：" + message, HomeStatusTone.Error);
-                return;
+                AddLog((autoRepair ? "启动前自动补全失败：" : "补全资源失败：") + message, isError: true);
+                SetStatus((autoRepair ? "启动前自动补全失败：" : "补全资源失败：") + message, HomeStatusTone.Error);
+                return false;
             }
 
             AddLog($"资源补全完成：新增 {result.DownloadedFiles} 个文件，跳过 {result.SkippedFiles} 个已有文件。");
@@ -1251,20 +1301,29 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
             if (PreflightHasErrors)
             {
-                SetStatus(
-                    "资源补全后仍有问题：" + (PreflightDetail.Length > 0 ? PreflightDetail : "请检查启动前检查结果。"),
-                    HomeStatusTone.Warning);
+                if (!autoRepair)
+                {
+                    SetStatus(
+                        "资源补全后仍有问题：" + (PreflightDetail.Length > 0 ? PreflightDetail : "请检查启动前检查结果。"),
+                        HomeStatusTone.Warning);
+                }
+
+                return false;
             }
-            else
+
+            if (!autoRepair)
             {
                 SetStatus(
                     $"资源已补全（新增 {result.DownloadedFiles} 个文件），可以启动游戏了。",
                     HomeStatusTone.Success);
             }
+
+            return true;
         }
         catch (OperationCanceledException)
         {
-            SetStatus("资源补全已取消。", HomeStatusTone.Warning);
+            SetStatus(autoRepair ? "启动前自动补全已取消，未启动游戏。" : "资源补全已取消。", HomeStatusTone.Warning);
+            return false;
         }
         catch (Exception exception)
         {
@@ -1273,8 +1332,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
                 "补全资源时出现未处理的异常：{ExceptionType}: {ExceptionMessage}",
                 exception.GetType().Name,
                 safeError);
-            AddLog("补全资源失败：" + safeError, isError: true);
-            SetStatus("补全资源失败：" + safeError, HomeStatusTone.Error);
+            AddLog((autoRepair ? "启动前自动补全失败：" : "补全资源失败：") + safeError, isError: true);
+            SetStatus((autoRepair ? "启动前自动补全失败：" : "补全资源失败：") + safeError, HomeStatusTone.Error);
+            return false;
         }
         finally
         {
@@ -1409,13 +1469,17 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         return detail;
     }
 
+    private string BuildRepairablePreflightStatusMessage() => _settings.AutoRepairBeforeLaunch
+        ? "启动前检查发现缺少运行文件；已开启启动前自动补全，点击“启动游戏”会先补全再启动。"
+        : "启动前检查发现缺少运行文件，可点击“补全资源”修复。";
+
     private void UpdateStatusForPreflight(LaunchPreflightResult result)
     {
         if (result.HasErrors)
         {
             SetStatus(
                 result.CanRepair
-                    ? "启动前检查发现缺少运行文件，可点击“补全资源”修复。"
+                    ? BuildRepairablePreflightStatusMessage()
                     : "启动前检查未通过，请根据提示处理后再启动。",
                 HomeStatusTone.Warning);
             _preflightWarningShown = true;
@@ -1500,6 +1564,13 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
         try
         {
+            if (_settings.AutoRepairBeforeLaunch)
+            {
+                var canContinue = await TryAutoRepairBeforeLaunchAsync(selected);
+                if (!canContinue)
+                    return;
+            }
+
             var result = await _launcher.LaunchAsync(request, progress);
 
             if (!result.Succeeded)
