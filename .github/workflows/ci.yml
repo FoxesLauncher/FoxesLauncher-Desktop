@@ -31,7 +31,7 @@ jobs:
             rid: win-x64
           - os: ubuntu-latest
             rid: linux-x64
-          - os: macos-latest
+          - os: macos-15
             rid: osx-arm64
 
     steps:
