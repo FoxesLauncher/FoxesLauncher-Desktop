@@ -841,6 +841,253 @@ public sealed class InstallPageViewModelTests
         Assert.Equal(3, context.ViewModel.QuiltLoaderVersions.Count);
     }
 
+    [Fact]
+    public async Task ImportModpackCommand_WhenSucceeds_ImportsRefreshesAndShowsSummary()
+    {
+        using var context = new InstallContext();
+        context.Settings.Settings = context.Settings.Settings with
+        {
+            DownloadSource = DownloadSource.Bmclapi,
+            JavaExecutablePath = @"C:\Java\bin\java.exe"
+        };
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        context.Modpack.Handler = (request, progress) =>
+        {
+            progress?.Report(new InstallProgress
+            {
+                Stage = InstallStage.VersionFiles,
+                Message = "正在下载整合包文件（2/3）：mods/a.jar",
+                Fraction = 0.7
+            });
+            context.Launcher.Versions =
+            [
+                TestData.Version("1.21.8"),
+                TestData.Version("Test Pack 1.0.0", loader: GameLoaderKind.Fabric, minecraftVersion: "1.21.8", requiredJavaMajor: 21)
+            ];
+            return Task.FromResult(ModpackImportResult.Success(
+                "Test Pack 1.0.0",
+                "Test Pack",
+                "1.0.0",
+                "1.21.8",
+                GameLoaderKind.Fabric,
+                "0.20.1",
+                plannedFileCount: 3,
+                downloadedFiles: 2,
+                skippedFiles: 1,
+                unsupportedFiles: 1,
+                overrideFiles: 2,
+                downloadedBytes: 4096));
+        };
+
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.ModpackFilePath = "  D:\\packs\\test.mrpack  ";
+        context.ViewModel.ModpackInstanceName = "  My Pack  ";
+        Assert.True(context.ViewModel.ImportModpackCommand.CanExecute(null));
+
+        await context.ViewModel.ImportModpackCommand.ExecuteAsync(null);
+
+        var request = Assert.Single(context.Modpack.Requests);
+        Assert.Equal(context.GameDirectory, request.GameDirectory);
+        Assert.Equal("D:\\packs\\test.mrpack", request.ModpackFilePath);
+        Assert.Equal("My Pack", request.InstanceName);
+        Assert.Equal(DownloadSource.Bmclapi, request.DownloadSource);
+        Assert.Equal(@"C:\Java\bin\java.exe", request.JavaExecutablePath);
+        Assert.False(context.ViewModel.IsInstalling);
+        Assert.False(context.ViewModel.IsImportingModpack);
+        Assert.Equal(100, context.ViewModel.InstallProgressPercent);
+        Assert.Equal("整合包导入完成", context.ViewModel.InstallProgressMessage);
+        Assert.True(context.ViewModel.ShowInstallProgress);
+        Assert.True(context.ViewModel.ShowInstallResult);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.False(context.ViewModel.StatusIsError);
+        Assert.Contains("已导入整合包「Test Pack 1.0.0」", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("实例“Test Pack 1.0.0”", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("Minecraft 1.21.8 · Fabric 0.20.1", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("下载 2 个文件（4 KB）", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("跳过 1 个已有文件", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("忽略 1 个不支持的文件", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("解压 2 个覆盖文件", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("可回到首页选择该实例启动", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal("导入整合包", context.ViewModel.ImportModpackButtonText);
+        Assert.True(context.ViewModel.ImportModpackCommand.CanExecute(null));
+        Assert.True(context.ViewModel.HasFabricBaseVersions);
+        Assert.Equal("1.21.8", context.ViewModel.SelectedFabricBaseVersion?.Id);
+        Assert.True(context.ViewModel.Versions.Single(version => version.Id == "1.21.8").IsInstalled);
+    }
+
+    [Fact]
+    public async Task ImportModpackCommand_WhenPathEmpty_ShowsErrorWithoutCallingService()
+    {
+        using var context = new InstallContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.ModpackFilePath = "   ";
+
+        await context.ViewModel.ImportModpackCommand.ExecuteAsync(null);
+
+        Assert.Empty(context.Modpack.Requests);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("请填写 .mrpack 文件的完整路径", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.IsInstalling);
+        Assert.False(context.ViewModel.IsImportingModpack);
+        Assert.Equal("导入整合包", context.ViewModel.ImportModpackButtonText);
+    }
+
+    [Fact]
+    public async Task ImportModpackCommand_WhenFails_ShowsErrorAndAllowsRetry()
+    {
+        using var context = new InstallContext();
+        context.Modpack.Handler = (_, _) => Task.FromResult(ModpackImportResult.Failure(
+            "下载整合包文件 mods/a.jar 失败：HTTP 404",
+            "Test Pack 1.0.0",
+            "Test Pack"));
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.ModpackFilePath = "D:\\packs\\test.mrpack";
+
+        await context.ViewModel.ImportModpackCommand.ExecuteAsync(null);
+
+        Assert.Single(context.Modpack.Requests);
+        Assert.False(context.ViewModel.IsInstalling);
+        Assert.False(context.ViewModel.IsImportingModpack);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("导入整合包失败：", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("HTTP 404", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal("整合包导入未完成", context.ViewModel.InstallProgressMessage);
+        Assert.Equal("导入整合包", context.ViewModel.ImportModpackButtonText);
+        Assert.True(context.ViewModel.ImportModpackCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ImportModpackCommand_WhenServiceThrows_ShowsErrorAndRecovers()
+    {
+        using var context = new InstallContext();
+        context.Modpack.Handler = (_, _) => throw new InvalidOperationException("意外错误");
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.ModpackFilePath = "D:\\packs\\test.mrpack";
+
+        await context.ViewModel.ImportModpackCommand.ExecuteAsync(null);
+
+        Assert.False(context.ViewModel.IsInstalling);
+        Assert.False(context.ViewModel.IsImportingModpack);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("导入整合包失败：", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("意外错误", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Equal("导入整合包", context.ViewModel.ImportModpackButtonText);
+        Assert.True(context.ViewModel.ImportModpackCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ImportModpackCommand_WhileImporting_DisablesOtherInstallCommandsAndReportsProgress()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.ModpackFilePath = "D:\\packs\\test.mrpack";
+        var gate = new TaskCompletionSource<ModpackImportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        IProgress<InstallProgress>? captured = null;
+        context.Modpack.Handler = (_, progress) =>
+        {
+            captured = progress;
+            return gate.Task;
+        };
+
+        var importTask = context.ViewModel.ImportModpackCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => context.ViewModel.IsImportingModpack, "进入整合包导入状态");
+
+        Assert.True(context.ViewModel.IsInstalling);
+        Assert.Equal("正在导入…", context.ViewModel.ImportModpackButtonText);
+        Assert.Equal("正在读取整合包…", context.ViewModel.InstallProgressMessage);
+        Assert.False(context.ViewModel.ImportModpackCommand.CanExecute(null));
+        Assert.False(context.ViewModel.InstallCommand.CanExecute(null));
+        Assert.False(context.ViewModel.InstallFabricCommand.CanExecute(null));
+        Assert.False(context.ViewModel.InstallQuiltCommand.CanExecute(null));
+        Assert.False(context.ViewModel.InstallForgeCommand.CanExecute(null));
+        Assert.False(context.ViewModel.InstallNeoForgeCommand.CanExecute(null));
+
+        captured?.Report(new InstallProgress
+        {
+            Stage = InstallStage.VersionFiles,
+            Message = "正在下载整合包文件（3/8）：mods/c.jar",
+            Fraction = 0.42
+        });
+        await AsyncTest.WaitUntilAsync(
+            () => Math.Abs(context.ViewModel.InstallProgressPercent - 42) < 0.01,
+            "整合包导入进度更新");
+        Assert.Contains("正在下载整合包文件（3/8）", context.ViewModel.InstallProgressMessage, StringComparison.Ordinal);
+
+        gate.SetResult(ModpackImportResult.Success(
+            "Test Pack 1.0.0",
+            "Test Pack",
+            "1.0.0",
+            "1.21.8",
+            GameLoaderKind.Fabric,
+            "0.20.1",
+            0,
+            0,
+            0,
+            0,
+            0,
+            0));
+        await importTask;
+
+        Assert.False(context.ViewModel.IsInstalling);
+        Assert.False(context.ViewModel.IsImportingModpack);
+        Assert.Equal(100, context.ViewModel.InstallProgressPercent);
+        Assert.Equal("导入整合包", context.ViewModel.ImportModpackButtonText);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.True(context.ViewModel.ImportModpackCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ImportModpackCommand_WhenGameDirectoryInvalid_IsDisabled()
+    {
+        using var context = new InstallContext();
+        context.Settings.Settings = context.Settings.Settings with { GameDirectory = "relative-game" };
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.False(context.ViewModel.IsGameDirectoryValid);
+        Assert.False(context.ViewModel.ImportModpackCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ImportModpackCommand_WithEmptyInstanceName_PassesNullAndShowsTargetLabel()
+    {
+        using var context = new InstallContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8")];
+        await context.ViewModel.OnNavigatedToAsync();
+        context.ViewModel.ModpackFilePath = "D:\\packs\\test.mrpack";
+        Assert.Contains("实例名留空", context.ViewModel.ModpackTargetLabel, StringComparison.Ordinal);
+        context.Modpack.Handler = (request, _) => Task.FromResult(ModpackImportResult.Success(
+            request.InstanceName ?? "Test Pack 1.0.0",
+            "Test Pack",
+            "1.0.0",
+            "1.21.8",
+            GameLoaderKind.Fabric,
+            "0.20.1",
+            0,
+            0,
+            0,
+            0,
+            0,
+            0));
+
+        await context.ViewModel.ImportModpackCommand.ExecuteAsync(null);
+
+        var firstRequest = context.Modpack.Requests[0];
+        Assert.Null(firstRequest.InstanceName);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("实例“Test Pack 1.0.0”", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+
+        context.ViewModel.ModpackInstanceName = "  Custom Pack  ";
+        Assert.Contains("将使用实例名：Custom Pack", context.ViewModel.ModpackTargetLabel, StringComparison.Ordinal);
+
+        await context.ViewModel.ImportModpackCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, context.Modpack.Requests.Count);
+        Assert.Equal("Custom Pack", context.Modpack.Requests[1].InstanceName);
+        Assert.Contains("实例“Custom Pack”", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
     private sealed class InstallContext : IDisposable
     {
         private readonly ScopedSynchronizationContext _syncContext = new();
@@ -882,6 +1129,7 @@ public sealed class InstallPageViewModelTests
             ViewModel = new InstallPageViewModel(
                 Install,
                 Loader,
+                Modpack,
                 Launcher,
                 Settings,
                 Navigation,
@@ -895,6 +1143,8 @@ public sealed class InstallPageViewModelTests
         public FakeGameInstallService Install { get; } = new();
 
         public FakeLoaderInstallService Loader { get; } = new();
+
+        public FakeModpackImportService Modpack { get; } = new();
 
         public FakeGameLauncher Launcher { get; } = new();
 

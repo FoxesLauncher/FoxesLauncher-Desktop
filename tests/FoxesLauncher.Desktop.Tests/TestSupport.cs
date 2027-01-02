@@ -226,6 +226,24 @@ internal sealed class FakeModCatalogService : IModCatalogService
     }
 }
 
+internal sealed class FakeModpackImportService : IModpackImportService
+{
+    public List<ModpackImportRequest> Requests { get; } = [];
+
+    public Func<ModpackImportRequest, IProgress<InstallProgress>?, Task<ModpackImportResult>>? Handler { get; set; }
+
+    public Task<ModpackImportResult> ImportAsync(
+        ModpackImportRequest request,
+        IProgress<InstallProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        Requests.Add(request);
+        return Handler is null
+            ? Task.FromResult(ModpackImportResult.Failure("测试未配置 ImportHandler。"))
+            : Handler(request, progress);
+    }
+}
+
 internal sealed class FakeExternalAccountService : IExternalAccountService
 {
     public ExternalAccountSessionInfo? CurrentSession { get; set; }

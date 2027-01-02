@@ -384,6 +384,45 @@
         </StackPanel>
       </Border>
 
+      <!-- 导入 Modrinth 整合包 -->
+      <Border Classes="card" Padding="18,16">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="3">
+            <TextBlock Classes="section-title" Text="导入 Modrinth 整合包（.mrpack）" />
+            <TextBlock Classes="helper" TextWrapping="Wrap"
+                       Text="填写本地 .mrpack 文件的绝对路径：启动器会读取整合包声明的 Minecraft 与加载器版本，自动安装原版与加载器（Fabric / Quilt / Forge / NeoForge），下载并校验整合包内文件，再解压 overrides / client-overrides 到实例目录；不会修改系统 Java 或其它实例。只支持 Modrinth 格式（formatVersion 1）。" />
+          </StackPanel>
+          <StackPanel Spacing="5">
+            <TextBlock Classes="field-label" Text=".mrpack 文件路径" />
+            <TextBox Text="{Binding ModpackFilePath, Mode=TwoWay}"
+                     PlaceholderText="例如 D:\Modpacks\Fabulously.Optimized-v6.5.0.mrpack" />
+          </StackPanel>
+          <StackPanel Spacing="5">
+            <TextBlock Classes="field-label" Text="实例名（可选）" />
+            <TextBox Text="{Binding ModpackInstanceName, Mode=TwoWay}"
+                     PlaceholderText="留空时使用整合包名 + 版本；Forge / NeoForge 使用加载器默认实例名" />
+            <TextBlock Classes="helper" TextWrapping="Wrap"
+                       Text="Fabric / Quilt 可使用自定义实例名；Forge / NeoForge 官方安装器使用固定实例名（如 1.21.8-forge-47.2.0 或 neoforge-21.8.57），填写其它名称会被拒绝。同一实例可重复导入以补全缺失文件、替换校验不符的文件并重新解压覆盖文件。" />
+          </StackPanel>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+            <TextBlock Text="{Binding ModpackTargetLabel}" FontSize="12.5" VerticalAlignment="Center"
+                       Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+            <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
+                    Command="{Binding ImportModpackCommand}" VerticalAlignment="Center" Padding="18,10">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <Path Data="{StaticResource IconDownload}" Width="15" Height="15" Stretch="Uniform"
+                      Stroke="#FFFFFF" StrokeThickness="1.9"
+                      StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+                <TextBlock Text="{Binding ImportModpackButtonText}" FontSize="13.5" FontWeight="SemiBold"
+                           Foreground="#FFFFFF" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+          </Grid>
+          <TextBlock Classes="helper" TextWrapping="Wrap"
+                     Text="env.client 为 unsupported 的文件会被忽略；overrides 与 client-overrides 会覆盖实例内同名文件（受保护的版本 JSON 与 versions/ 除外）；已存在且 SHA1/大小一致的文件会跳过；安全上限：单文件 512 MB、共 4 GB、2000 个文件。" />
+        </StackPanel>
+      </Border>
+
       <!-- 安装进度与结果 -->
       <Border Classes="card" Padding="18,16" IsVisible="{Binding ShowInstallResult}">
         <StackPanel Spacing="8">

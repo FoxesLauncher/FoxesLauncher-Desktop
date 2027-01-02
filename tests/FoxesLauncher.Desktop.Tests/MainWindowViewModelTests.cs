@@ -49,7 +49,7 @@ public sealed class MainWindowViewModelTests
             NullLogger<HomePageViewModel>.Instance);
         var versions = new VersionsPageViewModel(launcher, settings, navigation, NullLogger<VersionsPageViewModel>.Instance);
         var loaderInstall = new FakeLoaderInstallService();
-        var installPage = new InstallPageViewModel(install, loaderInstall, launcher, settings, navigation, NullLogger<InstallPageViewModel>.Instance);
+        var installPage = new InstallPageViewModel(install, loaderInstall, new FakeModpackImportService(), launcher, settings, navigation, NullLogger<InstallPageViewModel>.Instance);
         var settingsPage = new SettingsPageViewModel(settings, externalAccount, java, new FakeJavaInstallService(), paths, NullLogger<SettingsPageViewModel>.Instance);
         using var main = new MainWindowViewModel(
             home,

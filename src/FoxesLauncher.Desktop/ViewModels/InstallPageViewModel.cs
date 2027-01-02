@@ -11,13 +11,14 @@ using Microsoft.Extensions.Logging;
 namespace FoxesLauncher.Desktop.ViewModels;
 
 /// <summary>
-/// “安装版本”页：列出远程版本清单，安装原版版本；并可为已安装的原版版本安装 Fabric、Quilt 或 Forge 加载器。
-/// 只负责原版安装与 Fabric 安装；Forge/NeoForge 与资源管理在后续阶段。
+/// “安装版本”页：列出远程版本清单，安装原版版本；为已安装的原版版本安装 Fabric、Quilt、Forge 或 NeoForge 加载器；
+/// 并支持导入本地 Modrinth 整合包（.mrpack）。
 /// </summary>
 public sealed partial class InstallPageViewModel : PageViewModelBase
 {
     private readonly IGameInstallService _installService;
     private readonly ILoaderInstallService _loaderInstallService;
+    private readonly IModpackImportService _modpackImportService;
     private readonly IGameLauncher _launcher;
     private readonly ISettingsService _settingsService;
     private readonly INavigationService _navigation;
@@ -41,6 +42,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     public InstallPageViewModel(
         IGameInstallService installService,
         ILoaderInstallService loaderInstallService,
+        IModpackImportService modpackImportService,
         IGameLauncher launcher,
         ISettingsService settingsService,
         INavigationService navigation,
@@ -49,6 +51,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     {
         _installService = installService;
         _loaderInstallService = loaderInstallService;
+        _modpackImportService = modpackImportService;
         _launcher = launcher;
         _settingsService = settingsService;
         _navigation = navigation;
@@ -79,6 +82,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallQuiltCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallNeoForgeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportModpackCommand))]
     [NotifyPropertyChangedFor(nameof(ShowFabricNoBaseHint))]
     [NotifyPropertyChangedFor(nameof(ShowForgeNoBaseHint))]
     [NotifyPropertyChangedFor(nameof(ShowQuiltNoBaseHint))]
@@ -91,6 +95,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallQuiltCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallNeoForgeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportModpackCommand))]
     [NotifyPropertyChangedFor(nameof(InstallButtonText))]
     public partial bool IsInstalling { get; set; }
 
@@ -120,6 +125,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(InstallForgeCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallQuiltCommand))]
     [NotifyCanExecuteChangedFor(nameof(InstallNeoForgeCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ImportModpackCommand))]
     public partial bool IsGameDirectoryValid { get; set; }
 
     [ObservableProperty]
@@ -275,6 +281,26 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
     [ObservableProperty]
     public partial string InstallProgressMessage { get; set; } = string.Empty;
 
+    // ── 导入 Modrinth 整合包（.mrpack） ──
+
+    [ObservableProperty]
+    public partial string ModpackFilePath { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ModpackTargetLabel))]
+    public partial string ModpackInstanceName { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ImportModpackCommand))]
+    [NotifyPropertyChangedFor(nameof(ImportModpackButtonText))]
+    public partial bool IsImportingModpack { get; set; }
+
+    public string ImportModpackButtonText => IsImportingModpack ? "正在导入…" : "导入整合包";
+
+    public string ModpackTargetLabel => string.IsNullOrWhiteSpace(ModpackInstanceName)
+        ? "实例名留空：Fabric / Quilt 使用“整合包名 版本”，Forge / NeoForge 使用官方安装器默认版本名。"
+        : $"将使用实例名：{ModpackInstanceName.Trim()}（Forge / NeoForge 必须为官方安装器默认版本名）。";
+
     public bool ShowInstallResult => ShowInstallProgress || HasStatus;
 
     public bool ShowFabricNoBaseHint => !HasFabricBaseVersions && !IsLoading;
@@ -293,7 +319,7 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
 
     public string InstallButtonText => SelectedVersion is { IsInstalled: true }
         ? "已安装"
-        : IsInstalling && !IsInstallingFabric && !IsInstallingForge && !IsInstallingQuilt && !IsInstallingNeoForge
+        : IsInstalling && !IsInstallingFabric && !IsInstallingForge && !IsInstallingQuilt && !IsInstallingNeoForge && !IsImportingModpack
             ? "正在安装…"
             : "安装所选版本";
 
@@ -402,6 +428,11 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         IsGameDirectoryValid &&
         SelectedNeoForgeBaseVersion is { IsBroken: false } &&
         SelectedNeoForgeLoaderVersion is not null;
+
+    private bool CanImportModpack() =>
+        !IsLoading &&
+        !IsInstalling &&
+        IsGameDirectoryValid;
 
     private async Task LoadAsync()
     {
@@ -1389,6 +1420,149 @@ public sealed partial class InstallPageViewModel : PageViewModelBase
         if (!IsLoading)
             ApplyFilter();
     }
+
+    [RelayCommand(CanExecute = nameof(CanImportModpack))]
+    private async Task ImportModpackAsync()
+    {
+        if (IsInstalling || IsLoading || !IsGameDirectoryValid)
+            return;
+
+        var packPath = (ModpackFilePath ?? string.Empty).Trim();
+        if (packPath.Length == 0)
+        {
+            SetStatus("请填写 .mrpack 文件的完整路径。", InstallStatusTone.Error);
+            return;
+        }
+
+        var instanceName = (ModpackInstanceName ?? string.Empty).Trim();
+        IsInstalling = true;
+        IsImportingModpack = true;
+        ShowInstallProgress = true;
+        InstallProgressPercent = 0;
+        InstallProgressMessage = "正在读取整合包…";
+        HasStatus = false;
+        StatusMessage = string.Empty;
+
+        int installSessionId;
+        lock (_progressGate)
+        {
+            installSessionId = ++_installSessionId;
+            _acceptInstallProgress = true;
+        }
+
+        var progress = new Progress<InstallProgress>(entry =>
+        {
+            lock (_progressGate)
+            {
+                if (installSessionId != _installSessionId || !_acceptInstallProgress || !IsInstalling)
+                    return;
+
+                InstallProgressPercent = Math.Clamp(entry.Fraction * 100, 0, 100);
+                InstallProgressMessage = entry.Message;
+            }
+        });
+
+        try
+        {
+            var result = await _modpackImportService.ImportAsync(
+                new ModpackImportRequest
+                {
+                    GameDirectory = _settings.GameDirectory,
+                    ModpackFilePath = packPath,
+                    InstanceName = instanceName.Length == 0 ? null : instanceName,
+                    DownloadSource = _settings.DownloadSource,
+                    JavaExecutablePath = string.IsNullOrWhiteSpace(_settings.JavaExecutablePath)
+                        ? null
+                        : _settings.JavaExecutablePath
+                },
+                progress);
+            lock (_progressGate)
+            {
+                _acceptInstallProgress = false;
+            }
+
+            if (!result.Succeeded)
+            {
+                InstallProgressMessage = "整合包导入未完成";
+                SetStatus("导入整合包失败：" + (result.ErrorMessage ?? "未知错误。"), InstallStatusTone.Error);
+                _logger.LogWarning(
+                    "导入 Modrinth 整合包失败：{ErrorMessage}",
+                    SensitiveDataRedactor.RedactAndTruncate(result.ErrorMessage ?? string.Empty, 300));
+                return;
+            }
+
+            InstallProgressPercent = 100;
+            InstallProgressMessage = "整合包导入完成";
+            if (!string.IsNullOrWhiteSpace(result.MinecraftVersion))
+                _installedVersionIds.Add(result.MinecraftVersion);
+            if (!string.IsNullOrWhiteSpace(result.VersionId))
+                _installedVersionIds.Add(result.VersionId);
+            ApplyFilter();
+            await RefreshInstalledAndLoadersAsync(result.MinecraftVersion);
+
+            var loaderName = result.Loader switch
+            {
+                GameLoaderKind.Fabric => "Fabric",
+                GameLoaderKind.Quilt => "Quilt",
+                GameLoaderKind.Forge => "Forge",
+                GameLoaderKind.NeoForge => "NeoForge",
+                _ => result.Loader.ToString()
+            };
+            var packLabel = string.IsNullOrWhiteSpace(result.ModpackVersion)
+                ? result.ModpackName
+                : $"{result.ModpackName} {result.ModpackVersion}";
+            SetStatus(
+                $"已导入整合包「{packLabel}」到实例“{result.VersionId}”（Minecraft {result.MinecraftVersion} · {loaderName} {result.LoaderVersion}）：下载 {result.DownloadedFiles} 个文件（{FormatByteSize(result.DownloadedBytes)}），跳过 {result.SkippedFiles} 个已有文件，忽略 {result.UnsupportedFiles} 个不支持的文件，解压 {result.OverrideFiles} 个覆盖文件。可回到首页选择该实例启动。",
+                InstallStatusTone.Success);
+            _logger.LogInformation(
+                "已导入 Modrinth 整合包「{PackLabel}」到实例 {VersionId}：Minecraft {MinecraftVersion} · {Loader} {LoaderVersion}，下载 {DownloadedFiles} 个文件（{DownloadedBytes} 字节），跳过 {SkippedFiles} 个，忽略 {UnsupportedFiles} 个，解压 {OverrideFiles} 个覆盖文件",
+                packLabel,
+                result.VersionId,
+                result.MinecraftVersion,
+                loaderName,
+                result.LoaderVersion,
+                result.DownloadedFiles,
+                result.DownloadedBytes,
+                result.SkippedFiles,
+                result.UnsupportedFiles,
+                result.OverrideFiles);
+        }
+        catch (OperationCanceledException)
+        {
+            InstallProgressMessage = "导入已取消";
+            SetStatus("导入整合包已取消。", InstallStatusTone.Error);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(
+                "导入 Modrinth 整合包时出现未处理的异常：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                safeError);
+            InstallProgressMessage = "整合包导入未完成";
+            SetStatus("导入整合包失败：" + safeError, InstallStatusTone.Error);
+        }
+        finally
+        {
+            lock (_progressGate)
+            {
+                _acceptInstallProgress = false;
+            }
+
+            IsImportingModpack = false;
+            IsInstalling = false;
+            InstallCommand.NotifyCanExecuteChanged();
+            ImportModpackCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    private static string FormatByteSize(long bytes) => bytes switch
+    {
+        >= 1024 * 1024 * 1024 => $"{bytes / 1024d / 1024d / 1024d:F2} GB",
+        >= 1024 * 1024 => $"{bytes / 1024d / 1024d:F1} MB",
+        >= 1024 => $"{bytes / 1024d:F0} KB",
+        _ => $"{bytes} B"
+    };
 
     private void SetStatus(string message, InstallStatusTone tone)
     {

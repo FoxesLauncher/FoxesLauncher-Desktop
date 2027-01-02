@@ -24,6 +24,7 @@ public static class BackendServiceCollectionExtensions
         services.AddSingleton<ILoaderInstallService, CompositeLoaderInstallService>();
         services.AddSingleton<IGameInstanceService, GameInstanceService>();
         services.AddSingleton<IModCatalogService, ModrinthService>();
+        services.AddSingleton<IModpackImportService, ModrinthModpackImportService>();
         services.AddSingleton<ExternalAccountService>();
         services.AddSingleton<IExternalAccountService>(provider => provider.GetRequiredService<ExternalAccountService>());
 
