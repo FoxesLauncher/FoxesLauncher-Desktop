@@ -14,6 +14,11 @@ public sealed class ModrinthServiceTests
     private const string FileUrl = "https://cdn.modrinth.com/data/AANobbMI/versions/7pwil2dy/sodium-fabric-0.7.3.jar";
     private const string FileName = "sodium-fabric-0.7.3+mc1.21.8.jar";
     private const string ReleaseVersionNumber = "mc1.21.8-0.7.3-fabric";
+    private const string IrisProjectId = "YL57xq9U";
+    private const string IrisVersionId = "Rhzf61g1";
+    private const string IrisVersionNumber = "1.9.6+1.21.8-fabric";
+    private const string IrisFileName = "iris-fabric-1.9.6+mc1.21.8.jar";
+    private const string IrisUrl = "https://cdn.modrinth.com/data/YL57xq9U/versions/Rhzf61g1/iris-fabric-1.9.6+mc1.21.8.jar";
 
     // StubHttpMessageHandler 以 request.RequestUri.ToString() 匹配；Uri 会把 facets/loaders 里的 %5B/%22 等规范化，
     // 因此注册与断言时统一用同一规范化形式。
@@ -203,6 +208,34 @@ public sealed class ModrinthServiceTests
         ProjectId = projectId,
         ProjectTitle = projectTitle,
         ModVersionId = modVersionId
+    };
+
+    private static ModDependencyCheckRequest CreateDependencyCheckRequest(
+        string game,
+        GameLoaderKind loader = GameLoaderKind.Fabric,
+        string minecraftVersion = McVersion) => new()
+    {
+        GameDirectory = game,
+        VersionId = VersionId,
+        MinecraftVersion = minecraftVersion,
+        Loader = loader
+    };
+
+    private static ModMissingDependencyInstallRequest CreateMissingDependencyInstallRequest(
+        string game,
+        string projectId = ProjectId,
+        string? pinnedVersionId = null,
+        string projectTitle = "Sodium",
+        GameLoaderKind loader = GameLoaderKind.Fabric,
+        string minecraftVersion = McVersion) => new()
+    {
+        GameDirectory = game,
+        VersionId = VersionId,
+        MinecraftVersion = minecraftVersion,
+        Loader = loader,
+        ProjectId = projectId,
+        ProjectTitle = projectTitle,
+        PinnedVersionId = pinnedVersionId
     };
 
     private static int RequestIndex(StubHttpMessageHandler handler, string url) =>
@@ -2493,6 +2526,800 @@ public sealed class ModrinthServiceTests
         Assert.Equal(0, result.IdentifiedCount);
         Assert.Empty(result.Groups);
         Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_ReportsMissingRequiredDependencyWithPinnedVersion()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var irisBytes = Encoding.UTF8.GetBytes("iris-1.9.6");
+        var irisSha = await WriteModAsync(game, IrisFileName, irisBytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(DuplicateUrl),
+            UpdateMapJson((irisSha, Version(
+                IrisVersionNumber,
+                "release",
+                IrisFileName,
+                IrisUrl,
+                irisBytes,
+                versionId: IrisVersionId,
+                projectId: IrisProjectId,
+                dependencies: [Dependency(ProjectId, versionId: "pJRT8Zxt")],
+                datePublished: "2025-10-09T19:56:55Z"))));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+
+        var result = await service.CheckDependenciesAsync(CreateDependencyCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(1, result.ScannedCount);
+        Assert.Equal(1, result.IdentifiedCount);
+        var missing = Assert.Single(result.MissingDependencies);
+        Assert.Equal(ProjectId, missing.ProjectId);
+        Assert.Equal("Sodium", missing.ProjectTitle);
+        Assert.Equal("pJRT8Zxt", missing.PinnedVersionId);
+        Assert.Equal([IrisFileName], missing.RequiredByFiles);
+        Assert.Equal([Canon(DuplicateUrl), ProjectUrl(ProjectId)], handler.Requests);
+        var body = Assert.Single(handler.RequestBodies);
+        using var document = JsonDocument.Parse(body);
+        Assert.Equal("sha1", document.RootElement.GetProperty("algorithm").GetString());
+        Assert.False(document.RootElement.TryGetProperty("loaders", out _));
+        Assert.False(document.RootElement.TryGetProperty("game_versions", out _));
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_WhenRequiredProjectInstalled_ReportsNoMissingDependency()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var irisBytes = Encoding.UTF8.GetBytes("iris-1.9.6");
+        var sodiumBytes = Encoding.UTF8.GetBytes("sodium-0.7.3");
+        var irisSha = await WriteModAsync(game, IrisFileName, irisBytes);
+        var sodiumSha = await WriteModAsync(game, FileName, sodiumBytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(DuplicateUrl),
+            UpdateMapJson(
+                (irisSha, Version(
+                    IrisVersionNumber,
+                    "release",
+                    IrisFileName,
+                    IrisUrl,
+                    irisBytes,
+                    versionId: IrisVersionId,
+                    projectId: IrisProjectId,
+                    dependencies: [Dependency(ProjectId, versionId: "pJRT8Zxt")])),
+                (sodiumSha, Version(ReleaseVersionNumber, "release", FileName, FileUrl, sodiumBytes, versionId: "7pwil2dy"))));
+
+        var result = await service.CheckDependenciesAsync(CreateDependencyCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(2, result.ScannedCount);
+        Assert.Equal(2, result.IdentifiedCount);
+        Assert.Empty(result.MissingDependencies);
+        // 依赖项目已安装（任一版本）即视为满足，不需要查询任何项目标题。
+        Assert.Equal([Canon(DuplicateUrl)], handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_IgnoresOptionalEmbeddedIncompatibleAndInvalidDependencies()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var bytes = Encoding.UTF8.GetBytes("mod-with-deps");
+        var sha = await WriteModAsync(game, "mod-with-deps.jar", bytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(DuplicateUrl),
+            UpdateMapJson((sha, Version(
+                "1.0.0",
+                "release",
+                "mod-with-deps.jar",
+                "https://cdn.modrinth.com/data/MOD00001/versions/v1/mod-with-deps.jar",
+                bytes,
+                versionId: "v1",
+                projectId: "MOD00001",
+                dependencies:
+                [
+                    Dependency("Missing1"),
+                    Dependency("Missing2", "optional"),
+                    Dependency("Missing3", "embedded"),
+                    Dependency("Missing4", "incompatible"),
+                    Dependency("bad id!", "required"),
+                    Dependency("", "required")
+                ]))));
+
+        var result = await service.CheckDependenciesAsync(CreateDependencyCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(1, result.ScannedCount);
+        Assert.Equal(1, result.IdentifiedCount);
+        var missing = Assert.Single(result.MissingDependencies);
+        Assert.Equal("Missing1", missing.ProjectId);
+        // 未注册项目标题：回退为项目 ID。
+        Assert.Equal("Missing1", missing.ProjectTitle);
+        Assert.Null(missing.PinnedVersionId);
+        Assert.Equal(["mod-with-deps.jar"], missing.RequiredByFiles);
+        Assert.Equal([Canon(DuplicateUrl), ProjectUrl("Missing1")], handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_WithMultipleRequiringMods_UsesUnanimousPinnedVersionAndSortedFiles()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var alphaBytes = Encoding.UTF8.GetBytes("alpha-mod");
+        var betaBytes = Encoding.UTF8.GetBytes("beta-mod");
+        var alphaSha = await WriteModAsync(game, "alpha-mod.jar", alphaBytes);
+        var betaSha = await WriteModAsync(game, "beta-mod.jar", betaBytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(DuplicateUrl),
+            UpdateMapJson(
+                (alphaSha, Version(
+                    "1.0.0",
+                    "release",
+                    "alpha-mod.jar",
+                    "https://cdn.modrinth.com/data/MOD0000A/versions/a/alpha.jar",
+                    alphaBytes,
+                    versionId: "a",
+                    projectId: "MOD0000A",
+                    dependencies: [Dependency(ProjectId, versionId: "pJRT8Zxt")])),
+                (betaSha, Version(
+                    "2.0.0",
+                    "release",
+                    "beta-mod.jar",
+                    "https://cdn.modrinth.com/data/MOD0000B/versions/b/beta.jar",
+                    betaBytes,
+                    versionId: "b",
+                    projectId: "MOD0000B",
+                    dependencies: [Dependency(ProjectId, versionId: "pJRT8Zxt")]))));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+
+        var result = await service.CheckDependenciesAsync(CreateDependencyCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(2, result.ScannedCount);
+        Assert.Equal(2, result.IdentifiedCount);
+        var missing = Assert.Single(result.MissingDependencies);
+        Assert.Equal(ProjectId, missing.ProjectId);
+        Assert.Equal("Sodium", missing.ProjectTitle);
+        Assert.Equal("pJRT8Zxt", missing.PinnedVersionId);
+        Assert.Equal(["alpha-mod.jar", "beta-mod.jar"], missing.RequiredByFiles);
+        Assert.Equal([Canon(DuplicateUrl), ProjectUrl(ProjectId)], handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_WithConflictingPinnedVersions_LeavesPinnedNull()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var alphaBytes = Encoding.UTF8.GetBytes("alpha-mod");
+        var betaBytes = Encoding.UTF8.GetBytes("beta-mod");
+        var alphaSha = await WriteModAsync(game, "alpha-mod.jar", alphaBytes);
+        var betaSha = await WriteModAsync(game, "beta-mod.jar", betaBytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(DuplicateUrl),
+            UpdateMapJson(
+                (alphaSha, Version(
+                    "1.0.0",
+                    "release",
+                    "alpha-mod.jar",
+                    "https://cdn.modrinth.com/data/MOD0000A/versions/a/alpha.jar",
+                    alphaBytes,
+                    versionId: "a",
+                    projectId: "MOD0000A",
+                    dependencies: [Dependency(ProjectId, versionId: "pJRT8Zxt")])),
+                (betaSha, Version(
+                    "2.0.0",
+                    "release",
+                    "beta-mod.jar",
+                    "https://cdn.modrinth.com/data/MOD0000B/versions/b/beta.jar",
+                    betaBytes,
+                    versionId: "b",
+                    projectId: "MOD0000B",
+                    dependencies: [Dependency(ProjectId, versionId: "24jH02Sf")]))));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+
+        var result = await service.CheckDependenciesAsync(CreateDependencyCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        var missing = Assert.Single(result.MissingDependencies);
+        Assert.Equal(ProjectId, missing.ProjectId);
+        // 两个依赖方指定的固定版本不一致：不强行选择，安装时取最新兼容版本。
+        Assert.Null(missing.PinnedVersionId);
+        Assert.Equal(["alpha-mod.jar", "beta-mod.jar"], missing.RequiredByFiles);
+        Assert.Equal([Canon(DuplicateUrl), ProjectUrl(ProjectId)], handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_IgnoresSelfDependency()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var bytes = Encoding.UTF8.GetBytes("self-dep");
+        var sha = await WriteModAsync(game, "self-dep.jar", bytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(DuplicateUrl),
+            UpdateMapJson((sha, Version(
+                "1.0.0",
+                "release",
+                "self-dep.jar",
+                "https://cdn.modrinth.com/data/MOD00001/versions/v1/self-dep.jar",
+                bytes,
+                versionId: "v1",
+                projectId: "MOD00001",
+                dependencies: [Dependency("MOD00001")]))));
+
+        var result = await service.CheckDependenciesAsync(CreateDependencyCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Empty(result.MissingDependencies);
+        Assert.Equal([Canon(DuplicateUrl)], handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_IgnoresDisabledJarsUnknownHashesAndNonJars()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var irisBytes = Encoding.UTF8.GetBytes("iris-1.9.6");
+        var disabledBytes = Encoding.UTF8.GetBytes("sodium-disabled");
+        var unknownBytes = Encoding.UTF8.GetBytes("unknown-mod");
+        var irisSha = await WriteModAsync(game, IrisFileName, irisBytes);
+        var unknownSha = await WriteModAsync(game, "custom-mod.jar", unknownBytes);
+        var modsDirectory = ModsDirectory(game);
+        var disabledSha = InstallFixture.Sha1(disabledBytes);
+        await File.WriteAllBytesAsync(Path.Combine(modsDirectory, OldFileName + ".disabled"), disabledBytes);
+        await File.WriteAllTextAsync(Path.Combine(modsDirectory, "readme.txt"), "not a mod");
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(DuplicateUrl),
+            UpdateMapJson(
+                (irisSha, Version(
+                    IrisVersionNumber,
+                    "release",
+                    IrisFileName,
+                    IrisUrl,
+                    irisBytes,
+                    versionId: IrisVersionId,
+                    projectId: IrisProjectId,
+                    dependencies: [Dependency(ProjectId, versionId: "pJRT8Zxt")])),
+                (unknownSha, Version(
+                    "1.0.0",
+                    "release",
+                    "custom-mod.jar",
+                    "https://cdn.modrinth.com/data/gvQqBUqZ/versions/u/custom.jar",
+                    unknownBytes,
+                    versionId: "u",
+                    projectId: "gvQqBUqZ")),
+                (disabledSha, Version(
+                    "mc1.21.8-0.7.2-fabric",
+                    "release",
+                    OldFileName,
+                    "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2.jar",
+                    disabledBytes,
+                    versionId: "pJRT8Zxt"))));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+
+        var result = await service.CheckDependenciesAsync(CreateDependencyCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(2, result.ScannedCount);
+        Assert.Equal(2, result.IdentifiedCount);
+        var missing = Assert.Single(result.MissingDependencies);
+        Assert.Equal(ProjectId, missing.ProjectId);
+        Assert.Equal("pJRT8Zxt", missing.PinnedVersionId);
+        Assert.Equal([IrisFileName], missing.RequiredByFiles);
+        // 被禁用的 sodium jar 不参与识别：既不发送它的哈希，也不能满足依赖。
+        Assert.Equal([Canon(DuplicateUrl), ProjectUrl(ProjectId)], handler.Requests);
+        var body = Assert.Single(handler.RequestBodies);
+        Assert.Contains(irisSha, body, StringComparison.Ordinal);
+        Assert.Contains(unknownSha, body, StringComparison.Ordinal);
+        Assert.DoesNotContain(disabledSha, body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_WhenModsDirectoryMissing_ReturnsEmptySuccessWithoutRequests()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+
+        var result = await service.CheckDependenciesAsync(CreateDependencyCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(0, result.ScannedCount);
+        Assert.Equal(0, result.IdentifiedCount);
+        Assert.Empty(result.MissingDependencies);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_WhenHttpFails_ReturnsFailureWithoutTitleLookup()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        await WriteModAsync(game, IrisFileName, Encoding.UTF8.GetBytes("iris-1.9.6"));
+        var (service, handler) = CreateServices();
+        handler.AddText(Canon(DuplicateUrl), "server error", System.Net.HttpStatusCode.InternalServerError);
+
+        var result = await service.CheckDependenciesAsync(CreateDependencyCheckRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("检查 Modrinth 依赖失败（HTTP 500）。请稍后重试。", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(1, result.ScannedCount);
+        Assert.Equal(0, result.IdentifiedCount);
+        Assert.Empty(result.MissingDependencies);
+        Assert.Equal([Canon(DuplicateUrl)], handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("not-json")]
+    [InlineData("[]")]
+    public async Task CheckDependenciesAsync_WhenMalformedJson_ReturnsFailure(string payload)
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        await WriteModAsync(game, IrisFileName, Encoding.UTF8.GetBytes("iris-1.9.6"));
+        var (service, handler) = CreateServices();
+        handler.AddText(Canon(DuplicateUrl), payload);
+
+        var result = await service.CheckDependenciesAsync(CreateDependencyCheckRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("Modrinth 返回了无法解析的依赖数据。", result.ErrorMessage);
+        Assert.Equal(1, result.ScannedCount);
+        Assert.Equal(0, result.IdentifiedCount);
+        Assert.Empty(result.MissingDependencies);
+        Assert.Equal([Canon(DuplicateUrl)], handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_SplitsHashesIntoBatchesOf64AndMergesMissingDependencies()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var entries = new List<(string Hash, Dictionary<string, object?> Version)>();
+        for (var i = 0; i < 64; i++)
+        {
+            var bytes = Encoding.UTF8.GetBytes("custom-dep-" + i);
+            var fileName = $"custom-mod-{i:D2}.jar";
+            var sha = await WriteModAsync(game, fileName, bytes);
+            entries.Add((sha, Version(
+                $"1.0.{i}",
+                "release",
+                fileName,
+                $"https://cdn.modrinth.com/data/P{i:D4}/versions/v{i}/custom.jar",
+                bytes,
+                versionId: $"v{i}",
+                projectId: $"P{i:D4}")));
+        }
+
+        var irisBytes = Encoding.UTF8.GetBytes("iris-1.9.6");
+        var irisSha = await WriteModAsync(game, IrisFileName, irisBytes);
+        entries.Add((irisSha, Version(
+            IrisVersionNumber,
+            "release",
+            IrisFileName,
+            IrisUrl,
+            irisBytes,
+            versionId: IrisVersionId,
+            projectId: IrisProjectId,
+            dependencies: [Dependency(ProjectId, versionId: "pJRT8Zxt")])));
+        var (service, handler) = CreateServices();
+        handler.AddText(Canon(DuplicateUrl), UpdateMapJson(entries.ToArray()));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+
+        var result = await service.CheckDependenciesAsync(CreateDependencyCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(65, result.ScannedCount);
+        Assert.Equal(65, result.IdentifiedCount);
+        var missing = Assert.Single(result.MissingDependencies);
+        Assert.Equal(ProjectId, missing.ProjectId);
+        Assert.Equal("pJRT8Zxt", missing.PinnedVersionId);
+        Assert.Equal([IrisFileName], missing.RequiredByFiles);
+        Assert.Equal(3, handler.Requests.Count);
+        Assert.Equal(2, handler.RequestBodies.Count);
+        using var first = JsonDocument.Parse(handler.RequestBodies[0]);
+        using var second = JsonDocument.Parse(handler.RequestBodies[1]);
+        Assert.Equal(64, first.RootElement.GetProperty("hashes").GetArrayLength());
+        Assert.Equal(1, second.RootElement.GetProperty("hashes").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_WhenTitleLookupFails_FallsBackToProjectId()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var irisBytes = Encoding.UTF8.GetBytes("iris-1.9.6");
+        var irisSha = await WriteModAsync(game, IrisFileName, irisBytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(DuplicateUrl),
+            UpdateMapJson((irisSha, Version(
+                IrisVersionNumber,
+                "release",
+                IrisFileName,
+                IrisUrl,
+                irisBytes,
+                versionId: IrisVersionId,
+                projectId: IrisProjectId,
+                dependencies: [Dependency(ProjectId, versionId: "pJRT8Zxt")]))));
+        // 不注册项目标题地址：桩返回 404，标题回退为项目 ID。
+
+        var result = await service.CheckDependenciesAsync(CreateDependencyCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        var missing = Assert.Single(result.MissingDependencies);
+        Assert.Equal(ProjectId, missing.ProjectTitle);
+        Assert.Equal([Canon(DuplicateUrl), ProjectUrl(ProjectId)], handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_WithUnsupportedLoader_ReturnsFailure()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        await WriteModAsync(game, IrisFileName, Encoding.UTF8.GetBytes("iris-1.9.6"));
+        var (service, handler) = CreateServices();
+
+        var result = await service.CheckDependenciesAsync(
+            CreateDependencyCheckRequest(game, loader: GameLoaderKind.Vanilla));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("仅 Fabric、Quilt、Forge 与 NeoForge 实例支持检查 Modrinth mod 依赖。", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_WithInvalidMinecraftVersion_ReturnsFailure()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+
+        var result = await service.CheckDependenciesAsync(
+            CreateDependencyCheckRequest(game, minecraftVersion: "../1.21.8"));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("Minecraft 版本 ID 无效，无法检查 mod 依赖。", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesAsync_WhenVersionDirectoryMissing_ReturnsFailureWithoutRequests()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, ".minecraft");
+        Directory.CreateDirectory(Path.Combine(game, "versions"));
+        var (service, handler) = CreateServices();
+
+        var result = await service.CheckDependenciesAsync(CreateDependencyCheckRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("未找到该版本的目录", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(result.MissingDependencies);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyAsync_WithPinnedVersion_InstallsThatVersionWithRequiredDependencies()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-bytes");
+        var depBytes = Encoding.UTF8.GetBytes("fabric-api-bytes");
+        const string oldVersionId = "pJRT8Zxt";
+        const string depProjectId = "P7dR8mSH";
+        const string depFileName = "fabric-api-0.136.1+1.21.8.jar";
+        const string depUrl = "https://cdn.modrinth.com/data/P7dR8mSH/versions/dep/fabric-api.jar";
+        const string oldUrl = "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2+mc1.21.8.jar";
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            ModVersionUrl(oldVersionId),
+            JsonSerializer.Serialize(Version(
+                "mc1.21.8-0.7.2-fabric",
+                "release",
+                OldFileName,
+                oldUrl,
+                oldBytes,
+                versionId: oldVersionId,
+                datePublished: "2025-10-09T20:37:15Z",
+                dependencies: [Dependency(depProjectId)])));
+        handler.AddText(ProjectUrl(depProjectId), ProjectTitleJson("Fabric API"));
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(depProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version("0.136.1+1.21.8", "release", depFileName, depUrl, depBytes, projectId: depProjectId)));
+        handler.Add(oldUrl, oldBytes);
+        handler.Add(depUrl, depBytes);
+
+        var result = await service.InstallMissingDependencyAsync(
+            CreateMissingDependencyInstallRequest(game, pinnedVersionId: oldVersionId));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal("mc1.21.8-0.7.2-fabric", result.VersionNumber);
+        Assert.Equal(OldFileName, result.FileName);
+        Assert.Equal(oldBytes.LongLength, result.BytesDownloaded);
+        var dependency = Assert.Single(result.Dependencies);
+        Assert.True(dependency.Succeeded);
+        Assert.Equal(depProjectId, dependency.ProjectId);
+        Assert.Equal(depFileName, dependency.FileName);
+        var modsDirectory = ModsDirectory(game);
+        Assert.Equal(
+            [depFileName, OldFileName],
+            Directory.GetFiles(modsDirectory).Select(Path.GetFileName).OrderBy(name => name, StringComparer.Ordinal).ToList());
+        Assert.True(RequestIndex(handler, depUrl) < RequestIndex(handler, oldUrl));
+        Assert.DoesNotContain(Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)), handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyAsync_WithoutPinnedVersion_InstallsLatestCompatible()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var bytes = Encoding.UTF8.GetBytes("sodium-0.7.3");
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        var (service, handler) = CreateServices();
+        handler.AddText(versionsUrl, VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, bytes)));
+        handler.Add(FileUrl, bytes);
+
+        var result = await service.InstallMissingDependencyAsync(CreateMissingDependencyInstallRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(ReleaseVersionNumber, result.VersionNumber);
+        Assert.Equal(FileName, result.FileName);
+        Assert.Empty(result.Dependencies);
+        Assert.Equal([versionsUrl, FileUrl], handler.Requests);
+        Assert.Equal([FileName], Directory.GetFiles(ModsDirectory(game)).Select(Path.GetFileName).ToList());
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyAsync_WhenPinnedVersionUnavailable_FallsBackToLatestCompatible()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var bytes = Encoding.UTF8.GetBytes("sodium-0.7.3");
+        const string missingVersionId = "pJRT8Zxt";
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        var (service, handler) = CreateServices();
+        // 不注册固定版本地址：桩返回 404，回退到最新兼容版本。
+        handler.AddText(versionsUrl, VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, bytes)));
+        handler.Add(FileUrl, bytes);
+
+        var result = await service.InstallMissingDependencyAsync(
+            CreateMissingDependencyInstallRequest(game, pinnedVersionId: missingVersionId));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(ReleaseVersionNumber, result.VersionNumber);
+        Assert.Equal(FileName, result.FileName);
+        Assert.Equal([ModVersionUrl(missingVersionId), versionsUrl, FileUrl], handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyAsync_WhenPinnedVersionIncompatible_FallsBackToLatestCompatible()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("sodium-0.7.3");
+        const string oldVersionId = "pJRT8Zxt";
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            ModVersionUrl(oldVersionId),
+            JsonSerializer.Serialize(Version(
+                "mc1.21.8-0.7.2-fabric",
+                "release",
+                OldFileName,
+                "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2.jar",
+                oldBytes,
+                versionId: oldVersionId,
+                loaders: ["forge"])));
+        handler.AddText(versionsUrl, VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes)));
+        handler.Add(FileUrl, newBytes);
+
+        var result = await service.InstallMissingDependencyAsync(
+            CreateMissingDependencyInstallRequest(game, pinnedVersionId: oldVersionId));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(ReleaseVersionNumber, result.VersionNumber);
+        Assert.Equal(FileName, result.FileName);
+        Assert.Equal([ModVersionUrl(oldVersionId), versionsUrl, FileUrl], handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyAsync_WhenPinnedVersionBelongsToOtherProject_FallsBackToLatestCompatible()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var otherBytes = Encoding.UTF8.GetBytes("other-project");
+        var newBytes = Encoding.UTF8.GetBytes("sodium-0.7.3");
+        const string oldVersionId = "pJRT8Zxt";
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            ModVersionUrl(oldVersionId),
+            JsonSerializer.Serialize(Version(
+                "mc1.21.8-0.7.2-fabric",
+                "release",
+                OldFileName,
+                "https://cdn.modrinth.com/data/gvQqBUqZ/versions/pJRT8Zxt/other.jar",
+                otherBytes,
+                versionId: oldVersionId,
+                projectId: "gvQqBUqZ")));
+        handler.AddText(versionsUrl, VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes)));
+        handler.Add(FileUrl, newBytes);
+
+        var result = await service.InstallMissingDependencyAsync(
+            CreateMissingDependencyInstallRequest(game, pinnedVersionId: oldVersionId));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(ReleaseVersionNumber, result.VersionNumber);
+        Assert.Equal(FileName, result.FileName);
+        Assert.Equal([ModVersionUrl(oldVersionId), versionsUrl, FileUrl], handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyAsync_WhenDependencyFails_ReturnsFailureWithDependencyResult()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-bytes");
+        const string oldVersionId = "pJRT8Zxt";
+        const string depProjectId = "P7dR8mSH";
+        const string oldUrl = "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2+mc1.21.8.jar";
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            ModVersionUrl(oldVersionId),
+            JsonSerializer.Serialize(Version(
+                "mc1.21.8-0.7.2-fabric",
+                "release",
+                OldFileName,
+                oldUrl,
+                oldBytes,
+                versionId: oldVersionId,
+                dependencies: [Dependency(depProjectId)])));
+        handler.AddText(ProjectUrl(depProjectId), ProjectTitleJson("Fabric API"));
+        // 依赖没有兼容 Fabric 1.21.8 的版本：根 mod 不安装，保留失败依赖结果。
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(depProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(
+                "0.136.1+1.21.8",
+                "release",
+                "fabric-api-0.136.1+1.21.8.jar",
+                "https://cdn.modrinth.com/data/P7dR8mSH/versions/dep/fabric-api.jar",
+                Encoding.UTF8.GetBytes("fabric-api-bytes"),
+                projectId: depProjectId,
+                loaders: ["forge"])));
+
+        var result = await service.InstallMissingDependencyAsync(
+            CreateMissingDependencyInstallRequest(game, pinnedVersionId: oldVersionId));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("必需依赖 Fabric API", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("没有找到与 Fabric · Minecraft 1.21.8 兼容", result.ErrorMessage, StringComparison.Ordinal);
+        // 依赖解析阶段失败（尚未尝试安装任何文件），没有依赖结果，根 mod 也不安装。
+        Assert.Empty(result.Dependencies);
+        var modsDirectory = ModsDirectory(game);
+        Assert.False(File.Exists(Path.Combine(modsDirectory, OldFileName)));
+        Assert.Empty(Directory.GetFiles(modsDirectory));
+        Assert.DoesNotContain(oldUrl, handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyAsync_WhenSameFileExists_SkipsDownload()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-0.7.2");
+        const string oldVersionId = "pJRT8Zxt";
+        await WriteModAsync(game, OldFileName, oldBytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            ModVersionUrl(oldVersionId),
+            JsonSerializer.Serialize(Version(
+                "mc1.21.8-0.7.2-fabric",
+                "release",
+                OldFileName,
+                "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2.jar",
+                oldBytes,
+                versionId: oldVersionId)));
+
+        var result = await service.InstallMissingDependencyAsync(
+            CreateMissingDependencyInstallRequest(game, pinnedVersionId: oldVersionId));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.True(result.AlreadyInstalled);
+        Assert.Equal(OldFileName, result.FileName);
+        Assert.Equal([ModVersionUrl(oldVersionId)], handler.Requests);
+        Assert.Equal([OldFileName], Directory.GetFiles(ModsDirectory(game)).Select(Path.GetFileName).ToList());
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyAsync_WhenDownloadFails_ReturnsFailureAndLeavesNoFile()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-bytes");
+        const string oldVersionId = "pJRT8Zxt";
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            ModVersionUrl(oldVersionId),
+            JsonSerializer.Serialize(Version(
+                "mc1.21.8-0.7.2-fabric",
+                "release",
+                OldFileName,
+                "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2.jar",
+                oldBytes,
+                versionId: oldVersionId)));
+        // 不注册下载地址：桩返回 404。
+
+        var result = await service.InstallMissingDependencyAsync(
+            CreateMissingDependencyInstallRequest(game, pinnedVersionId: oldVersionId));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("下载 mod 失败（HTTP 404）", result.ErrorMessage, StringComparison.Ordinal);
+        var modsDirectory = ModsDirectory(game);
+        Assert.False(File.Exists(Path.Combine(modsDirectory, OldFileName)));
+        Assert.Empty(Directory.GetFiles(modsDirectory));
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyAsync_WithUnsupportedLoader_ReturnsFailure()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+
+        var result = await service.InstallMissingDependencyAsync(
+            CreateMissingDependencyInstallRequest(game, loader: GameLoaderKind.Vanilla));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("仅 Fabric、Quilt、Forge 与 NeoForge 实例支持从 Modrinth 安装 mod。", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("bad id!", null, "Modrinth 项目 ID 无效。")]
+    [InlineData(ProjectId, "bad id!", "Modrinth 依赖版本 ID 无效。")]
+    public async Task InstallMissingDependencyAsync_WithInvalidProjectOrPinnedVersionId_ReturnsFailure(
+        string projectId,
+        string? pinnedVersionId,
+        string expected)
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+
+        var result = await service.InstallMissingDependencyAsync(
+            CreateMissingDependencyInstallRequest(game, projectId: projectId, pinnedVersionId: pinnedVersionId));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal(expected, result.ErrorMessage);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyAsync_WhenHttpFails_ReturnsFailureWithoutDownload()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        var (service, handler) = CreateServices();
+        handler.AddText(versionsUrl, "server error", System.Net.HttpStatusCode.InternalServerError);
+
+        var result = await service.InstallMissingDependencyAsync(CreateMissingDependencyInstallRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("获取 Modrinth 版本列表失败（HTTP 500）", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal([versionsUrl], handler.Requests);
+        var modsDirectory = ModsDirectory(game);
+        Assert.True(!Directory.Exists(modsDirectory) || Directory.GetFiles(modsDirectory).Length == 0);
     }
 
 }

@@ -58,6 +58,20 @@ public interface IModCatalogService
     Task<ModDuplicateCheckResult> CheckDuplicatesAsync(ModDuplicateCheckRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// 扫描指定实例 mods 顶层的已启用 `.jar`，按 SHA1 识别 Modrinth 项目与版本，读取各版本声明的 `required` 依赖；
+    /// 若某个必需依赖对应的项目没有任何已安装文件，则按依赖项目分组返回（附声明它的已安装文件名、固定版本 ID）。
+    /// 只读，不安装/删除文件；忽略 `.jar.disabled`、未识别 jar 与 optional/embedded/incompatible 依赖；
+    /// 不判断依赖的版本兼容性，也不读取 jar 元数据。
+    /// </summary>
+    Task<ModDependencyCheckResult> CheckDependenciesAsync(ModDependencyCheckRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 补装缺失的必需依赖：优先使用依赖方指定的固定版本（不可用时回退到最新兼容版本），并递归安装该依赖声明的
+    /// 必需依赖；下载校验与同名防护与安装最新版一致。
+    /// </summary>
+    Task<ModInstallResult> InstallMissingDependencyAsync(ModMissingDependencyInstallRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// 更新一个已安装的 mod：重新确认当前文件 SHA1 未变且最新版本仍为检查时看到的版本，
     /// 下载并校验新版本后替换同名文件或写入新文件名并移除旧文件；失败时尽量保持原文件不变。
     /// 不自动安装新版本新增的必需依赖。

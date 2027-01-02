@@ -46,6 +46,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private int _modrinthVersionsRequestId;
     private int _modrinthUpdateRequestId;
     private int _modrinthDuplicateRequestId;
+    private int _modrinthDependencyRequestId;
     private readonly object _javaDownloadProgressGate = new();
     private int _javaDownloadSession;
     private bool _acceptJavaDownloadProgress;
@@ -185,6 +186,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(SearchModrinthCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthDuplicatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CheckModrinthDependenciesCommand))]
     [NotifyPropertyChangedFor(nameof(IsModrinthSupported))]
     [NotifyPropertyChangedFor(nameof(IsModrinthUnsupported))]
     [NotifyPropertyChangedFor(nameof(ModrinthLoaderHint))]
@@ -364,6 +366,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(SearchModrinthCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthDuplicatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CheckModrinthDependenciesCommand))]
     public partial bool IsModsPanelOpen { get; set; }
 
     [ObservableProperty]
@@ -385,6 +388,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(SearchModrinthCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthDuplicatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CheckModrinthDependenciesCommand))]
     public partial bool IsLoadingMods { get; set; }
 
     public string ModsPanelButtonText => IsModsPanelOpen ? "收起 mod 列表" : "管理 mod";
@@ -405,6 +409,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(SearchModrinthCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthDuplicatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CheckModrinthDependenciesCommand))]
     [NotifyPropertyChangedFor(nameof(ModrinthSearchButtonText))]
     [NotifyPropertyChangedFor(nameof(ShowModrinthEmptyHint))]
     public partial bool IsSearchingModrinth { get; set; }
@@ -413,6 +418,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(SearchModrinthCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthDuplicatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CheckModrinthDependenciesCommand))]
     public partial bool IsInstallingModrinthMod { get; set; }
 
     [ObservableProperty]
@@ -464,6 +470,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(SearchModrinthCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthDuplicatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CheckModrinthDependenciesCommand))]
     [NotifyPropertyChangedFor(nameof(ModrinthUpdateButtonText))]
     public partial bool IsCheckingModrinthUpdates { get; set; }
 
@@ -489,6 +496,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(SearchModrinthCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthUpdatesCommand))]
     [NotifyCanExecuteChangedFor(nameof(CheckModrinthDuplicatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CheckModrinthDependenciesCommand))]
     [NotifyPropertyChangedFor(nameof(ModrinthDuplicateButtonText))]
     public partial bool IsCheckingModrinthDuplicates { get; set; }
 
@@ -505,6 +513,32 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     public partial bool ModrinthDuplicateMessageIsError { get; set; }
 
     public string ModrinthDuplicateButtonText => IsCheckingModrinthDuplicates ? "检测中…" : "检测重复 mod";
+
+    // ── Modrinth 缺失依赖检查与补装（首页 Mod 管理面板内） ──
+
+    public ObservableCollection<MissingDependencyViewModel> ModrinthMissingDependencies { get; } = [];
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(SearchModrinthCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CheckModrinthUpdatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CheckModrinthDuplicatesCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CheckModrinthDependenciesCommand))]
+    [NotifyPropertyChangedFor(nameof(ModrinthDependencyButtonText))]
+    public partial bool IsCheckingModrinthDependencies { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasModrinthMissingDependencies { get; set; }
+
+    [ObservableProperty]
+    public partial string ModrinthDependencyMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool HasModrinthDependencyMessage { get; set; }
+
+    [ObservableProperty]
+    public partial bool ModrinthDependencyMessageIsError { get; set; }
+
+    public string ModrinthDependencyButtonText => IsCheckingModrinthDependencies ? "检测中…" : "检查依赖";
 
     public IReadOnlyList<GcModeOption> GcModeOptions { get; } = GcModeOption.CreateDefaults();
 
@@ -834,7 +868,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     private async Task ToggleModAsync(ModItemViewModel item)
     {
-        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates || SelectedVersion is null || !_settingsValid)
+        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates || IsCheckingModrinthDependencies || SelectedVersion is null || !_settingsValid)
         {
             SetStatus("游戏运行中或正在处理其它操作，暂不能修改 mod。", HomeStatusTone.Warning);
             return;
@@ -857,6 +891,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             ClearModsError();
             ResetModrinthUpdateState();
             ResetModrinthDuplicateState();
+            ResetModrinthDependencyState();
             AddLog($"已{(enabled ? "启用" : "禁用")} mod：{item.DisplayName}（{result.FileName}）。");
             await ReloadModsAsync();
             await RefreshModsCountAsync(versionId);
@@ -881,7 +916,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     private async Task ConfirmDeleteModAsync(ModItemViewModel item)
     {
-        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates || SelectedVersion is null || !_settingsValid)
+        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates || IsCheckingModrinthDependencies || SelectedVersion is null || !_settingsValid)
         {
             item.IsConfirmingDelete = false;
             SetStatus("游戏运行中或正在处理其它操作，暂不能删除 mod。", HomeStatusTone.Warning);
@@ -905,6 +940,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             ClearModsError();
             ResetModrinthUpdateState();
             ResetModrinthDuplicateState();
+            ResetModrinthDependencyState();
             AddLog($"已删除 mod：{item.DisplayName}（{item.FileName}）。");
             await ReloadModsAsync();
             await RefreshModsCountAsync(versionId);
@@ -950,6 +986,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         ResetModrinthSearchState();
         ResetModrinthUpdateState();
         ResetModrinthDuplicateState();
+        ResetModrinthDependencyState();
     }
 
     private void ClearMods()
@@ -982,6 +1019,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         !IsInstallingModrinthMod &&
         !IsCheckingModrinthUpdates &&
         !IsCheckingModrinthDuplicates &&
+        !IsCheckingModrinthDependencies &&
         _settingsValid &&
         SelectedVersion is { IsBroken: false };
 
@@ -989,7 +1027,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private async Task SearchModrinthAsync()
     {
         var version = SelectedVersion;
-        if (version is null || version.IsBroken || !IsModrinthSupported || IsSearchingModrinth || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates)
+        if (version is null || version.IsBroken || !IsModrinthSupported || IsSearchingModrinth || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates || IsCheckingModrinthDependencies)
             return;
 
         var query = (ModrinthSearchText ?? string.Empty).Trim();
@@ -1062,7 +1100,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         if (version is null || version.IsBroken || !IsModrinthSupported || !IsModsPanelOpen)
             return;
 
-        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates)
+        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates || IsCheckingModrinthDependencies)
         {
             SetStatus("游戏运行中或正在处理其它操作，暂不能安装 mod。", HomeStatusTone.Warning);
             return;
@@ -1115,7 +1153,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         if (version is null || version.IsBroken || !IsModrinthSupported || !IsModsPanelOpen)
             return;
 
-        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates)
+        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates || IsCheckingModrinthDependencies)
         {
             SetStatus("游戏运行中或正在处理其它操作，暂不能安装 mod。", HomeStatusTone.Warning);
             return;
@@ -1257,6 +1295,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             // 根 mod 失败或某个依赖失败时，之前已成功安装的依赖仍保留；刷新列表与数量以反映磁盘状态。
             ResetModrinthUpdateState();
             ResetModrinthDuplicateState();
+            ResetModrinthDependencyState();
             await ReloadModsAsync();
             await RefreshModsCountAsync(version.Id);
         }
@@ -1266,6 +1305,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     {
         ResetModrinthUpdateState();
         ResetModrinthDuplicateState();
+        ResetModrinthDependencyState();
         var dependencySummary = BuildModrinthDependencySummary(result.Dependencies);
         var summary = result.AlreadyInstalled
             ? $"mods 目录中已存在相同文件 {result.FileName}，未重复下载。"
@@ -1363,6 +1403,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         !IsInstallingModrinthMod &&
         !IsCheckingModrinthUpdates &&
         !IsCheckingModrinthDuplicates &&
+        !IsCheckingModrinthDependencies &&
         _settingsValid &&
         SelectedVersion is { IsBroken: false };
 
@@ -1374,6 +1415,19 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         !IsInstallingModrinthMod &&
         !IsCheckingModrinthUpdates &&
         !IsCheckingModrinthDuplicates &&
+        !IsCheckingModrinthDependencies &&
+        _settingsValid &&
+        SelectedVersion is { IsBroken: false };
+
+    private bool CanCheckModrinthDependencies() =>
+        IsModsPanelOpen &&
+        IsModrinthSupported &&
+        !IsLoadingMods &&
+        !IsSearchingModrinth &&
+        !IsInstallingModrinthMod &&
+        !IsCheckingModrinthUpdates &&
+        !IsCheckingModrinthDuplicates &&
+        !IsCheckingModrinthDependencies &&
         _settingsValid &&
         SelectedVersion is { IsBroken: false };
 
@@ -1381,7 +1435,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private async Task CheckModrinthUpdatesAsync()
     {
         var version = SelectedVersion;
-        if (version is null || version.IsBroken || !IsModrinthSupported || !IsModsPanelOpen || IsSearchingModrinth || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates)
+        if (version is null || version.IsBroken || !IsModrinthSupported || !IsModsPanelOpen || IsSearchingModrinth || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates || IsCheckingModrinthDependencies)
             return;
 
         var generation = ++_modrinthUpdateRequestId;
@@ -1456,7 +1510,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         if (version is null || version.IsBroken || !IsModrinthSupported || !IsModsPanelOpen)
             return;
 
-        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates)
+        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates || IsCheckingModrinthDependencies)
         {
             SetStatus("游戏运行中或正在处理其它操作，暂不能更新 mod。", HomeStatusTone.Warning);
             return;
@@ -1492,6 +1546,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
                 AddLog($"更新 Modrinth mod 失败：{item.Title}：{message}", isError: true);
                 SetStatus("更新 mod 失败：" + message, HomeStatusTone.Error);
                 ResetModrinthDuplicateState();
+                ResetModrinthDependencyState();
                 // 更新可能已替换或移除部分文件，刷新列表与数量以反映磁盘状态；保留条目以便重试或重新检查。
                 await ReloadModsAsync();
                 await RefreshModsCountAsync(version.Id);
@@ -1506,6 +1561,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             AddLog($"已更新 Modrinth mod：{item.Title}：{result.OldFileName} → {result.NewFileName}（{result.VersionNumber}，{result.BytesDownloaded} 字节）。");
             SetStatus($"已更新 mod {item.Title} 至 {result.VersionNumber}。", HomeStatusTone.Success);
             ResetModrinthDuplicateState();
+            ResetModrinthDependencyState();
             await ReloadModsAsync();
             await RefreshModsCountAsync(version.Id);
         }
@@ -1551,7 +1607,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private async Task CheckModrinthDuplicatesAsync()
     {
         var version = SelectedVersion;
-        if (version is null || version.IsBroken || !IsModrinthSupported || !IsModsPanelOpen || IsSearchingModrinth || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates)
+        if (version is null || version.IsBroken || !IsModrinthSupported || !IsModsPanelOpen || IsSearchingModrinth || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates || IsCheckingModrinthDependencies)
             return;
 
         var generation = ++_modrinthDuplicateRequestId;
@@ -1632,7 +1688,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         if (version is null || version.IsBroken || !IsModrinthSupported || !IsModsPanelOpen)
             return;
 
-        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates)
+        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates || IsCheckingModrinthDependencies)
         {
             item.IsConfirmingDelete = false;
             SetStatus("游戏运行中或正在处理其它操作，暂不能删除 mod。", HomeStatusTone.Warning);
@@ -1661,6 +1717,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
             ClearModsError();
             ResetModrinthUpdateState();
+            ResetModrinthDependencyState();
             group.Files.Remove(item);
             var remaining = group.Files.Count;
             if (remaining < 2)
@@ -1723,6 +1780,205 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         HasModrinthDuplicates = false;
         IsCheckingModrinthDuplicates = false;
         ClearModrinthDuplicateMessage();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanCheckModrinthDependencies))]
+    private async Task CheckModrinthDependenciesAsync()
+    {
+        var version = SelectedVersion;
+        if (version is null || version.IsBroken || !IsModrinthSupported || !IsModsPanelOpen || IsSearchingModrinth || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates || IsCheckingModrinthDependencies)
+            return;
+
+        var generation = ++_modrinthDependencyRequestId;
+        IsCheckingModrinthDependencies = true;
+        ModrinthMissingDependencies.Clear();
+        HasModrinthMissingDependencies = false;
+        ClearModrinthDependencyMessage();
+
+        try
+        {
+            var result = await _modCatalogService.CheckDependenciesAsync(new ModDependencyCheckRequest
+            {
+                GameDirectory = _settings.GameDirectory,
+                VersionId = version.Id,
+                MinecraftVersion = version.Version.MinecraftVersion,
+                Loader = version.Version.Loader
+            });
+            if (generation != _modrinthDependencyRequestId || !IsModsPanelOpen || SelectedVersion?.Id != version.Id)
+                return;
+
+            if (!result.Succeeded)
+            {
+                var message = result.ErrorMessage ?? "检查 Modrinth 依赖失败。";
+                SetModrinthDependencyMessage(message, isError: true);
+                AddLog("检查 Modrinth 依赖失败：" + message, isError: true);
+                SetStatus("检查依赖失败：" + message, HomeStatusTone.Error);
+                return;
+            }
+
+            foreach (var missing in result.MissingDependencies)
+                ModrinthMissingDependencies.Add(new MissingDependencyViewModel(missing, InstallMissingDependencyAsync));
+
+            HasModrinthMissingDependencies = ModrinthMissingDependencies.Count > 0;
+            var counts = $"已扫描 {result.ScannedCount} 个已启用 jar，识别 {result.IdentifiedCount} 个 Modrinth mod";
+            if (HasModrinthMissingDependencies)
+            {
+                SetModrinthDependencyMessage($"发现 {ModrinthMissingDependencies.Count} 个缺失的必需依赖（{counts}）：缺少依赖的 mod 可能无法正常加载，建议补装。", isError: false);
+                AddLog($"Modrinth 依赖检查完成：发现 {ModrinthMissingDependencies.Count} 个缺失的必需依赖（{counts}）。");
+                SetStatus($"发现 {ModrinthMissingDependencies.Count} 个缺失的必需依赖。", HomeStatusTone.Warning);
+            }
+            else
+            {
+                SetModrinthDependencyMessage($"未发现缺失的必需依赖：{counts}。", isError: false);
+                AddLog($"Modrinth 依赖检查完成：未发现缺失的必需依赖（{counts}）。");
+                SetStatus("未发现缺失的依赖。", HomeStatusTone.Success);
+            }
+        }
+        catch (Exception exception)
+        {
+            if (generation != _modrinthDependencyRequestId || !IsModsPanelOpen || SelectedVersion?.Id != version.Id)
+                return;
+
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300);
+            _logger.LogWarning("检查 Modrinth 依赖失败：{ExceptionType}: {ExceptionMessage}", exception.GetType().Name, safeError);
+            var message = safeError.StartsWith("检查 Modrinth 依赖", StringComparison.Ordinal) || safeError.StartsWith("Modrinth", StringComparison.Ordinal)
+                ? safeError
+                : "检查 Modrinth 依赖失败：" + safeError;
+            SetModrinthDependencyMessage(message, isError: true);
+            AddLog("检查 Modrinth 依赖失败：" + safeError, isError: true);
+            SetStatus(message, HomeStatusTone.Error);
+        }
+        finally
+        {
+            if (generation == _modrinthDependencyRequestId)
+                IsCheckingModrinthDependencies = false;
+        }
+    }
+
+    private async Task InstallMissingDependencyAsync(MissingDependencyViewModel item)
+    {
+        var version = SelectedVersion;
+        if (version is null || version.IsBroken || !IsModrinthSupported || !IsModsPanelOpen)
+            return;
+
+        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates || IsCheckingModrinthDuplicates || IsCheckingModrinthDependencies)
+        {
+            SetStatus("游戏运行中或正在处理其它操作，暂不能安装 mod。", HomeStatusTone.Warning);
+            return;
+        }
+
+        if (item.IsInstalling || item.IsInstalled)
+            return;
+
+        item.IsInstalling = true;
+        IsInstallingModrinthMod = true;
+        ClearModrinthDependencyMessage();
+        try
+        {
+            var result = await _modCatalogService.InstallMissingDependencyAsync(new ModMissingDependencyInstallRequest
+            {
+                GameDirectory = _settings.GameDirectory,
+                VersionId = version.Id,
+                MinecraftVersion = version.Version.MinecraftVersion,
+                Loader = version.Version.Loader,
+                ProjectId = item.ProjectId,
+                ProjectTitle = item.Title,
+                PinnedVersionId = item.PinnedVersionId
+            });
+            if (SelectedVersion?.Id != version.Id || !IsModsPanelOpen)
+                return;
+
+            if (!result.Succeeded)
+            {
+                var message = result.ErrorMessage ?? "安装缺失依赖失败。";
+                var installedDependencies = result.Dependencies.Where(dependency => dependency.Succeeded).ToList();
+                var dependencyNote = installedDependencies.Count == 0
+                    ? string.Empty
+                    : " 已安装的必需依赖：" + string.Join("、", installedDependencies.Select(dependency => dependency.AlreadyInstalled
+                        ? $"{dependency.Title}（已存在）"
+                        : $"{dependency.Title} {dependency.VersionNumber}")) + "。";
+                SetModrinthDependencyMessage($"安装缺失依赖 {item.Title} 失败：{message}{dependencyNote}", isError: true);
+                AddLog($"安装缺失依赖失败：{item.Title}：{message}", isError: true);
+                SetStatus("安装 mod 失败：" + message, HomeStatusTone.Error);
+                if (installedDependencies.Count > 0)
+                {
+                    // 根依赖失败但部分必需依赖已安装：刷新列表/数量并清理过期的重复与更新状态。
+                    ResetModrinthUpdateState();
+                    ResetModrinthDuplicateState();
+                    await ReloadModsAsync();
+                    await RefreshModsCountAsync(version.Id);
+                }
+                return;
+            }
+
+            item.IsInstalled = true;
+            var dependencySummary = BuildModrinthDependencySummary(result.Dependencies);
+            var summary = result.AlreadyInstalled
+                ? $"mods 目录中已存在相同文件 {result.FileName}，未重复下载。"
+                : $"已安装缺失依赖 {item.Title} {result.VersionNumber}（{result.FileName}，{FormatModByteSize(result.BytesDownloaded)}）。";
+            SetModrinthDependencyMessage(summary + dependencySummary, isError: false);
+            if (result.AlreadyInstalled)
+                AddLog($"缺失依赖 {item.Title} 已存在相同文件 {result.FileName}，跳过下载。");
+            else
+                AddLog($"已从 Modrinth 安装缺失依赖：{item.Title} {result.VersionNumber}（{result.FileName}，{result.BytesDownloaded} 字节）。");
+            foreach (var dependency in result.Dependencies)
+            {
+                AddLog(dependency.AlreadyInstalled
+                    ? $"Modrinth 必需依赖 {dependency.Title} 已存在，跳过下载：{dependency.FileName}。"
+                    : $"已从 Modrinth 安装必需依赖：{dependency.Title} {dependency.VersionNumber}（{dependency.FileName}）。");
+            }
+
+            var dependencyCount = result.Dependencies.Count;
+            SetStatus(
+                result.AlreadyInstalled
+                    ? (dependencyCount > 0
+                        ? $"缺失依赖 {item.Title} 已存在；必需依赖 {dependencyCount} 个已就绪。"
+                        : $"缺失依赖 {item.Title} 已存在，未重复下载。")
+                    : (dependencyCount > 0
+                        ? $"已安装缺失依赖：{item.Title} {result.VersionNumber}（含 {dependencyCount} 个必需依赖）。"
+                        : $"已安装缺失依赖：{item.Title} {result.VersionNumber}。"),
+                HomeStatusTone.Success);
+            ResetModrinthUpdateState();
+            ResetModrinthDuplicateState();
+            await ReloadModsAsync();
+            await RefreshModsCountAsync(version.Id);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(exception, "安装缺失依赖时出现未处理的异常：{ProjectId}", item.ProjectId);
+            SetModrinthDependencyMessage($"安装缺失依赖 {item.Title} 失败：{safeError}", isError: true);
+            AddLog("安装缺失依赖失败：" + safeError, isError: true);
+            SetStatus("安装 mod 失败：" + safeError, HomeStatusTone.Error);
+        }
+        finally
+        {
+            item.IsInstalling = false;
+            IsInstallingModrinthMod = false;
+        }
+    }
+
+    private void SetModrinthDependencyMessage(string message, bool isError)
+    {
+        ModrinthDependencyMessage = SensitiveDataRedactor.RedactAndTruncate(message, 400);
+        ModrinthDependencyMessageIsError = isError;
+        HasModrinthDependencyMessage = true;
+    }
+
+    private void ClearModrinthDependencyMessage()
+    {
+        ModrinthDependencyMessage = string.Empty;
+        ModrinthDependencyMessageIsError = false;
+        HasModrinthDependencyMessage = false;
+    }
+
+    private void ResetModrinthDependencyState()
+    {
+        _modrinthDependencyRequestId++;
+        ModrinthMissingDependencies.Clear();
+        HasModrinthMissingDependencies = false;
+        IsCheckingModrinthDependencies = false;
+        ClearModrinthDependencyMessage();
     }
 
     private static string FormatModByteSize(long bytes) => bytes switch

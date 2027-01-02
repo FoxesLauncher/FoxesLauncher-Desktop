@@ -578,12 +578,7 @@ public sealed class ModrinthService : IModCatalogService
         List<string> jarFiles;
         try
         {
-            jarFiles = Directory.Exists(modsDirectory)
-                ? Directory.EnumerateFiles(modsDirectory, "*", SearchOption.TopDirectoryOnly)
-                    .Where(path => path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
-                    .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-                    .ToList()
-                : [];
+            jarFiles = ListEnabledJarFiles(modsDirectory);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -593,29 +588,7 @@ public sealed class ModrinthService : IModCatalogService
 
         var scannedCount = jarFiles.Count;
         // 同一 SHA1 可能对应多个文件名（内容完全相同的 jar），按哈希收集全部文件名，避免漏掉重复。
-        var hashToFiles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
-        foreach (var path in jarFiles)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                var hash = await ComputeSha1Async(path, cancellationToken).ConfigureAwait(false);
-                if (!hashToFiles.TryGetValue(hash, out var fileNames))
-                {
-                    fileNames = [];
-                    hashToFiles[hash] = fileNames;
-                }
-
-                fileNames.Add(Path.GetFileName(path));
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                _logger.LogWarning(
-                    "计算已安装 mod 的 SHA1 失败：{FileName}：{ExceptionType}",
-                    Path.GetFileName(path),
-                    exception.GetType().Name);
-            }
-        }
+        var hashToFiles = await HashJarFilesAsync(jarFiles, cancellationToken).ConfigureAwait(false);
 
         if (hashToFiles.Count == 0)
         {
@@ -632,7 +605,7 @@ public sealed class ModrinthService : IModCatalogService
         {
             cancellationToken.ThrowIfCancellationRequested();
             var batch = hashes.Skip(offset).Take(MaxUpdateHashBatch).ToList();
-            var outcome = await QueryDuplicateVersionsAsync(batch, cancellationToken).ConfigureAwait(false);
+            var outcome = await QueryVersionFilesAsync(batch, "重复 mod ", cancellationToken).ConfigureAwait(false);
             if (outcome.ErrorMessage is not null)
                 return ModDuplicateCheckResult.Failure(outcome.ErrorMessage, scannedCount, identifiedHashes.Count);
 
@@ -693,6 +666,157 @@ public sealed class ModrinthService : IModCatalogService
             identifiedHashes.Count,
             orderedGroups.Count);
         return ModDuplicateCheckResult.Success(scannedCount, identifiedHashes.Count, orderedGroups);
+    }
+
+    public async Task<ModDependencyCheckResult> CheckDependenciesAsync(
+        ModDependencyCheckRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!IsSupportedLoader(request.Loader))
+            return ModDependencyCheckResult.Failure("仅 Fabric、Quilt、Forge 与 NeoForge 实例支持检查 Modrinth mod 依赖。");
+        if (!InstallRequestValidator.IsSafeVersionId(request.MinecraftVersion))
+            return ModDependencyCheckResult.Failure("Minecraft 版本 ID 无效，无法检查 mod 依赖。");
+        if (!TryResolveInstance(request.GameDirectory, request.VersionId, out _, out var modsDirectory, out var pathError))
+            return ModDependencyCheckResult.Failure(pathError);
+
+        List<string> jarFiles;
+        try
+        {
+            jarFiles = ListEnabledJarFiles(modsDirectory);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return ModDependencyCheckResult.Failure(
+                "扫描 mods 目录失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
+        }
+
+        var scannedCount = jarFiles.Count;
+        var hashToFiles = await HashJarFilesAsync(jarFiles, cancellationToken).ConfigureAwait(false);
+        if (hashToFiles.Count == 0)
+        {
+            _logger.LogInformation(
+                "Modrinth 依赖检查完成：扫描 {Scanned} 个已启用 jar，识别 0 个 Modrinth mod，未发现缺失的必需依赖",
+                scannedCount);
+            return ModDependencyCheckResult.Success(scannedCount, 0, []);
+        }
+
+        var identifiedHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var installedVersions = new List<IdentifiedVersion>();
+        var hashes = hashToFiles.Keys.ToList();
+        for (var offset = 0; offset < hashes.Count; offset += MaxUpdateHashBatch)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var batch = hashes.Skip(offset).Take(MaxUpdateHashBatch).ToList();
+            var outcome = await QueryVersionFilesAsync(batch, "依赖", cancellationToken).ConfigureAwait(false);
+            if (outcome.ErrorMessage is not null)
+                return ModDependencyCheckResult.Failure(outcome.ErrorMessage, scannedCount, identifiedHashes.Count);
+
+            foreach (var identified in outcome.IdentifiedHashes)
+                identifiedHashes.Add(identified);
+            foreach (var version in outcome.Versions)
+            {
+                if (hashToFiles.ContainsKey(version.Hash))
+                    installedVersions.Add(version);
+            }
+        }
+
+        var installedProjects = new HashSet<string>(
+            installedVersions.Select(version => version.ProjectId),
+            StringComparer.OrdinalIgnoreCase);
+        var missingByProject = new Dictionary<string, MissingDependencyBuilder>(StringComparer.OrdinalIgnoreCase);
+        foreach (var version in installedVersions)
+        {
+            foreach (var dependency in version.Dependencies)
+            {
+                if (!string.Equals(dependency.Type, "required", StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (string.Equals(dependency.ProjectId, version.ProjectId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+                if (installedProjects.Contains(dependency.ProjectId))
+                    continue;
+
+                if (!missingByProject.TryGetValue(dependency.ProjectId, out var builder))
+                {
+                    builder = new MissingDependencyBuilder();
+                    missingByProject[dependency.ProjectId] = builder;
+                }
+
+                foreach (var fileName in hashToFiles[version.Hash])
+                    builder.RequiredByFiles.Add(fileName);
+                if (!string.IsNullOrWhiteSpace(dependency.VersionId))
+                    builder.PinnedVersionIds.Add(dependency.VersionId);
+            }
+        }
+
+        var missingDependencies = new List<ModMissingDependency>();
+        foreach (var (projectId, builder) in missingByProject)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var title = await TryGetProjectTitleAsync(projectId, cancellationToken).ConfigureAwait(false) ?? projectId;
+            missingDependencies.Add(new ModMissingDependency
+            {
+                ProjectId = projectId,
+                ProjectTitle = title,
+                PinnedVersionId = builder.PinnedVersionIds.Count == 1 ? builder.PinnedVersionIds.First() : null,
+                RequiredByFiles = builder.RequiredByFiles
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(fileName => fileName, StringComparer.OrdinalIgnoreCase)
+                    .ToList()
+            });
+        }
+
+        var ordered = missingDependencies
+            .OrderBy(dependency => dependency.ProjectTitle, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(dependency => dependency.ProjectId, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        _logger.LogInformation(
+            "Modrinth 依赖检查完成：扫描 {Scanned} 个已启用 jar，识别 {Identified} 个 Modrinth mod，发现 {Missing} 个缺失的必需依赖",
+            scannedCount,
+            identifiedHashes.Count,
+            ordered.Count);
+        return ModDependencyCheckResult.Success(scannedCount, identifiedHashes.Count, ordered);
+    }
+
+    public async Task<ModInstallResult> InstallMissingDependencyAsync(
+        ModMissingDependencyInstallRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!IsSupportedLoader(request.Loader))
+            return ModInstallResult.Failure("仅 Fabric、Quilt、Forge 与 NeoForge 实例支持从 Modrinth 安装 mod。");
+        if (!InstallRequestValidator.IsSafeVersionId(request.MinecraftVersion))
+            return ModInstallResult.Failure("Minecraft 版本 ID 无效，无法筛选 mod 版本。");
+
+        var projectId = (request.ProjectId ?? string.Empty).Trim();
+        if (!ProjectIdRegex.IsMatch(projectId))
+            return ModInstallResult.Failure("Modrinth 项目 ID 无效。");
+        var pinnedVersionId = (request.PinnedVersionId ?? string.Empty).Trim();
+        if (pinnedVersionId.Length > 0 && !VersionIdRegex.IsMatch(pinnedVersionId))
+            return ModInstallResult.Failure("Modrinth 依赖版本 ID 无效。");
+        if (!TryResolveInstance(request.GameDirectory, request.VersionId, out _, out var modsDirectory, out var pathError))
+            return ModInstallResult.Failure(pathError);
+
+        var title = string.IsNullOrWhiteSpace(request.ProjectTitle) ? projectId : request.ProjectTitle.Trim();
+        var installRequest = new ModInstallRequest
+        {
+            GameDirectory = request.GameDirectory,
+            VersionId = request.VersionId,
+            MinecraftVersion = request.MinecraftVersion,
+            Loader = request.Loader,
+            ProjectId = projectId,
+            ProjectTitle = title
+        };
+        // 复用自动安装依赖时的选择语义：固定版本可用就用它，否则回退到最新兼容版本。
+        var selection = await ResolveDependencyVersionAsync(
+            new ModDependency(projectId, pinnedVersionId.Length == 0 ? null : pinnedVersionId, "required"),
+            title,
+            installRequest,
+            cancellationToken).ConfigureAwait(false);
+        if (selection.Version is null)
+            return ModInstallResult.Failure(selection.ErrorMessage ?? "没有找到可安装的依赖版本。");
+
+        return await InstallResolvedAsync(selection.Version, installRequest, modsDirectory, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ModUpdateResult> UpdateInstalledAsync(
@@ -1754,8 +1878,52 @@ public sealed class ModrinthService : IModCatalogService
         public static DownloadOutcome Failure(string errorMessage) => new(null, errorMessage);
     }
 
-    private async Task<DuplicateQueryOutcome> QueryDuplicateVersionsAsync(
+    private static List<string> ListEnabledJarFiles(string modsDirectory)
+    {
+        return Directory.Exists(modsDirectory)
+            ? Directory.EnumerateFiles(modsDirectory, "*", SearchOption.TopDirectoryOnly)
+                .Where(path => path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+                .ToList()
+            : [];
+    }
+
+    private async Task<Dictionary<string, List<string>>> HashJarFilesAsync(
+        IReadOnlyList<string> jarFiles,
+        CancellationToken cancellationToken)
+    {
+        // 同一 SHA1 可能对应多个文件名（内容完全相同的 jar），按哈希收集全部文件名，避免漏掉重复/依赖。
+        var hashToFiles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in jarFiles)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var hash = await ComputeSha1Async(path, cancellationToken).ConfigureAwait(false);
+                if (!hashToFiles.TryGetValue(hash, out var fileNames))
+                {
+                    fileNames = [];
+                    hashToFiles[hash] = fileNames;
+                }
+
+                fileNames.Add(Path.GetFileName(path));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(
+                    "计算已安装 mod 的 SHA1 失败：{FileName}：{ExceptionType}",
+                    Path.GetFileName(path),
+                    exception.GetType().Name);
+            }
+        }
+
+        return hashToFiles;
+    }
+
+    /// <summary>按 SHA1 批量识别 Modrinth 版本（含版本元数据与声明的依赖）；operation 用于错误文案（含所需空格，如“重复 mod ”“依赖”）。</summary>
+    private async Task<VersionFilesQueryOutcome> QueryVersionFilesAsync(
         IReadOnlyList<string> hashes,
+        string operation,
         CancellationToken cancellationToken)
     {
         var body = JsonSerializer.Serialize(new Dictionary<string, object?>
@@ -1779,31 +1947,31 @@ public sealed class ModrinthService : IModCatalogService
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                return DuplicateQueryOutcome.Failure(
-                    $"检查 Modrinth 重复 mod 失败（HTTP {(int)response.StatusCode}）。请稍后重试。");
+                return VersionFilesQueryOutcome.Failure(
+                    $"检查 Modrinth {operation}失败（HTTP {(int)response.StatusCode}）。请稍后重试。");
             }
 
             json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return DuplicateQueryOutcome.Failure("检查 Modrinth 重复 mod 超时，请检查网络后重试。");
+            return VersionFilesQueryOutcome.Failure($"检查 Modrinth {operation}超时，请检查网络后重试。");
         }
         catch (HttpRequestException exception)
         {
-            return DuplicateQueryOutcome.Failure(
-                "检查 Modrinth 重复 mod 失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
+            return VersionFilesQueryOutcome.Failure(
+                $"检查 Modrinth {operation}失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
         }
 
         try
         {
             using var document = JsonDocument.Parse(json);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
-                return DuplicateQueryOutcome.Failure("Modrinth 返回了无法解析的重复 mod 数据。");
+                return VersionFilesQueryOutcome.Failure($"Modrinth 返回了无法解析的{operation}数据。");
 
             var requested = new HashSet<string>(hashes, StringComparer.OrdinalIgnoreCase);
             var identified = new List<string>();
-            var versions = new List<DuplicateVersion>();
+            var versions = new List<IdentifiedVersion>();
             foreach (var property in document.RootElement.EnumerateObject())
             {
                 if (!requested.Contains(property.Name) || property.Value.ValueKind != JsonValueKind.Object)
@@ -1819,42 +1987,74 @@ public sealed class ModrinthService : IModCatalogService
                 if (!string.IsNullOrWhiteSpace(publishedRaw) && DateTimeOffset.TryParse(publishedRaw, out var parsed))
                     publishedAt = parsed;
 
-                versions.Add(new DuplicateVersion(
+                var dependencies = new List<IdentifiedDependency>();
+                if (property.Value.TryGetProperty("dependencies", out var dependencyArray) &&
+                    dependencyArray.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var dependency in dependencyArray.EnumerateArray())
+                    {
+                        if (dependency.ValueKind != JsonValueKind.Object)
+                            continue;
+                        var dependencyProjectId = GetString(dependency, "project_id");
+                        if (string.IsNullOrWhiteSpace(dependencyProjectId) || !ProjectIdRegex.IsMatch(dependencyProjectId))
+                            continue;
+                        var dependencyVersionId = GetString(dependency, "version_id");
+                        if (!string.IsNullOrWhiteSpace(dependencyVersionId) && !VersionIdRegex.IsMatch(dependencyVersionId))
+                            dependencyVersionId = null;
+                        dependencies.Add(new IdentifiedDependency(
+                            dependencyProjectId,
+                            string.IsNullOrWhiteSpace(dependencyVersionId) ? null : dependencyVersionId,
+                            GetString(dependency, "dependency_type") ?? string.Empty));
+                    }
+                }
+
+                versions.Add(new IdentifiedVersion(
                     property.Name.ToLowerInvariant(),
                     projectId,
                     GetString(property.Value, "id") ?? string.Empty,
                     GetString(property.Value, "version_number") ?? string.Empty,
                     GetString(property.Value, "version_type") ?? string.Empty,
-                    publishedAt));
+                    publishedAt,
+                    dependencies));
             }
 
-            return DuplicateQueryOutcome.Success(identified, versions);
+            return VersionFilesQueryOutcome.Success(identified, versions);
         }
         catch (JsonException)
         {
-            return DuplicateQueryOutcome.Failure("Modrinth 返回了无法解析的重复 mod 数据。");
+            return VersionFilesQueryOutcome.Failure($"Modrinth 返回了无法解析的{operation}数据。");
         }
     }
 
-    private sealed record DuplicateVersion(
+    private sealed record IdentifiedDependency(string ProjectId, string? VersionId, string Type);
+
+    private sealed record IdentifiedVersion(
         string Hash,
         string ProjectId,
         string VersionId,
         string VersionNumber,
         string VersionType,
-        DateTimeOffset? PublishedAt);
+        DateTimeOffset? PublishedAt,
+        IReadOnlyList<IdentifiedDependency> Dependencies);
 
-    private sealed record DuplicateEntry(DuplicateVersion Version, IReadOnlyList<string> FileNames);
+    private sealed record DuplicateEntry(IdentifiedVersion Version, IReadOnlyList<string> FileNames);
 
-    private sealed record DuplicateQueryOutcome(
+    private sealed record VersionFilesQueryOutcome(
         IReadOnlyList<string> IdentifiedHashes,
-        IReadOnlyList<DuplicateVersion> Versions,
+        IReadOnlyList<IdentifiedVersion> Versions,
         string? ErrorMessage)
     {
-        public static DuplicateQueryOutcome Success(IReadOnlyList<string> identifiedHashes, IReadOnlyList<DuplicateVersion> versions) =>
+        public static VersionFilesQueryOutcome Success(IReadOnlyList<string> identifiedHashes, IReadOnlyList<IdentifiedVersion> versions) =>
             new(identifiedHashes, versions, null);
 
-        public static DuplicateQueryOutcome Failure(string errorMessage) => new([], [], errorMessage);
+        public static VersionFilesQueryOutcome Failure(string errorMessage) => new([], [], errorMessage);
+    }
+
+    private sealed class MissingDependencyBuilder
+    {
+        public HashSet<string> PinnedVersionIds { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public List<string> RequiredByFiles { get; } = [];
     }
 
     private sealed record UpdateCandidate(string CurrentHash, ModVersionFile Latest);

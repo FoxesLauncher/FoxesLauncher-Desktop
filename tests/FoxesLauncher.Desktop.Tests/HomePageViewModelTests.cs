@@ -3128,6 +3128,417 @@ public sealed class HomePageViewModelTests
         Assert.False(context.ViewModel.ModrinthDuplicateMessageIsError);
     }
 
+    private static ModMissingDependency MissingDependency(
+        string projectId = "AANobbMI",
+        string title = "Sodium",
+        string? pinnedVersionId = "pJRT8Zxt",
+        IReadOnlyList<string>? requiredByFiles = null) => new()
+    {
+        ProjectId = projectId,
+        ProjectTitle = title,
+        PinnedVersionId = pinnedVersionId,
+        RequiredByFiles = requiredByFiles ?? ["iris-fabric-1.9.6+mc1.21.8.jar"]
+    };
+
+    [Fact]
+    public async Task CheckDependenciesCommand_ListsMissingDependenciesWithPinnedVersionAndRequiredBy()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDependenciesHandler = _ => Task.FromResult(
+            ModDependencyCheckResult.Success(2, 2, [MissingDependency()]));
+        Assert.True(context.ViewModel.CheckModrinthDependenciesCommand.CanExecute(null));
+        Assert.Equal("检查依赖", context.ViewModel.ModrinthDependencyButtonText);
+
+        await context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.CheckDependenciesCount);
+        var request = context.ModCatalog.LastDependencyCheckRequest;
+        Assert.NotNull(request);
+        Assert.Equal(context.Settings.Settings.GameDirectory, request!.GameDirectory);
+        Assert.Equal("1.21.8-fabric-0.20.1", request.VersionId);
+        Assert.Equal("1.21.8", request.MinecraftVersion);
+        Assert.Equal(GameLoaderKind.Fabric, request.Loader);
+        var item = Assert.Single(context.ViewModel.ModrinthMissingDependencies);
+        Assert.Equal("AANobbMI", item.ProjectId);
+        Assert.Equal("Sodium", item.Title);
+        Assert.Equal("pJRT8Zxt", item.PinnedVersionId);
+        Assert.Equal("被 iris-fabric-1.9.6+mc1.21.8.jar 依赖（固定版本 pJRT8Zxt）", item.RequiredByLabel);
+        Assert.Equal("安装", item.InstallButtonText);
+        Assert.True(item.InstallCommand.CanExecute(null));
+        Assert.True(context.ViewModel.HasModrinthMissingDependencies);
+        Assert.True(context.ViewModel.HasModrinthDependencyMessage);
+        Assert.False(context.ViewModel.ModrinthDependencyMessageIsError);
+        Assert.Contains("发现 1 个缺失的必需依赖", context.ViewModel.ModrinthDependencyMessage, StringComparison.Ordinal);
+        Assert.Contains("已扫描 2 个已启用 jar", context.ViewModel.ModrinthDependencyMessage, StringComparison.Ordinal);
+        Assert.Contains("识别 2 个 Modrinth mod", context.ViewModel.ModrinthDependencyMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Equal("发现 1 个缺失的必需依赖。", context.ViewModel.StatusMessage);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("Modrinth 依赖检查完成", StringComparison.Ordinal));
+        Assert.False(context.ViewModel.IsCheckingModrinthDependencies);
+        Assert.Equal("检查依赖", context.ViewModel.ModrinthDependencyButtonText);
+        Assert.True(context.ViewModel.CheckModrinthDependenciesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckDependenciesCommand_WithoutPinnedVersion_ListsAllRequiringFiles()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDependenciesHandler = _ => Task.FromResult(
+            ModDependencyCheckResult.Success(2, 2, [MissingDependency(pinnedVersionId: null, requiredByFiles: ["alpha-mod.jar", "beta-mod.jar"])]));
+
+        await context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+
+        var item = Assert.Single(context.ViewModel.ModrinthMissingDependencies);
+        Assert.Null(item.PinnedVersionId);
+        Assert.Equal("被 alpha-mod.jar、beta-mod.jar 依赖", item.RequiredByLabel);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesCommand_WhenNoneMissing_ReportsScannedCounts()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDependenciesHandler = _ => Task.FromResult(
+            ModDependencyCheckResult.Success(2, 2, []));
+
+        await context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+
+        Assert.Empty(context.ViewModel.ModrinthMissingDependencies);
+        Assert.False(context.ViewModel.HasModrinthMissingDependencies);
+        Assert.True(context.ViewModel.HasModrinthDependencyMessage);
+        Assert.False(context.ViewModel.ModrinthDependencyMessageIsError);
+        Assert.Contains("未发现缺失的必需依赖", context.ViewModel.ModrinthDependencyMessage, StringComparison.Ordinal);
+        Assert.Contains("已扫描 2 个已启用 jar", context.ViewModel.ModrinthDependencyMessage, StringComparison.Ordinal);
+        Assert.Contains("识别 2 个 Modrinth mod", context.ViewModel.ModrinthDependencyMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Equal("未发现缺失的依赖。", context.ViewModel.StatusMessage);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("Modrinth 依赖检查完成：未发现缺失的必需依赖", StringComparison.Ordinal));
+        Assert.False(context.ViewModel.IsCheckingModrinthDependencies);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesCommand_WhenServiceReturnsFailure_ShowsErrorAndAllowsRetry()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDependenciesHandler = _ => Task.FromResult(
+            ModDependencyCheckResult.Failure("检查 Modrinth 依赖失败（HTTP 500）。请稍后重试。", 2, 0));
+
+        await context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+
+        Assert.Empty(context.ViewModel.ModrinthMissingDependencies);
+        Assert.False(context.ViewModel.HasModrinthMissingDependencies);
+        Assert.True(context.ViewModel.HasModrinthDependencyMessage);
+        Assert.True(context.ViewModel.ModrinthDependencyMessageIsError);
+        Assert.Contains("HTTP 500", context.ViewModel.ModrinthDependencyMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains(context.ViewModel.Logs, line => line.IsError && line.Message.Contains("检查 Modrinth 依赖失败", StringComparison.Ordinal));
+        Assert.False(context.ViewModel.IsCheckingModrinthDependencies);
+        Assert.True(context.ViewModel.CheckModrinthDependenciesCommand.CanExecute(null));
+
+        context.ModCatalog.CheckDependenciesHandler = _ => Task.FromResult(
+            ModDependencyCheckResult.Success(1, 1, [MissingDependency()]));
+        await context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, context.ModCatalog.CheckDependenciesCount);
+        Assert.Single(context.ViewModel.ModrinthMissingDependencies);
+        Assert.True(context.ViewModel.HasModrinthMissingDependencies);
+        Assert.False(context.ViewModel.ModrinthDependencyMessageIsError);
+        Assert.Contains("发现 1 个缺失的必需依赖", context.ViewModel.ModrinthDependencyMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CheckDependenciesCommand_WhenServiceThrows_ShowsError()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDependenciesHandler = _ =>
+            throw new InvalidOperationException("检查 Modrinth 依赖超时，请检查网络后重试。");
+
+        await context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+
+        Assert.True(context.ViewModel.HasModrinthDependencyMessage);
+        Assert.True(context.ViewModel.ModrinthDependencyMessageIsError);
+        Assert.Contains("检查 Modrinth 依赖超时", context.ViewModel.ModrinthDependencyMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.False(context.ViewModel.IsCheckingModrinthDependencies);
+        Assert.True(context.ViewModel.CheckModrinthDependenciesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckDependenciesCommand_RequiresOpenPanelAndSupportedLoader()
+    {
+        using (var closed = new HomeContext())
+        {
+            closed.Launcher.Versions =
+            [
+                TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+            ];
+            closed.Java.Runtimes.Add(TestData.Java(21));
+            await closed.ViewModel.OnNavigatedToAsync();
+
+            Assert.False(closed.ViewModel.IsModsPanelOpen);
+            Assert.False(closed.ViewModel.CheckModrinthDependenciesCommand.CanExecute(null));
+        }
+
+        using var vanilla = new HomeContext();
+        vanilla.Launcher.Versions = [TestData.Version("1.20.1")];
+        vanilla.Java.Runtimes.Add(TestData.Java(17));
+        await vanilla.ViewModel.OnNavigatedToAsync();
+        await vanilla.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+
+        Assert.True(vanilla.ViewModel.IsModsPanelOpen);
+        Assert.False(vanilla.ViewModel.IsModrinthSupported);
+        Assert.False(vanilla.ViewModel.CheckModrinthDependenciesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckDependenciesCommand_WhileChecking_DisablesSearchUpdateDuplicatesAndDependencies()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        var gate = new TaskCompletionSource<ModDependencyCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.ModCatalog.CheckDependenciesHandler = _ => gate.Task;
+
+        var checkTask = context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => context.ViewModel.IsCheckingModrinthDependencies, "进入依赖检查状态");
+
+        Assert.Equal("检测中…", context.ViewModel.ModrinthDependencyButtonText);
+        Assert.False(context.ViewModel.CheckModrinthDependenciesCommand.CanExecute(null));
+        Assert.False(context.ViewModel.SearchModrinthCommand.CanExecute(null));
+        Assert.False(context.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+        Assert.False(context.ViewModel.CheckModrinthDuplicatesCommand.CanExecute(null));
+
+        gate.SetResult(ModDependencyCheckResult.Success(1, 0, []));
+        await checkTask;
+
+        Assert.False(context.ViewModel.IsCheckingModrinthDependencies);
+        Assert.Equal("检查依赖", context.ViewModel.ModrinthDependencyButtonText);
+        Assert.True(context.ViewModel.CheckModrinthDependenciesCommand.CanExecute(null));
+        Assert.True(context.ViewModel.SearchModrinthCommand.CanExecute(null));
+        Assert.True(context.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+        Assert.True(context.ViewModel.CheckModrinthDuplicatesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckDependenciesCommand_WhenPanelClosedBeforeResult_IsDiscarded()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        var gate = new TaskCompletionSource<ModDependencyCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.ModCatalog.CheckDependenciesHandler = _ => gate.Task;
+        var checkTask = context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => context.ViewModel.IsCheckingModrinthDependencies, "进入依赖检查状态");
+
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+
+        Assert.False(context.ViewModel.IsModsPanelOpen);
+        Assert.False(context.ViewModel.IsCheckingModrinthDependencies);
+        gate.SetResult(ModDependencyCheckResult.Success(1, 1, [MissingDependency()]));
+        await checkTask;
+
+        Assert.Empty(context.ViewModel.ModrinthMissingDependencies);
+        Assert.False(context.ViewModel.HasModrinthMissingDependencies);
+        Assert.False(context.ViewModel.HasModrinthDependencyMessage);
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyCommand_InstallsPinnedDependencyAndRefreshes()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDuplicatesHandler = _ => Task.FromResult(
+            ModDuplicateCheckResult.Success(2, 2, [DupGroup()]));
+        await context.ViewModel.CheckModrinthDuplicatesCommand.ExecuteAsync(null);
+        context.ModCatalog.CheckUpdatesHandler = _ => Task.FromResult(
+            ModUpdateCheckResult.Success(2, 2, [ModUpdate()]));
+        await context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+        context.ModCatalog.CheckDependenciesHandler = _ => Task.FromResult(
+            ModDependencyCheckResult.Success(1, 1, [MissingDependency()]));
+        await context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+        Assert.Single(context.ViewModel.ModrinthDuplicates);
+        Assert.Single(context.ViewModel.ModrinthUpdates);
+        var missing = Assert.Single(context.ViewModel.ModrinthMissingDependencies);
+        var listModsBefore = context.InstanceService.ListModsCount;
+        context.InstanceService.ModCount = 2;
+        context.ModCatalog.InstallMissingDependencyHandler = _ => Task.FromResult(
+            ModInstallResult.Success("sodium-fabric-0.7.2+mc1.21.8.jar", "mc1.21.8-0.7.2-fabric", "release", 1620053));
+
+        await missing.InstallCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.InstallMissingDependencyCount);
+        var request = context.ModCatalog.LastMissingDependencyInstallRequest;
+        Assert.NotNull(request);
+        Assert.Equal(context.Settings.Settings.GameDirectory, request!.GameDirectory);
+        Assert.Equal("1.21.8-fabric-0.20.1", request.VersionId);
+        Assert.Equal("1.21.8", request.MinecraftVersion);
+        Assert.Equal(GameLoaderKind.Fabric, request.Loader);
+        Assert.Equal("AANobbMI", request.ProjectId);
+        Assert.Equal("Sodium", request.ProjectTitle);
+        Assert.Equal("pJRT8Zxt", request.PinnedVersionId);
+        Assert.True(missing.IsInstalled);
+        Assert.False(missing.IsInstalling);
+        Assert.Equal("已安装", missing.InstallButtonText);
+        Assert.False(missing.InstallCommand.CanExecute(null));
+        Assert.True(context.ViewModel.HasModrinthDependencyMessage);
+        Assert.False(context.ViewModel.ModrinthDependencyMessageIsError);
+        Assert.Equal("已安装缺失依赖 Sodium mc1.21.8-0.7.2-fabric（sodium-fabric-0.7.2+mc1.21.8.jar，1.5 MB）。", context.ViewModel.ModrinthDependencyMessage);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Equal("已安装缺失依赖：Sodium mc1.21.8-0.7.2-fabric。", context.ViewModel.StatusMessage);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已从 Modrinth 安装缺失依赖：Sodium mc1.21.8-0.7.2-fabric", StringComparison.Ordinal));
+        Assert.Equal(listModsBefore + 1, context.InstanceService.ListModsCount);
+        Assert.Equal("mods：2 个", context.ViewModel.SelectedVersionModsLabel);
+        // 安装后清理过期的重复与更新状态，但保留依赖结果（该项标记为已安装）。
+        Assert.Empty(context.ViewModel.ModrinthUpdates);
+        Assert.False(context.ViewModel.HasModrinthUpdates);
+        Assert.False(context.ViewModel.HasModrinthUpdateMessage);
+        Assert.Empty(context.ViewModel.ModrinthDuplicates);
+        Assert.False(context.ViewModel.HasModrinthDuplicates);
+        Assert.False(context.ViewModel.HasModrinthDuplicateMessage);
+        Assert.Same(missing, Assert.Single(context.ViewModel.ModrinthMissingDependencies));
+        Assert.True(context.ViewModel.HasModrinthMissingDependencies);
+        Assert.False(context.ViewModel.IsInstallingModrinthMod);
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyCommand_WithRequiredDependencies_ReportsThem()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDependenciesHandler = _ => Task.FromResult(
+            ModDependencyCheckResult.Success(1, 1, [MissingDependency()]));
+        await context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+        var missing = Assert.Single(context.ViewModel.ModrinthMissingDependencies);
+        context.ModCatalog.InstallMissingDependencyHandler = _ => Task.FromResult(
+            ModInstallResult.Success(
+                "sodium-fabric-0.7.2+mc1.21.8.jar",
+                "mc1.21.8-0.7.2-fabric",
+                "release",
+                1620053,
+                dependencies: [ModDependencyInstallResult.Success("P7dR8mSH", "Fabric API", "fabric-api-0.136.1+1.21.8.jar", "0.136.1+1.21.8", false)]));
+
+        await missing.InstallCommand.ExecuteAsync(null);
+
+        Assert.True(missing.IsInstalled);
+        Assert.Contains("已安装缺失依赖 Sodium mc1.21.8-0.7.2-fabric（sodium-fabric-0.7.2+mc1.21.8.jar，1.5 MB）。", context.ViewModel.ModrinthDependencyMessage, StringComparison.Ordinal);
+        Assert.Contains("必需依赖：Fabric API 0.136.1+1.21.8", context.ViewModel.ModrinthDependencyMessage, StringComparison.Ordinal);
+        Assert.Equal("已安装缺失依赖：Sodium mc1.21.8-0.7.2-fabric（含 1 个必需依赖）。", context.ViewModel.StatusMessage);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已从 Modrinth 安装必需依赖：Fabric API 0.136.1+1.21.8（fabric-api-0.136.1+1.21.8.jar）。", StringComparison.Ordinal));
+        Assert.True(context.ViewModel.StatusIsSuccess);
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyCommand_WhenFails_ShowsErrorAndAllowsRetry()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDependenciesHandler = _ => Task.FromResult(
+            ModDependencyCheckResult.Success(1, 1, [MissingDependency()]));
+        await context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+        var missing = Assert.Single(context.ViewModel.ModrinthMissingDependencies);
+        context.ModCatalog.InstallMissingDependencyHandler = _ => Task.FromResult(
+            ModInstallResult.Failure("下载 mod 失败（HTTP 500）。"));
+
+        await missing.InstallCommand.ExecuteAsync(null);
+
+        Assert.False(missing.IsInstalled);
+        Assert.False(missing.IsInstalling);
+        Assert.Equal("安装", missing.InstallButtonText);
+        Assert.True(missing.InstallCommand.CanExecute(null));
+        Assert.True(context.ViewModel.HasModrinthDependencyMessage);
+        Assert.True(context.ViewModel.ModrinthDependencyMessageIsError);
+        Assert.Equal("安装缺失依赖 Sodium 失败：下载 mod 失败（HTTP 500）。", context.ViewModel.ModrinthDependencyMessage);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains(context.ViewModel.Logs, line => line.IsError && line.Message.Contains("安装缺失依赖失败：Sodium", StringComparison.Ordinal));
+        Assert.False(context.ViewModel.IsInstallingModrinthMod);
+
+        context.ModCatalog.InstallMissingDependencyHandler = _ => Task.FromResult(
+            ModInstallResult.Success("sodium-fabric-0.7.2+mc1.21.8.jar", "mc1.21.8-0.7.2-fabric", "release", 1620053));
+        await missing.InstallCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, context.ModCatalog.InstallMissingDependencyCount);
+        Assert.True(missing.IsInstalled);
+        Assert.False(context.ViewModel.ModrinthDependencyMessageIsError);
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyCommand_WhenRootFailsAfterDependencyInstalled_ReportsPartialAndRefreshes()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDependenciesHandler = _ => Task.FromResult(
+            ModDependencyCheckResult.Success(1, 1, [MissingDependency()]));
+        await context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+        var missing = Assert.Single(context.ViewModel.ModrinthMissingDependencies);
+        var listModsBefore = context.InstanceService.ListModsCount;
+        context.ModCatalog.InstallMissingDependencyHandler = _ => Task.FromResult(
+            ModInstallResult.Failure(
+                "下载 mod 失败（HTTP 500）。",
+                dependencies: [ModDependencyInstallResult.Success("P7dR8mSH", "Fabric API", "fabric-api-0.136.1+1.21.8.jar", "0.136.1+1.21.8", false)]));
+
+        await missing.InstallCommand.ExecuteAsync(null);
+
+        Assert.False(missing.IsInstalled);
+        Assert.True(context.ViewModel.ModrinthDependencyMessageIsError);
+        Assert.Contains("安装缺失依赖 Sodium 失败：下载 mod 失败（HTTP 500）。", context.ViewModel.ModrinthDependencyMessage, StringComparison.Ordinal);
+        Assert.Contains("已安装的必需依赖：Fabric API 0.136.1+1.21.8。", context.ViewModel.ModrinthDependencyMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Equal(listModsBefore + 1, context.InstanceService.ListModsCount);
+        Assert.Same(missing, Assert.Single(context.ViewModel.ModrinthMissingDependencies));
+    }
+
+    [Fact]
+    public async Task InstallMissingDependencyCommand_WhenGameRunning_IsRefused()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDependenciesHandler = _ => Task.FromResult(
+            ModDependencyCheckResult.Success(1, 1, [MissingDependency()]));
+        await context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+        var missing = Assert.Single(context.ViewModel.ModrinthMissingDependencies);
+        context.ViewModel.IsGameRunning = true;
+
+        await missing.InstallCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.ModCatalog.InstallMissingDependencyCount);
+        Assert.False(missing.IsInstalled);
+        Assert.False(missing.IsInstalling);
+        Assert.Equal("安装", missing.InstallButtonText);
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("暂不能安装 mod", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ToggleMod_AfterDependencyCheck_ClearsStaleDependencyEntries()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions =
+        [
+            TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+        ];
+        context.Java.Runtimes.Add(TestData.Java(21));
+        context.InstanceService.Mods =
+        [
+            new ModFileInfo { FileName = "iris-fabric-1.9.6+mc1.21.8.jar", DisplayName = "iris-fabric-1.9.6+mc1.21.8", IsEnabled = true, SizeBytes = 2742813 }
+        ];
+        context.InstanceService.ModCount = 1;
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+        context.ModCatalog.CheckDependenciesHandler = _ => Task.FromResult(
+            ModDependencyCheckResult.Success(1, 1, [MissingDependency()]));
+        await context.ViewModel.CheckModrinthDependenciesCommand.ExecuteAsync(null);
+        Assert.Single(context.ViewModel.ModrinthMissingDependencies);
+        Assert.True(context.ViewModel.HasModrinthMissingDependencies);
+        Assert.True(context.ViewModel.HasModrinthDependencyMessage);
+        context.InstanceService.SetModHandler = (_, _, fileName, enabled) =>
+        {
+            var newName = enabled ? fileName : fileName + ".disabled";
+            context.InstanceService.Mods =
+            [
+                new ModFileInfo { FileName = newName, DisplayName = "iris", IsEnabled = enabled, SizeBytes = 2742813 }
+            ];
+            context.InstanceService.ModCount = enabled ? 1 : 0;
+            return ModFileOperationResult.Success(newName);
+        };
+
+        await context.ViewModel.Mods[0].ToggleCommand.ExecuteAsync(null);
+
+        Assert.Empty(context.ViewModel.ModrinthMissingDependencies);
+        Assert.False(context.ViewModel.HasModrinthMissingDependencies);
+        Assert.False(context.ViewModel.HasModrinthDependencyMessage);
+        Assert.False(context.ViewModel.ModrinthDependencyMessageIsError);
+    }
+
     private static ModProjectSummary ModrinthProject(
         string id = "AANobbMI",
         string title = "Sodium",

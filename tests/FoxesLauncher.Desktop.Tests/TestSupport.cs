@@ -231,6 +231,36 @@ internal sealed class FakeModCatalogService : IModCatalogService
             : CheckDuplicatesHandler(request);
     }
 
+    public Func<ModDependencyCheckRequest, Task<ModDependencyCheckResult>>? CheckDependenciesHandler { get; set; }
+
+    public int CheckDependenciesCount { get; private set; }
+
+    public ModDependencyCheckRequest? LastDependencyCheckRequest { get; private set; }
+
+    public Task<ModDependencyCheckResult> CheckDependenciesAsync(ModDependencyCheckRequest request, CancellationToken cancellationToken = default)
+    {
+        CheckDependenciesCount++;
+        LastDependencyCheckRequest = request;
+        return CheckDependenciesHandler is null
+            ? Task.FromResult(ModDependencyCheckResult.Failure("测试未配置 CheckDependenciesHandler。"))
+            : CheckDependenciesHandler(request);
+    }
+
+    public Func<ModMissingDependencyInstallRequest, Task<ModInstallResult>>? InstallMissingDependencyHandler { get; set; }
+
+    public int InstallMissingDependencyCount { get; private set; }
+
+    public ModMissingDependencyInstallRequest? LastMissingDependencyInstallRequest { get; private set; }
+
+    public Task<ModInstallResult> InstallMissingDependencyAsync(ModMissingDependencyInstallRequest request, CancellationToken cancellationToken = default)
+    {
+        InstallMissingDependencyCount++;
+        LastMissingDependencyInstallRequest = request;
+        return InstallMissingDependencyHandler is null
+            ? Task.FromResult(ModInstallResult.Failure("测试未配置 InstallMissingDependencyHandler。"))
+            : InstallMissingDependencyHandler(request);
+    }
+
     public Task<ModUpdateResult> UpdateInstalledAsync(ModUpdateRequest request, CancellationToken cancellationToken = default)
     {
         UpdateCount++;

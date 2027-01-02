@@ -406,6 +406,50 @@
             </ItemsControl>
           </StackPanel>
 
+          <!-- 检查 mod 依赖（缺失的必需依赖） -->
+          <StackPanel Spacing="8" IsVisible="{Binding IsModrinthSupported}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <StackPanel Spacing="2">
+                <TextBlock Classes="section-title" Text="检查 mod 依赖（缺失的必需依赖）" />
+                <TextBlock Classes="helper" TextWrapping="Wrap"
+                           Text="按已启用 jar 的 SHA1 识别 Modrinth 项目与版本，读取各版本声明的必需依赖；同一项目任一版本已安装即视为已满足（忽略 .jar.disabled 与未识别的 jar；不检查版本是否兼容）。缺失依赖按依赖方声明的固定版本优先（多个依赖方指定不一致或未指定时取最新兼容版本），补装时仍会自动安装其必需依赖。" />
+              </StackPanel>
+              <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
+                      Command="{Binding CheckModrinthDependenciesCommand}" Padding="14,8" VerticalAlignment="Top"
+                      ToolTip.Tip="用 mods 目录中已启用 jar 的 SHA1 识别 Modrinth 版本并核对必需依赖（只读检查，不改动任何文件）">
+                <TextBlock Text="{Binding ModrinthDependencyButtonText}" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="#FFFFFF" />
+              </Button>
+            </Grid>
+            <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding IsCheckingModrinthDependencies}"
+                       Text="正在检查 mod 依赖…" />
+            <TextBlock Classes="status" Classes.error="{Binding ModrinthDependencyMessageIsError}"
+                       Text="{Binding ModrinthDependencyMessage}" IsVisible="{Binding HasModrinthDependencyMessage}" />
+            <ItemsControl ItemsSource="{Binding ModrinthMissingDependencies}" IsVisible="{Binding HasModrinthMissingDependencies}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:MissingDependencyViewModel">
+                  <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                          BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                      <StackPanel Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding RequiredByLabel}" FontSize="10.5" LineHeight="15"
+                                   Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
+                              Command="{Binding InstallCommand}" Padding="10,5" VerticalAlignment="Center"
+                              ToolTip.Tip="补装该缺失依赖：优先使用依赖方指定的固定版本，不可用时取最新兼容版本，并自动安装其必需依赖">
+                        <TextBlock Text="{Binding InstallButtonText}" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource AccentTextBrush}" />
+                      </Button>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+
           <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,2,0,0" />
 
           <!-- Modrinth 搜索与安装 -->
