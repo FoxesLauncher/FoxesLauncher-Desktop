@@ -2,7 +2,7 @@ using FoxesLauncher.Core.Models;
 
 namespace FoxesLauncher.Core.Abstractions;
 
-/// <summary>本地实例管理：统计/列出 mod、启用禁用与删除 mod、删除版本目录。</summary>
+/// <summary>本地实例管理：统计/列出 mod、启用禁用与删除 mod、删除与重命名版本目录。</summary>
 public interface IGameInstanceService
 {
     /// <summary>统计 versions/&lt;versionId&gt;/mods 下启用的 jar 数量（不含 .jar.disabled）；目录不存在或读取失败时返回 0。</summary>
@@ -34,4 +34,11 @@ public interface IGameInstanceService
     /// 拒绝链接形式的目录；不跟随链接，也不修改其它版本或 launcher_profiles.json。
     /// </summary>
     Task<InstanceDeleteResult> DeleteVersionAsync(string gameDirectory, string versionId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 把 versions/&lt;versionId&gt; 重命名为 versions/&lt;newVersionId&gt;：版本 JSON 改名为 &lt;newVersionId&gt;.json 并改写其中的 id，
+    /// 保留 mods、config、saves 等全部文件。拒绝链接目录、无效或系统保留名、目标已存在、以及被其它版本 inheritsFrom 引用的版本；
+    /// 不修改其它版本、libraries/assets 或 launcher_profiles.json。
+    /// </summary>
+    Task<InstanceRenameResult> RenameVersionAsync(string gameDirectory, string versionId, string newVersionId, CancellationToken cancellationToken = default);
 }

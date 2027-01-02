@@ -177,6 +177,46 @@
         </ItemsControl.ItemTemplate>
       </ItemsControl>
 
+      <!-- 重命名版本 -->
+      <Border Classes="card" Padding="20" Margin="0,4,0,0">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="3">
+            <TextBlock Classes="section-title" Text="重命名版本" />
+            <TextBlock Classes="helper" TextWrapping="Wrap" MaxWidth="940"
+                       Text="把所选版本的目录 versions/&lt;旧名&gt; 重命名为新版本名，并把版本 JSON 改名为 &lt;新名&gt;.json、改写其中的 id；mods、config、saves 等文件原样保留。若其它版本继承自该版本（例如原版被 Fabric / Quilt / Forge / NeoForge 实例引用），会拒绝重命名；不会修改 launcher_profiles.json。已保存的按版本启动设置会一并迁移到新版本名。" />
+          </StackPanel>
+
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+            <ComboBox ItemsSource="{Binding Versions}" SelectedItem="{Binding SelectedRenameVersion, Mode=TwoWay}"
+                      HorizontalAlignment="Stretch" IsEnabled="{Binding HasVersions}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:VersionOptionViewModel">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="{Binding Name}" FontSize="12" />
+                    <TextBlock Text="{Binding MinecraftLabel}" FontSize="11"
+                               Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <TextBox Grid.Column="1" Text="{Binding RenameVersionName, Mode=TwoWay}" MaxLength="128"
+                     PlaceholderText="新版本名，例如 1.21.8-fabric-custom" />
+          </Grid>
+
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <Button Theme="{StaticResource PrimaryButtonTheme}" Command="{Binding RenameVersionCommand}" Padding="14,8"
+                    ToolTip.Tip="把所选版本目录重命名为新版本名，并改写版本 JSON 的 id（保留 mods/config/saves 等文件；目标已存在或其它版本继承自该版本时拒绝）">
+              <TextBlock Text="{Binding RenameVersionButtonText}" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFFFFF" />
+            </Button>
+            <TextBlock Classes="helper" VerticalAlignment="Center"
+                       Text="新版本名不能含路径分隔符或 Windows 保留名，也不能以空格或点结尾。" />
+          </StackPanel>
+
+          <TextBlock Classes="status" Classes.error="{Binding RenameMessageIsError}"
+                     Text="{Binding RenameMessage}" IsVisible="{Binding HasRenameMessage}" />
+        </StackPanel>
+      </Border>
+
       <!-- 备份与恢复 -->
       <Border Classes="card" Padding="20" Margin="0,4,0,0">
         <StackPanel Spacing="12">

@@ -764,6 +764,18 @@ internal sealed class FakeGameInstanceService : IGameInstanceService
             ? Task.FromResult(InstanceDeleteResult.Success(Path.Combine(gameDirectory, "versions", versionId)))
             : DeleteHandler(gameDirectory, versionId);
     }
+
+    public Func<string, string, string, Task<InstanceRenameResult>>? RenameHandler { get; set; }
+
+    public List<(string GameDirectory, string VersionId, string NewVersionId)> RenameRequests { get; } = [];
+
+    public Task<InstanceRenameResult> RenameVersionAsync(string gameDirectory, string versionId, string newVersionId, CancellationToken cancellationToken = default)
+    {
+        RenameRequests.Add((gameDirectory, versionId, newVersionId));
+        return RenameHandler is null
+            ? Task.FromResult(InstanceRenameResult.Failure("测试未配置 RenameHandler。"))
+            : RenameHandler(gameDirectory, versionId, newVersionId);
+    }
 }
 
 internal sealed class FakeExternalShell : IExternalShell

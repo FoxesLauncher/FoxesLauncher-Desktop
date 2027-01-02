@@ -29,6 +29,8 @@ public sealed class VersionsPageViewModelTests
             new NavigationService(),
             new FakeInstanceBackupService(),
             new FakeModpackExportService(),
+            new FakeGameInstanceService(),
+            new FakeVersionLaunchOptionsService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         await viewModel.OnNavigatedToAsync();
@@ -64,6 +66,8 @@ public sealed class VersionsPageViewModelTests
             new NavigationService(),
             new FakeInstanceBackupService(),
             new FakeModpackExportService(),
+            new FakeGameInstanceService(),
+            new FakeVersionLaunchOptionsService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         await viewModel.OnNavigatedToAsync();
@@ -87,6 +91,8 @@ public sealed class VersionsPageViewModelTests
             new NavigationService(),
             new FakeInstanceBackupService(),
             new FakeModpackExportService(),
+            new FakeGameInstanceService(),
+            new FakeVersionLaunchOptionsService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         await viewModel.OnNavigatedToAsync();
@@ -109,6 +115,8 @@ public sealed class VersionsPageViewModelTests
             new NavigationService(),
             new FakeInstanceBackupService(),
             new FakeModpackExportService(),
+            new FakeGameInstanceService(),
+            new FakeVersionLaunchOptionsService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         await viewModel.OnNavigatedToAsync();
@@ -134,6 +142,8 @@ public sealed class VersionsPageViewModelTests
             navigation,
             new FakeInstanceBackupService(),
             new FakeModpackExportService(),
+            new FakeGameInstanceService(),
+            new FakeVersionLaunchOptionsService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         viewModel.OpenInstallCommand.Execute(null);
@@ -155,6 +165,8 @@ public sealed class VersionsPageViewModelTests
             navigation,
             new FakeInstanceBackupService(),
             new FakeModpackExportService(),
+            new FakeGameInstanceService(),
+            new FakeVersionLaunchOptionsService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         viewModel.OpenSettingsCommand.Execute(null);
@@ -177,19 +189,25 @@ public sealed class VersionsPageViewModelTests
         FakeGameLauncher? launcher = null,
         FakeInstanceBackupService? backups = null,
         string? gameDirectory = null,
-        FakeModpackExportService? exports = null)
+        FakeModpackExportService? exports = null,
+        FakeGameInstanceService? instances = null,
+        FakeVersionLaunchOptionsService? launchOptions = null)
     {
         var game = gameDirectory ?? Path.Combine(temp.Path, "game");
         var settings = new FakeSettingsService(LauncherSettings.CreateDefault(game));
         var actualLauncher = launcher ?? new FakeGameLauncher();
         var actualBackups = backups ?? new FakeInstanceBackupService();
         var actualExports = exports ?? new FakeModpackExportService();
+        var actualInstances = instances ?? new FakeGameInstanceService();
+        var actualLaunchOptions = launchOptions ?? new FakeVersionLaunchOptionsService();
         var viewModel = new VersionsPageViewModel(
             actualLauncher,
             settings,
             new NavigationService(),
             actualBackups,
             actualExports,
+            actualInstances,
+            actualLaunchOptions,
             NullLogger<VersionsPageViewModel>.Instance);
         return (viewModel, actualLauncher, actualBackups, actualExports);
     }
@@ -867,6 +885,373 @@ public sealed class VersionsPageViewModelTests
         Assert.Equal(string.Empty, viewModel.ExportMessage);
         Assert.Equal("1.21.8-fabric-0.20.1", viewModel.SelectedExportVersion?.Id);
         Assert.True(viewModel.ExportModpackCommand.CanExecute(null));
+    }
+
+    // ── 重命名版本 ──
+
+    [Fact]
+    public async Task RenameVersionCommand_RenamesVersionMigratesLaunchOptionsAndRefreshes()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var oldId = "1.21.8-fabric-0.20.1";
+        var newId = "1.21.8-fabric-custom";
+        var instances = new FakeGameInstanceService();
+        var launchOptions = new FakeVersionLaunchOptionsService();
+        launchOptions.Overrides[oldId] = new VersionLaunchOptions
+        {
+            MinMemoryMb = 1536,
+            MaxMemoryMb = 2560,
+            WindowWidth = 1024,
+            WindowHeight = 576,
+            GcMode = GameGcMode.Parallel,
+            AdditionalJvmArguments = "-Dfoxes.test=1"
+        };
+        var launcher = new FakeGameLauncher
+        {
+            Versions =
+            [
+                TestData.Version("broken", broken: true),
+                TestData.Version(oldId, minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+            ]
+        };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, instances: instances, launchOptions: launchOptions);
+        await viewModel.OnNavigatedToAsync();
+        Assert.Equal(oldId, viewModel.SelectedRenameVersion?.Id);
+        Assert.True(viewModel.RenameVersionCommand.CanExecute(null));
+        viewModel.RenameVersionName = "  1.21.8-fabric-custom  ";
+        instances.RenameHandler = (g, oldVersion, newVersion) =>
+        {
+            launcher.Versions =
+            [
+                TestData.Version("broken", broken: true),
+                TestData.Version(newVersion, minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+            ];
+            return Task.FromResult(InstanceRenameResult.Success(oldVersion, newVersion, Path.Combine(g, "versions", newVersion)));
+        };
+
+        await viewModel.RenameVersionCommand.ExecuteAsync(null);
+
+        var request = Assert.Single(instances.RenameRequests);
+        Assert.Equal(game, request.GameDirectory);
+        Assert.Equal(oldId, request.VersionId);
+        Assert.Equal(newId, request.NewVersionId);
+        Assert.True(viewModel.HasRenameMessage);
+        Assert.False(viewModel.RenameMessageIsError);
+        Assert.Equal(
+            $"已把版本 {oldId} 重命名为 {newId}（versions/{newId}），已刷新版本列表。该版本的专属启动设置已一并迁移。",
+            viewModel.RenameMessage);
+        Assert.Equal(2, viewModel.Versions.Count);
+        Assert.Equal(newId, viewModel.SelectedRenameVersion?.Id);
+        Assert.Equal(string.Empty, viewModel.RenameVersionName);
+        Assert.False(viewModel.IsRenamingVersion);
+        Assert.Equal("重命名版本", viewModel.RenameVersionButtonText);
+        Assert.True(viewModel.RenameVersionCommand.CanExecute(null));
+        Assert.True(launchOptions.Overrides.ContainsKey(newId));
+        Assert.False(launchOptions.Overrides.ContainsKey(oldId));
+        Assert.Equal(1536, launchOptions.Overrides[newId].MinMemoryMb);
+        Assert.Equal(2560, launchOptions.Overrides[newId].MaxMemoryMb);
+        Assert.Equal(GameGcMode.Parallel, launchOptions.Overrides[newId].GcMode);
+        Assert.Equal(1, launchOptions.SaveCount);
+        Assert.Equal(1, launchOptions.DeleteCount);
+        Assert.Contains(oldId, launchOptions.DeletedVersionIds);
+    }
+
+    [Fact]
+    public async Task RenameVersionCommand_WithoutOverride_DoesNotTouchLaunchOptions()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var instances = new FakeGameInstanceService();
+        var launchOptions = new FakeVersionLaunchOptionsService();
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, instances: instances, launchOptions: launchOptions);
+        await viewModel.OnNavigatedToAsync();
+        viewModel.RenameVersionName = "1.20.1-custom";
+        instances.RenameHandler = (g, oldVersion, newVersion) =>
+        {
+            launcher.Versions = [TestData.Version(newVersion)];
+            return Task.FromResult(InstanceRenameResult.Success(oldVersion, newVersion, Path.Combine(g, "versions", newVersion)));
+        };
+
+        await viewModel.RenameVersionCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasRenameMessage);
+        Assert.False(viewModel.RenameMessageIsError);
+        Assert.Equal("已把版本 1.20.1 重命名为 1.20.1-custom（versions/1.20.1-custom），已刷新版本列表。", viewModel.RenameMessage);
+        Assert.Equal(0, launchOptions.SaveCount);
+        Assert.Equal(0, launchOptions.DeleteCount);
+        Assert.Empty(launchOptions.Overrides);
+    }
+
+    [Fact]
+    public async Task RenameVersionCommand_WithBlankNameOrInvalidGameDirectory_ShowsErrorWithoutCallingService()
+    {
+        using var temp = new TempDirectory();
+        var instances = new FakeGameInstanceService();
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: Path.Combine(temp.Path, "game"), instances: instances);
+        await viewModel.OnNavigatedToAsync();
+
+        viewModel.RenameVersionName = "   ";
+        await viewModel.RenameVersionCommand.ExecuteAsync(null);
+        Assert.True(viewModel.HasRenameMessage);
+        Assert.True(viewModel.RenameMessageIsError);
+        Assert.Equal("请填写新的版本名。", viewModel.RenameMessage);
+
+        viewModel.RenameVersionName = "custom";
+        viewModel.GameDirectory = "relative/game";
+        await viewModel.RenameVersionCommand.ExecuteAsync(null);
+        Assert.True(viewModel.RenameMessageIsError);
+        Assert.Equal("游戏目录尚未设置为有效的绝对路径，无法重命名版本。", viewModel.RenameMessage);
+        Assert.Empty(instances.RenameRequests);
+        Assert.False(viewModel.IsRenamingVersion);
+    }
+
+    [Fact]
+    public async Task RenameVersionCommand_WhenServiceFails_ShowsErrorAndAllowsRetry()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var instances = new FakeGameInstanceService
+        {
+            RenameHandler = (_, _, _) => Task.FromResult(
+                InstanceRenameResult.Failure("目标版本“taken”已存在，请更换版本名或先移除该版本。"))
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, instances: instances);
+        await viewModel.OnNavigatedToAsync();
+        viewModel.RenameVersionName = "taken";
+
+        await viewModel.RenameVersionCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasRenameMessage);
+        Assert.True(viewModel.RenameMessageIsError);
+        Assert.Equal("目标版本“taken”已存在，请更换版本名或先移除该版本。", viewModel.RenameMessage);
+        Assert.Equal("1.20.1", viewModel.SelectedRenameVersion?.Id);
+        Assert.Equal("taken", viewModel.RenameVersionName);
+        Assert.False(viewModel.IsRenamingVersion);
+        Assert.True(viewModel.RenameVersionCommand.CanExecute(null));
+
+        instances.RenameHandler = (g, oldVersion, newVersion) =>
+        {
+            launcher.Versions = [TestData.Version(newVersion)];
+            return Task.FromResult(InstanceRenameResult.Success(oldVersion, newVersion, Path.Combine(g, "versions", newVersion)));
+        };
+        await viewModel.RenameVersionCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, instances.RenameRequests.Count);
+        Assert.False(viewModel.RenameMessageIsError);
+        Assert.Equal("taken", viewModel.SelectedRenameVersion?.Id);
+    }
+
+    [Fact]
+    public async Task RenameVersionCommand_WhenServiceThrows_ShowsError()
+    {
+        using var temp = new TempDirectory();
+        var instances = new FakeGameInstanceService
+        {
+            RenameHandler = (_, _, _) => throw new IOException("文件被占用")
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, instances: instances, gameDirectory: Path.Combine(temp.Path, "game"));
+        await viewModel.OnNavigatedToAsync();
+        viewModel.RenameVersionName = "custom";
+
+        await viewModel.RenameVersionCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasRenameMessage);
+        Assert.True(viewModel.RenameMessageIsError);
+        Assert.Contains("重命名版本失败", viewModel.RenameMessage, StringComparison.Ordinal);
+        Assert.Contains("文件被占用", viewModel.RenameMessage, StringComparison.Ordinal);
+        Assert.False(viewModel.IsRenamingVersion);
+        Assert.True(viewModel.RenameVersionCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task RenameVersionCommand_WhenLaunchOptionsMigrationFails_StillSucceedsWithWarning()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var oldId = "1.20.1";
+        var newId = "1.20.1-custom";
+        var instances = new FakeGameInstanceService();
+        var launchOptions = new FakeVersionLaunchOptionsService { SaveException = new IOException("配置目录不可写") };
+        launchOptions.Overrides[oldId] = new VersionLaunchOptions { MinMemoryMb = 1536, MaxMemoryMb = 2048 };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version(oldId)] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, instances: instances, launchOptions: launchOptions);
+        await viewModel.OnNavigatedToAsync();
+        viewModel.RenameVersionName = newId;
+        instances.RenameHandler = (g, oldVersion, newVersion) =>
+        {
+            launcher.Versions = [TestData.Version(newVersion)];
+            return Task.FromResult(InstanceRenameResult.Success(oldVersion, newVersion, Path.Combine(g, "versions", newVersion)));
+        };
+
+        await viewModel.RenameVersionCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasRenameMessage);
+        Assert.False(viewModel.RenameMessageIsError);
+        Assert.Equal(
+            $"已把版本 {oldId} 重命名为 {newId}（versions/{newId}），已刷新版本列表。该版本的专属启动设置未迁移，请在首页「启动设置」重新保存。",
+            viewModel.RenameMessage);
+        Assert.Equal(newId, viewModel.SelectedRenameVersion?.Id);
+        Assert.True(launchOptions.Overrides.ContainsKey(oldId));
+        Assert.Equal(0, launchOptions.DeleteCount);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_SelectsFirstLaunchableRenameVersionAndDisablesRenameWhenNone()
+    {
+        using var temp = new TempDirectory();
+        var launcher = new FakeGameLauncher();
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: Path.Combine(temp.Path, "game"));
+        await viewModel.OnNavigatedToAsync();
+        Assert.Null(viewModel.SelectedRenameVersion);
+        Assert.False(viewModel.RenameVersionCommand.CanExecute(null));
+
+        launcher.Versions = [TestData.Version("broken", broken: true)];
+        await viewModel.OnNavigatedToAsync();
+        Assert.Equal("broken", viewModel.SelectedRenameVersion?.Id);
+        Assert.False(viewModel.RenameVersionCommand.CanExecute(null));
+
+        launcher.Versions =
+        [
+            TestData.Version("broken", broken: true),
+            TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+        ];
+        await viewModel.OnNavigatedToAsync();
+        Assert.Equal("1.21.8-fabric-0.20.1", viewModel.SelectedRenameVersion?.Id);
+        Assert.True(viewModel.RenameVersionCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task RenameVersionCommand_WhileRenaming_DisablesBackupAndExportAndIgnoresRestore()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backups = new FakeInstanceBackupService
+        {
+            Backups = [BackupInfo(Path.Combine(game, "backups", "existing.zip"))]
+        };
+        var exports = new FakeModpackExportService();
+        var instances = new FakeGameInstanceService();
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game, exports, instances);
+        await viewModel.OnNavigatedToAsync();
+        var entry = Assert.Single(viewModel.Backups);
+        viewModel.RenameVersionName = "custom";
+        viewModel.ExportPackName = "Pack";
+        viewModel.ExportPackPath = Path.Combine(temp.Path, "packs", "Pack.mrpack");
+        var gate = new TaskCompletionSource<InstanceRenameResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        instances.RenameHandler = (_, _, _) => gate.Task;
+
+        var renameTask = viewModel.RenameVersionCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => viewModel.IsRenamingVersion, "进入重命名状态");
+
+        Assert.Equal("正在重命名…", viewModel.RenameVersionButtonText);
+        Assert.False(viewModel.RenameVersionCommand.CanExecute(null));
+        Assert.False(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        Assert.False(viewModel.ExportModpackCommand.CanExecute(null));
+        await entry.RestoreCommand.ExecuteAsync(null);
+        Assert.Empty(backups.RestoreRequests);
+        await viewModel.BackupSelectedVersionCommand.ExecuteAsync(null);
+        Assert.Empty(backups.BackupRequests);
+        await viewModel.ExportModpackCommand.ExecuteAsync(null);
+        Assert.Empty(exports.ExportRequests);
+
+        gate.SetResult(InstanceRenameResult.Success("1.20.1", "custom", Path.Combine(game, "versions", "custom")));
+        await renameTask;
+
+        Assert.False(viewModel.IsRenamingVersion);
+        Assert.Equal("重命名版本", viewModel.RenameVersionButtonText);
+        Assert.True(viewModel.RenameVersionCommand.CanExecute(null));
+        Assert.True(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        Assert.True(viewModel.ExportModpackCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task RenameVersionCommand_WhileBackingUpRestoringOrExporting_IsDisabledAndIgnored()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backups = new FakeInstanceBackupService
+        {
+            Backups = [BackupInfo(Path.Combine(game, "backups", "existing.zip"))]
+        };
+        var exports = new FakeModpackExportService();
+        var instances = new FakeGameInstanceService();
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game, exports, instances);
+        await viewModel.OnNavigatedToAsync();
+        viewModel.RenameVersionName = "custom";
+
+        var backupGate = new TaskCompletionSource<InstanceBackupResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backups.BackupHandler = _ => backupGate.Task;
+        var backupTask = viewModel.BackupSelectedVersionCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => viewModel.IsBackingUp, "进入备份状态");
+
+        Assert.False(viewModel.RenameVersionCommand.CanExecute(null));
+        await viewModel.RenameVersionCommand.ExecuteAsync(null);
+        Assert.Empty(instances.RenameRequests);
+        backupGate.SetResult(InstanceBackupResult.Success(Path.Combine(game, "backups", "new.zip"), 1, 10, 5));
+        await backupTask;
+        Assert.True(viewModel.RenameVersionCommand.CanExecute(null));
+
+        viewModel.ExportPackName = "Pack";
+        viewModel.ExportPackPath = Path.Combine(temp.Path, "packs", "Pack.mrpack");
+        var exportGate = new TaskCompletionSource<ModpackExportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        exports.ExportHandler = _ => exportGate.Task;
+        var exportTask = viewModel.ExportModpackCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => viewModel.IsExportingModpack, "进入导出状态");
+
+        Assert.False(viewModel.RenameVersionCommand.CanExecute(null));
+        await viewModel.RenameVersionCommand.ExecuteAsync(null);
+        Assert.Empty(instances.RenameRequests);
+        exportGate.SetResult(ModpackExportResult.Success(
+            Path.Combine(temp.Path, "packs", "Pack.mrpack"), 0, 0, 0, 128, "Pack", "1.0.0", "1.21.8", GameLoaderKind.Fabric, "0.20.1"));
+        await exportTask;
+        Assert.True(viewModel.RenameVersionCommand.CanExecute(null));
+
+        var entry = Assert.Single(viewModel.Backups);
+        var restoreGate = new TaskCompletionSource<InstanceRestoreResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backups.RestoreHandler = _ => restoreGate.Task;
+        var restoreTask = entry.RestoreCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => viewModel.IsRestoring, "进入恢复状态");
+
+        Assert.False(viewModel.RenameVersionCommand.CanExecute(null));
+        await viewModel.RenameVersionCommand.ExecuteAsync(null);
+        Assert.Empty(instances.RenameRequests);
+        restoreGate.SetResult(InstanceRestoreResult.Success("1.20.1-restored", 1, 1));
+        await restoreTask;
+        Assert.True(viewModel.RenameVersionCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task RefreshCommand_ClearsRenameMessageAndResetsSelection()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var instances = new FakeGameInstanceService();
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, instances: instances);
+        await viewModel.OnNavigatedToAsync();
+        viewModel.RenameVersionName = "1.20.1-custom";
+        instances.RenameHandler = (g, oldVersion, newVersion) =>
+        {
+            launcher.Versions = [TestData.Version("1.21.8"), TestData.Version(newVersion)];
+            return Task.FromResult(InstanceRenameResult.Success(oldVersion, newVersion, Path.Combine(g, "versions", newVersion)));
+        };
+        await viewModel.RenameVersionCommand.ExecuteAsync(null);
+        Assert.True(viewModel.HasRenameMessage);
+        Assert.Equal("1.20.1-custom", viewModel.SelectedRenameVersion?.Id);
+
+        await viewModel.RefreshCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.HasRenameMessage);
+        Assert.Equal(string.Empty, viewModel.RenameMessage);
+        Assert.Equal("1.21.8", viewModel.SelectedRenameVersion?.Id);
+        Assert.True(viewModel.RenameVersionCommand.CanExecute(null));
     }
 
 }

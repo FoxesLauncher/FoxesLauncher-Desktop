@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace FoxesLauncher.Backend.Tests;
@@ -319,4 +320,277 @@ public sealed class GameInstanceServiceTests
         Assert.False(GameInstanceService.TryGetModBaseName("../x.jar", out _));
         Assert.False(GameInstanceService.TryGetModBaseName("x.zip", out _));
     }
+    [Fact]
+    public async Task RenameVersionAsync_RenamesDirectoryRewritesJsonAndKeepsInstanceFiles()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, ".minecraft");
+        var versions = Path.Combine(game, "versions");
+        var oldDir = Path.Combine(versions, "1.20.1");
+        Directory.CreateDirectory(Path.Combine(oldDir, "mods"));
+        Directory.CreateDirectory(Path.Combine(oldDir, "config", "nested"));
+        Directory.CreateDirectory(Path.Combine(oldDir, "saves", "世界"));
+        await File.WriteAllTextAsync(Path.Combine(oldDir, "1.20.1.json"), """
+{
+  "id": "1.20.1",
+  "mainClass": "net.minecraft.client.main.Main",
+  "libraries": [ { "name": "com.example:lib:1.0" } ]
+}
+""");
+        await File.WriteAllTextAsync(Path.Combine(oldDir, "mods", "alpha.jar"), "mod-bytes");
+        await File.WriteAllTextAsync(Path.Combine(oldDir, "config", "nested", "a.toml"), "cfg");
+        await File.WriteAllTextAsync(Path.Combine(oldDir, "saves", "世界", "level.dat"), "level");
+        var otherDir = Path.Combine(versions, "1.21.8");
+        Directory.CreateDirectory(otherDir);
+        await File.WriteAllTextAsync(Path.Combine(otherDir, "1.21.8.json"), "{\"id\":\"1.21.8\"}");
+        Directory.CreateDirectory(Path.Combine(game, "libraries"));
+        await File.WriteAllTextAsync(Path.Combine(game, "libraries", "keep.lib"), "lib");
+        Directory.CreateDirectory(Path.Combine(game, "assets"));
+        await File.WriteAllTextAsync(Path.Combine(game, "assets", "keep.asset"), "asset");
+        var profiles = Path.Combine(game, "launcher_profiles.json");
+        await File.WriteAllTextAsync(profiles, "keep-profiles");
+        var service = Create();
+
+        var result = await service.RenameVersionAsync(game, "1.20.1", "  1.20.1-custom  ");
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal("1.20.1", result.OldVersionId);
+        Assert.Equal("1.20.1-custom", result.NewVersionId);
+        var newDir = Path.Combine(versions, "1.20.1-custom");
+        Assert.Equal(newDir, result.VersionDirectory);
+        Assert.False(Directory.Exists(oldDir));
+        Assert.True(Directory.Exists(newDir));
+        Assert.False(File.Exists(Path.Combine(newDir, "1.20.1.json")));
+        var newJsonPath = Path.Combine(newDir, "1.20.1-custom.json");
+        Assert.True(File.Exists(newJsonPath));
+        using (var document = JsonDocument.Parse(await File.ReadAllTextAsync(newJsonPath)))
+        {
+            Assert.Equal("1.20.1-custom", document.RootElement.GetProperty("id").GetString());
+            Assert.Equal("net.minecraft.client.main.Main", document.RootElement.GetProperty("mainClass").GetString());
+            Assert.Equal("com.example:lib:1.0", document.RootElement.GetProperty("libraries")[0].GetProperty("name").GetString());
+        }
+        Assert.Equal("mod-bytes", await File.ReadAllTextAsync(Path.Combine(newDir, "mods", "alpha.jar")));
+        Assert.Equal("cfg", await File.ReadAllTextAsync(Path.Combine(newDir, "config", "nested", "a.toml")));
+        Assert.Equal("level", await File.ReadAllTextAsync(Path.Combine(newDir, "saves", "世界", "level.dat")));
+        Assert.Equal("keep-profiles", await File.ReadAllTextAsync(profiles));
+        Assert.Equal("lib", await File.ReadAllTextAsync(Path.Combine(game, "libraries", "keep.lib")));
+        Assert.Equal("asset", await File.ReadAllTextAsync(Path.Combine(game, "assets", "keep.asset")));
+        Assert.Equal("{\"id\":\"1.21.8\"}", await File.ReadAllTextAsync(Path.Combine(otherDir, "1.21.8.json")));
+    }
+
+    [Fact]
+    public async Task RenameVersionAsync_ChildInstance_KeepsInheritsFromAndRewritesOnlyId()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, ".minecraft");
+        var versions = Path.Combine(game, "versions");
+        var parentDir = Path.Combine(versions, "1.21.8");
+        Directory.CreateDirectory(parentDir);
+        await File.WriteAllTextAsync(Path.Combine(parentDir, "1.21.8.json"), "{\"id\":\"1.21.8\"}");
+        var childDir = Path.Combine(versions, "1.21.8-fabric-0.20.1");
+        Directory.CreateDirectory(childDir);
+        await File.WriteAllTextAsync(
+            Path.Combine(childDir, "1.21.8-fabric-0.20.1.json"),
+            "{\"id\":\"1.21.8-fabric-0.20.1\",\"inheritsFrom\":\"1.21.8\",\"mainClass\":\"net.fabricmc.loader.impl.launch.knot.KnotClient\"}");
+        var service = Create();
+
+        var result = await service.RenameVersionAsync(game, "1.21.8-fabric-0.20.1", "fabric-custom");
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        var newDir = Path.Combine(versions, "fabric-custom");
+        Assert.True(Directory.Exists(newDir));
+        using var document = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(newDir, "fabric-custom.json")));
+        Assert.Equal("fabric-custom", document.RootElement.GetProperty("id").GetString());
+        Assert.Equal("1.21.8", document.RootElement.GetProperty("inheritsFrom").GetString());
+        Assert.Equal(
+            "net.fabricmc.loader.impl.launch.knot.KnotClient",
+            document.RootElement.GetProperty("mainClass").GetString());
+        Assert.True(File.Exists(Path.Combine(parentDir, "1.21.8.json")));
+    }
+
+    [Fact]
+    public async Task RenameVersionAsync_WhenAnotherVersionInheritsFromIt_FailsAndKeepsEverything()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, ".minecraft");
+        var versions = Path.Combine(game, "versions");
+        var parentDir = Path.Combine(versions, "1.21.8");
+        Directory.CreateDirectory(parentDir);
+        var parentJson = Path.Combine(parentDir, "1.21.8.json");
+        await File.WriteAllTextAsync(parentJson, "{\"id\":\"1.21.8\",\"mainClass\":\"net.minecraft.client.main.Main\"}");
+        foreach (var child in new[] { "1.21.8-fabric-0.20.1", "1.21.8-quilt-0.30.2" })
+        {
+            var childDir = Path.Combine(versions, child);
+            Directory.CreateDirectory(childDir);
+            await File.WriteAllTextAsync(
+                Path.Combine(childDir, child + ".json"),
+                $"{{\"id\":\"{child}\",\"inheritsFrom\":\"1.21.8\"}}");
+        }
+        var service = Create();
+
+        var result = await service.RenameVersionAsync(game, "1.21.8", "1.21.8-custom");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("继承", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("1.21.8-fabric-0.20.1", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("1.21.8-quilt-0.30.2", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(File.Exists(parentJson));
+        Assert.Equal("{\"id\":\"1.21.8\",\"mainClass\":\"net.minecraft.client.main.Main\"}", await File.ReadAllTextAsync(parentJson));
+        Assert.False(Directory.Exists(Path.Combine(versions, "1.21.8-custom")));
+        Assert.True(Directory.Exists(Path.Combine(versions, "1.21.8-fabric-0.20.1")));
+        Assert.True(Directory.Exists(Path.Combine(versions, "1.21.8-quilt-0.30.2")));
+    }
+
+    [Fact]
+    public async Task RenameVersionAsync_WhenTargetExists_FailsAndKeepsBothVersions()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, ".minecraft");
+        var versions = Path.Combine(game, "versions");
+        var sourceDir = Path.Combine(versions, "1.20.1");
+        Directory.CreateDirectory(sourceDir);
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "1.20.1.json"), "{\"id\":\"1.20.1\"}");
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "keep.txt"), "source");
+        var targetDir = Path.Combine(versions, "taken");
+        Directory.CreateDirectory(targetDir);
+        await File.WriteAllTextAsync(Path.Combine(targetDir, "taken.json"), "{\"id\":\"taken\"}");
+        await File.WriteAllTextAsync(Path.Combine(targetDir, "keep.txt"), "target");
+        var service = Create();
+
+        var result = await service.RenameVersionAsync(game, "1.20.1", "taken");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("已存在", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(sourceDir, "1.20.1.json")));
+        Assert.Equal("source", await File.ReadAllTextAsync(Path.Combine(sourceDir, "keep.txt")));
+        Assert.Equal("target", await File.ReadAllTextAsync(Path.Combine(targetDir, "keep.txt")));
+        Assert.Equal("{\"id\":\"taken\"}", await File.ReadAllTextAsync(Path.Combine(targetDir, "taken.json")));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("..")]
+    [InlineData("../escape")]
+    [InlineData("a/b")]
+    [InlineData("a\\b")]
+    [InlineData("CON")]
+    [InlineData("nul")]
+    [InlineData("COM1")]
+    [InlineData("new.")]
+    [InlineData("a:b")]
+    [InlineData("a*b")]
+    public async Task RenameVersionAsync_WithInvalidOrReservedNewId_FailsAndRenamesNothing(string newVersionId)
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, ".minecraft");
+        var sourceDir = Path.Combine(game, "versions", "1.20.1");
+        Directory.CreateDirectory(sourceDir);
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "1.20.1.json"), "{\"id\":\"1.20.1\"}");
+        var service = Create();
+
+        var result = await service.RenameVersionAsync(game, "1.20.1", newVersionId);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("新版本名无效", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(sourceDir, "1.20.1.json")));
+        Assert.Single(Directory.GetDirectories(Path.Combine(game, "versions")));
+    }
+
+    [Theory]
+    [InlineData("1.20.1")]
+    [InlineData("1.20.1 ")]
+    public async Task RenameVersionAsync_WithSameName_Fails(string newVersionId)
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, ".minecraft");
+        var sourceDir = Path.Combine(game, "versions", "1.20.1");
+        Directory.CreateDirectory(sourceDir);
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "1.20.1.json"), "{\"id\":\"1.20.1\"}");
+        var service = Create();
+
+        var result = await service.RenameVersionAsync(game, "1.20.1", newVersionId);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("相同", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(sourceDir, "1.20.1.json")));
+    }
+
+    [Fact]
+    public async Task RenameVersionAsync_CaseOnlyRename_FailsAsSameName()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, ".minecraft");
+        var sourceDir = Path.Combine(game, "versions", "Test");
+        Directory.CreateDirectory(sourceDir);
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "Test.json"), "{\"id\":\"Test\"}");
+        var service = Create();
+
+        var result = await service.RenameVersionAsync(game, "Test", "test");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("相同", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(Directory.Exists(sourceDir));
+    }
+
+    [Fact]
+    public async Task RenameVersionAsync_WhenSourceMissingOrInvalid_Fails()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, ".minecraft");
+        Directory.CreateDirectory(Path.Combine(game, "versions"));
+        var service = Create();
+
+        var missing = await service.RenameVersionAsync(game, "9.9.9", "custom");
+        Assert.False(missing.Succeeded);
+        Assert.Contains("未找到版本目录", missing.ErrorMessage, StringComparison.Ordinal);
+
+        var relative = await service.RenameVersionAsync("relative/game", "1.20.1", "custom");
+        Assert.False(relative.Succeeded);
+
+        var unsafeOld = await service.RenameVersionAsync(game, "../outside", "custom");
+        Assert.False(unsafeOld.Succeeded);
+        Assert.Contains("无效", unsafeOld.ErrorMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RenameVersionAsync_WhenVersionJsonMissing_FailsAndRenamesNothing()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, ".minecraft");
+        var sourceDir = Path.Combine(game, "versions", "1.20.1");
+        Directory.CreateDirectory(Path.Combine(sourceDir, "mods"));
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "mods", "a.jar"), "a");
+        var service = Create();
+
+        var result = await service.RenameVersionAsync(game, "1.20.1", "custom");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("未找到版本 JSON", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(Directory.Exists(sourceDir));
+        Assert.False(Directory.Exists(Path.Combine(game, "versions", "custom")));
+    }
+
+    [Theory]
+    [InlineData("not-json")]
+    [InlineData("[]")]
+    [InlineData("null")]
+    public async Task RenameVersionAsync_WhenVersionJsonCorruptOrNotObject_FailsAndRenamesNothing(string json)
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, ".minecraft");
+        var sourceDir = Path.Combine(game, "versions", "1.20.1");
+        Directory.CreateDirectory(sourceDir);
+        await File.WriteAllTextAsync(Path.Combine(sourceDir, "1.20.1.json"), json);
+        var service = Create();
+
+        var result = await service.RenameVersionAsync(game, "1.20.1", "custom");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("版本 JSON", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(Directory.Exists(sourceDir));
+        Assert.Equal(json, await File.ReadAllTextAsync(Path.Combine(sourceDir, "1.20.1.json")));
+        Assert.False(Directory.Exists(Path.Combine(game, "versions", "custom")));
+    }
+
 }

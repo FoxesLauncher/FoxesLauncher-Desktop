@@ -11,7 +11,7 @@ namespace FoxesLauncher.Desktop.ViewModels;
 
 /// <summary>
 /// “游戏版本”页：扫描当前游戏目录中由 ProjBobcat 能识别到的版本，并展示加载器、Java 要求与损坏原因；
-/// 同时提供实例 zip 备份与从备份恢复（恢复只新建版本目录，不覆盖已有版本）。
+/// 同时提供实例 zip 备份与从备份恢复（恢复只新建版本目录，不覆盖已有版本）、导出 Modrinth 整合包与重命名版本。
 /// </summary>
 public sealed partial class VersionsPageViewModel : PageViewModelBase
 {
@@ -20,6 +20,8 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     private readonly INavigationService _navigation;
     private readonly IInstanceBackupService _backupService;
     private readonly IModpackExportService _modpackExportService;
+    private readonly IGameInstanceService _instanceService;
+    private readonly IVersionLaunchOptionsService _versionLaunchOptionsService;
     private readonly ILogger<VersionsPageViewModel> _logger;
 
     public VersionsPageViewModel(
@@ -28,6 +30,8 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         INavigationService navigation,
         IInstanceBackupService backupService,
         IModpackExportService modpackExportService,
+        IGameInstanceService instanceService,
+        IVersionLaunchOptionsService versionLaunchOptionsService,
         ILogger<VersionsPageViewModel> logger)
         : base(PageKeys.Versions)
     {
@@ -36,6 +40,8 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         _navigation = navigation;
         _backupService = backupService;
         _modpackExportService = modpackExportService;
+        _instanceService = instanceService;
+        _versionLaunchOptionsService = versionLaunchOptionsService;
         _logger = logger;
     }
 
@@ -46,11 +52,13 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
     public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
     public partial bool HasVersions { get; set; }
 
     [ObservableProperty]
@@ -80,12 +88,14 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
     [NotifyPropertyChangedFor(nameof(BackupButtonText))]
     public partial bool IsBackingUp { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
     public partial bool IsRestoring { get; set; }
 
     [ObservableProperty]
@@ -119,6 +129,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
     [NotifyPropertyChangedFor(nameof(ExportModpackButtonText))]
     public partial bool IsExportingModpack { get; set; }
 
@@ -132,6 +143,33 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     public partial bool ExportMessageIsError { get; set; }
 
     public string ExportModpackButtonText => IsExportingModpack ? "正在导出…" : "导出整合包";
+
+    // ── 重命名版本 ──
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
+    public partial VersionOptionViewModel? SelectedRenameVersion { get; set; }
+
+    [ObservableProperty]
+    public partial string RenameVersionName { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
+    [NotifyPropertyChangedFor(nameof(RenameVersionButtonText))]
+    public partial bool IsRenamingVersion { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasRenameMessage { get; set; }
+
+    [ObservableProperty]
+    public partial string RenameMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool RenameMessageIsError { get; set; }
+
+    public string RenameVersionButtonText => IsRenamingVersion ? "正在重命名…" : "重命名版本";
 
     public override Task OnNavigatedToAsync() => LoadAsync();
 
@@ -158,6 +196,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         !IsBackingUp &&
         !IsRestoring &&
         !IsExportingModpack &&
+        !IsRenamingVersion &&
         HasVersions &&
         SelectedBackupVersion is { IsBroken: false } selected &&
         InstallRequestValidator.IsSafeVersionId(selected.Id);
@@ -166,7 +205,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     private async Task BackupSelectedVersionAsync()
     {
         var selected = SelectedBackupVersion;
-        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack)
+        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion)
             return;
 
         var gameDirectory = GameDirectory;
@@ -216,6 +255,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         !IsBackingUp &&
         !IsRestoring &&
         !IsExportingModpack &&
+        !IsRenamingVersion &&
         HasVersions &&
         SelectedExportVersion is { IsBroken: false } selected &&
         InstallRequestValidator.IsSafeVersionId(selected.Id);
@@ -224,7 +264,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     private async Task ExportModpackAsync()
     {
         var selected = SelectedExportVersion;
-        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack)
+        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion)
             return;
 
         var gameDirectory = GameDirectory;
@@ -285,9 +325,112 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         }
     }
 
+    private bool CanRenameVersion() =>
+        !IsLoading &&
+        !IsBackingUp &&
+        !IsRestoring &&
+        !IsExportingModpack &&
+        !IsRenamingVersion &&
+        HasVersions &&
+        SelectedRenameVersion is { IsBroken: false } selected &&
+        InstallRequestValidator.IsSafeVersionId(selected.Id);
+
+    [RelayCommand(CanExecute = nameof(CanRenameVersion))]
+    private async Task RenameVersionAsync()
+    {
+        var selected = SelectedRenameVersion;
+        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion)
+            return;
+
+        var gameDirectory = GameDirectory;
+        if (!IsValidGameDirectory(gameDirectory))
+        {
+            SetRenameMessage("游戏目录尚未设置为有效的绝对路径，无法重命名版本。", isError: true);
+            return;
+        }
+
+        var newName = (RenameVersionName ?? string.Empty).Trim();
+        if (newName.Length == 0)
+        {
+            SetRenameMessage("请填写新的版本名。", isError: true);
+            return;
+        }
+
+        IsRenamingVersion = true;
+        ClearRenameMessage();
+        try
+        {
+            var result = await _instanceService.RenameVersionAsync(gameDirectory, selected.Id, newName);
+            if (!result.Succeeded)
+            {
+                var message = result.ErrorMessage ?? "重命名版本失败。";
+                SetRenameMessage(message, isError: true);
+                _logger.LogWarning("重命名版本失败：{VersionId}：{Message}", selected.Id, message);
+                return;
+            }
+
+            var targetId = result.NewVersionId ?? newName;
+            var migrationNote = await MigrateLaunchOptionsAsync(selected.Id, targetId);
+
+            await LoadAsync();
+            SelectedRenameVersion = Versions.FirstOrDefault(version => version.Id == targetId) ?? SelectedRenameVersion;
+            RenameVersionName = string.Empty;
+            SetRenameMessage(
+                $"已把版本 {selected.Id} 重命名为 {targetId}（versions/{targetId}），已刷新版本列表。" + migrationNote,
+                isError: false);
+            _logger.LogInformation("已重命名版本：{OldVersionId} → {NewVersionId}", selected.Id, targetId);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(exception, "重命名版本时出现未处理的异常：{VersionId}", selected.Id);
+            SetRenameMessage("重命名版本失败：" + safeError, isError: true);
+        }
+        finally
+        {
+            IsRenamingVersion = false;
+        }
+    }
+
+    /// <summary>把旧版本 ID 的按版本启动设置迁移到新版本 ID；失败只记日志并在成功消息里提示，不阻断重命名。</summary>
+    private async Task<string> MigrateLaunchOptionsAsync(string oldVersionId, string newVersionId)
+    {
+        try
+        {
+            var overrides = await _versionLaunchOptionsService.LoadAsync();
+            if (!overrides.TryGetValue(oldVersionId, out var stored))
+                return string.Empty;
+
+            await _versionLaunchOptionsService.SaveAsync(newVersionId, stored);
+            try
+            {
+                await _versionLaunchOptionsService.DeleteAsync(oldVersionId);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(
+                    "迁移版本 {OldVersionId} 的启动设置后清理旧条目失败：{ExceptionType}: {ExceptionMessage}",
+                    oldVersionId,
+                    exception.GetType().Name,
+                    SensitiveDataRedactor.RedactAndTruncate(exception.Message));
+            }
+
+            return "该版本的专属启动设置已一并迁移。";
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(
+                "迁移版本 {OldVersionId} 的启动设置失败：{ExceptionType}: {ExceptionMessage}",
+                oldVersionId,
+                exception.GetType().Name,
+                SensitiveDataRedactor.RedactAndTruncate(exception.Message));
+            return "该版本的专属启动设置未迁移，请在首页「启动设置」重新保存。";
+        }
+    }
+
     private async Task RestoreBackupAsync(BackupEntryViewModel item)
     {
-        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || item.IsRestoring)
+        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || item.IsRestoring)
             return;
 
         var gameDirectory = GameDirectory;
@@ -350,7 +493,9 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         CountLabel = string.Empty;
         SelectedBackupVersion = null;
         SelectedExportVersion = null;
+        SelectedRenameVersion = null;
         ClearExportMessage();
+        ClearRenameMessage();
         Backups.Clear();
         HasBackups = false;
 
@@ -381,6 +526,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
             CountLabel = mapped.Count == 0 ? "暂无版本" : $"共 {mapped.Count} 个版本";
             SelectedBackupVersion = mapped.FirstOrDefault(version => !version.IsBroken) ?? mapped.FirstOrDefault();
             SelectedExportVersion = mapped.FirstOrDefault(version => !version.IsBroken) ?? mapped.FirstOrDefault();
+            SelectedRenameVersion = mapped.FirstOrDefault(version => !version.IsBroken) ?? mapped.FirstOrDefault();
             await LoadBackupsAsync(GameDirectory);
         }
         catch (Exception exception)
@@ -446,6 +592,20 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         ExportMessage = string.Empty;
         ExportMessageIsError = false;
         HasExportMessage = false;
+    }
+
+    private void SetRenameMessage(string message, bool isError)
+    {
+        RenameMessage = SensitiveDataRedactor.RedactAndTruncate(message, 400);
+        RenameMessageIsError = isError;
+        HasRenameMessage = true;
+    }
+
+    private void ClearRenameMessage()
+    {
+        RenameMessage = string.Empty;
+        RenameMessageIsError = false;
+        HasRenameMessage = false;
     }
 
     private static bool IsValidGameDirectory(string? gameDirectory) =>

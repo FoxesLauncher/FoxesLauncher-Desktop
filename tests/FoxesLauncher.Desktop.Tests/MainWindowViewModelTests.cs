@@ -47,7 +47,7 @@ public sealed class MainWindowViewModelTests
             new FakeVersionLaunchOptionsService(),
             navigation,
             NullLogger<HomePageViewModel>.Instance);
-        var versions = new VersionsPageViewModel(launcher, settings, navigation, new FakeInstanceBackupService(), new FakeModpackExportService(), NullLogger<VersionsPageViewModel>.Instance);
+        var versions = new VersionsPageViewModel(launcher, settings, navigation, new FakeInstanceBackupService(), new FakeModpackExportService(), new FakeGameInstanceService(), new FakeVersionLaunchOptionsService(), NullLogger<VersionsPageViewModel>.Instance);
         var loaderInstall = new FakeLoaderInstallService();
         var installPage = new InstallPageViewModel(install, loaderInstall, new FakeModpackImportService(), launcher, settings, navigation, NullLogger<InstallPageViewModel>.Instance);
         var settingsPage = new SettingsPageViewModel(settings, externalAccount, java, new FakeJavaInstallService(), paths, NullLogger<SettingsPageViewModel>.Instance);
