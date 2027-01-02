@@ -176,6 +176,71 @@
           </DataTemplate>
         </ItemsControl.ItemTemplate>
       </ItemsControl>
+
+      <!-- 备份与恢复 -->
+      <Border Classes="card" Padding="20" Margin="0,4,0,0">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="3">
+            <TextBlock Classes="section-title" Text="备份与恢复" />
+            <TextBlock Classes="helper" TextWrapping="Wrap" MaxWidth="940"
+                       Text="备份会把 versions/&lt;版本名&gt; 目录（含 mods、config、saves 等）打包为游戏目录下 backups/ 中的 .zip；恢复只会新建版本目录（版本 JSON 的 id 会改为新版本名，默认“&lt;原名&gt;-restored”），不会覆盖已有版本，也不会修改其它版本或 launcher_profiles.json。" />
+          </StackPanel>
+
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <ComboBox ItemsSource="{Binding Versions}" SelectedItem="{Binding SelectedBackupVersion, Mode=TwoWay}"
+                      HorizontalAlignment="Stretch" IsEnabled="{Binding HasVersions}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:VersionOptionViewModel">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="{Binding Name}" FontSize="12" />
+                    <TextBlock Text="{Binding MinecraftLabel}" FontSize="11"
+                               Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
+                    Command="{Binding BackupSelectedVersionCommand}" Padding="14,8"
+                    ToolTip.Tip="把所选版本的 versions/&lt;版本名&gt; 目录打包为 backups/ 下的 zip（不跟随链接；单文件上限 2 GB、总计 8 GB、最多 20000 个文件）">
+              <TextBlock Text="{Binding BackupButtonText}" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFFFFF" />
+            </Button>
+          </Grid>
+
+          <StackPanel Spacing="4">
+            <TextBlock Classes="helper" Text="恢复目标版本名（可留空，自动使用 &lt;备份内版本名&gt;-restored；目标已存在时不会覆盖）" />
+            <TextBox Text="{Binding RestoreTargetName, Mode=TwoWay}" MaxLength="128"
+                     PlaceholderText="例如 1.21.8-fabric-restored" />
+          </StackPanel>
+
+          <TextBlock Classes="status" Classes.error="{Binding BackupMessageIsError}"
+                     Text="{Binding BackupMessage}" IsVisible="{Binding HasBackupMessage}" />
+          <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding !HasBackups}"
+                     Text="backups/ 中还没有备份。选择一个版本并点「备份所选版本」后，备份会显示在这里。" />
+          <ItemsControl ItemsSource="{Binding Backups}" IsVisible="{Binding HasBackups}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:BackupEntryViewModel">
+                <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                        BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,6">
+                  <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <StackPanel Spacing="2" VerticalAlignment="Center">
+                      <TextBlock Text="{Binding FileName}" FontSize="12.5" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Text="{Binding DetailLabel}" FontSize="10.5"
+                                 Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
+                            Command="{Binding RestoreCommand}" Padding="10,5" VerticalAlignment="Center"
+                            ToolTip.Tip="把该备份恢复为新版本目录（版本 JSON 的 id 改为新版本名；不覆盖已有版本，不修改其它版本）">
+                      <TextBlock Text="{Binding RestoreButtonText}" FontSize="11.5" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource AccentTextBrush}" />
+                    </Button>
+                  </Grid>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

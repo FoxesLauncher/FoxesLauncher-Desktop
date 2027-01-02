@@ -23,6 +23,7 @@ public static class BackendServiceCollectionExtensions
         services.AddSingleton<NeoForgeLoaderInstallService>();
         services.AddSingleton<ILoaderInstallService, CompositeLoaderInstallService>();
         services.AddSingleton<IGameInstanceService, GameInstanceService>();
+        services.AddSingleton<IInstanceBackupService, InstanceBackupService>();
         services.AddSingleton<IModCatalogService, ModrinthService>();
         services.AddSingleton<IModpackImportService, ModrinthModpackImportService>();
         services.AddSingleton<ExternalAccountService>();

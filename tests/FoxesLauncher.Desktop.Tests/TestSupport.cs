@@ -326,6 +326,45 @@ internal sealed class FakeModpackImportService : IModpackImportService
     }
 }
 
+internal sealed class FakeInstanceBackupService : IInstanceBackupService
+{
+    public Func<InstanceBackupRequest, Task<InstanceBackupResult>>? BackupHandler { get; set; }
+
+    public List<InstanceBackupRequest> BackupRequests { get; } = [];
+
+    public Func<InstanceRestoreRequest, Task<InstanceRestoreResult>>? RestoreHandler { get; set; }
+
+    public List<InstanceRestoreRequest> RestoreRequests { get; } = [];
+
+    public Func<string, Task<IReadOnlyList<InstanceBackupInfo>>>? ListBackupsHandler { get; set; }
+
+    public List<string> ListBackupsRequests { get; } = [];
+
+    public IReadOnlyList<InstanceBackupInfo> Backups { get; set; } = [];
+
+    public Task<InstanceBackupResult> BackupAsync(InstanceBackupRequest request, CancellationToken cancellationToken = default)
+    {
+        BackupRequests.Add(request);
+        return BackupHandler is null
+            ? Task.FromResult(InstanceBackupResult.Failure("测试未配置 BackupHandler。"))
+            : BackupHandler(request);
+    }
+
+    public Task<InstanceRestoreResult> RestoreAsync(InstanceRestoreRequest request, CancellationToken cancellationToken = default)
+    {
+        RestoreRequests.Add(request);
+        return RestoreHandler is null
+            ? Task.FromResult(InstanceRestoreResult.Failure("测试未配置 RestoreHandler。"))
+            : RestoreHandler(request);
+    }
+
+    public Task<IReadOnlyList<InstanceBackupInfo>> ListBackupsAsync(string gameDirectory, CancellationToken cancellationToken = default)
+    {
+        ListBackupsRequests.Add(gameDirectory);
+        return ListBackupsHandler is null ? Task.FromResult(Backups) : ListBackupsHandler(gameDirectory);
+    }
+}
+
 internal sealed class FakeExternalAccountService : IExternalAccountService
 {
     public ExternalAccountSessionInfo? CurrentSession { get; set; }

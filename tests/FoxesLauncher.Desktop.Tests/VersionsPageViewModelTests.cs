@@ -27,6 +27,7 @@ public sealed class VersionsPageViewModelTests
             launcher,
             settings,
             new NavigationService(),
+            new FakeInstanceBackupService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         await viewModel.OnNavigatedToAsync();
@@ -60,6 +61,7 @@ public sealed class VersionsPageViewModelTests
             launcher,
             settings,
             new NavigationService(),
+            new FakeInstanceBackupService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         await viewModel.OnNavigatedToAsync();
@@ -81,6 +83,7 @@ public sealed class VersionsPageViewModelTests
             launcher,
             settings,
             new NavigationService(),
+            new FakeInstanceBackupService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         await viewModel.OnNavigatedToAsync();
@@ -101,6 +104,7 @@ public sealed class VersionsPageViewModelTests
             launcher,
             settings,
             new NavigationService(),
+            new FakeInstanceBackupService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         await viewModel.OnNavigatedToAsync();
@@ -124,6 +128,7 @@ public sealed class VersionsPageViewModelTests
             new FakeGameLauncher(),
             settings,
             navigation,
+            new FakeInstanceBackupService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         viewModel.OpenInstallCommand.Execute(null);
@@ -143,10 +148,429 @@ public sealed class VersionsPageViewModelTests
             new FakeGameLauncher(),
             settings,
             navigation,
+            new FakeInstanceBackupService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         viewModel.OpenSettingsCommand.Execute(null);
 
         Assert.Equal(PageKeys.Settings, requested);
     }
+    private static InstanceBackupInfo BackupInfo(
+        string filePath,
+        long sizeBytes = 5_242_880,
+        DateTimeOffset? createdAt = null) => new()
+    {
+        FilePath = filePath,
+        FileName = Path.GetFileName(filePath),
+        SizeBytes = sizeBytes,
+        CreatedAt = createdAt ?? new DateTimeOffset(2027, 1, 2, 12, 0, 0, TimeSpan.Zero)
+    };
+
+    private static (VersionsPageViewModel ViewModel, FakeGameLauncher Launcher, FakeInstanceBackupService Backups) CreateContext(
+        TempDirectory temp,
+        FakeGameLauncher? launcher = null,
+        FakeInstanceBackupService? backups = null,
+        string? gameDirectory = null)
+    {
+        var game = gameDirectory ?? Path.Combine(temp.Path, "game");
+        var settings = new FakeSettingsService(LauncherSettings.CreateDefault(game));
+        var actualLauncher = launcher ?? new FakeGameLauncher();
+        var actualBackups = backups ?? new FakeInstanceBackupService();
+        var viewModel = new VersionsPageViewModel(
+            actualLauncher,
+            settings,
+            new NavigationService(),
+            actualBackups,
+            NullLogger<VersionsPageViewModel>.Instance);
+        return (viewModel, actualLauncher, actualBackups);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_LoadsBackupsAndSelectsFirstLaunchableVersion()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backups = new FakeInstanceBackupService
+        {
+            Backups =
+            [
+                BackupInfo(Path.Combine(game, "backups", "1.21.8-fabric-0.20.1-20270102-120000.zip")),
+                BackupInfo(Path.Combine(game, "backups", "older.zip"), 1_048_576, new DateTimeOffset(2027, 1, 1, 8, 30, 0, TimeSpan.Zero))
+            ]
+        };
+        var launcher = new FakeGameLauncher
+        {
+            Versions =
+            [
+                TestData.Version("broken", broken: true),
+                TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21),
+                TestData.Version("1.20.1")
+            ]
+        };
+        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+
+        await viewModel.OnNavigatedToAsync();
+
+        Assert.Equal([game], backups.ListBackupsRequests);
+        Assert.Equal(2, viewModel.Backups.Count);
+        Assert.True(viewModel.HasBackups);
+        Assert.Equal("1.21.8-fabric-0.20.1-20270102-120000.zip", viewModel.Backups[0].FileName);
+        Assert.Contains("5.0 MB", viewModel.Backups[0].DetailLabel, StringComparison.Ordinal);
+        Assert.Contains("1.21.8-fabric-0.20.1-20270102-120000.zip", viewModel.Backups[0].DetailLabel, StringComparison.Ordinal);
+        Assert.Contains(
+            new DateTimeOffset(2027, 1, 2, 12, 0, 0, TimeSpan.Zero).ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+            viewModel.Backups[0].DetailLabel,
+            StringComparison.Ordinal);
+        Assert.Equal("older.zip", viewModel.Backups[1].FileName);
+        Assert.Contains("1.0 MB", viewModel.Backups[1].DetailLabel, StringComparison.Ordinal);
+        // 默认选中第一个可启动版本（跳过损坏版本）。
+        Assert.Equal("1.21.8-fabric-0.20.1", viewModel.SelectedBackupVersion?.Id);
+        Assert.True(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        Assert.Equal("备份所选版本", viewModel.BackupButtonText);
+        Assert.False(viewModel.HasBackupMessage);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_NoBackups_LeavesBackupListEmptyAndSelectsFirstVersion()
+    {
+        using var temp = new TempDirectory();
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _) = CreateContext(temp, launcher);
+
+        await viewModel.OnNavigatedToAsync();
+
+        Assert.Empty(viewModel.Backups);
+        Assert.False(viewModel.HasBackups);
+        Assert.Equal("1.20.1", viewModel.SelectedBackupVersion?.Id);
+        Assert.True(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        Assert.False(viewModel.HasBackupMessage);
+    }
+
+    [Fact]
+    public async Task BackupSelectedVersionCommand_CreatesBackupAndRefreshesList()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backups = new FakeInstanceBackupService();
+        var launcher = new FakeGameLauncher
+        {
+            Versions = [TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)]
+        };
+        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        await viewModel.OnNavigatedToAsync();
+        Assert.Empty(viewModel.Backups);
+        var backupPath = Path.Combine(game, "backups", "1.21.8-fabric-0.20.1-20270102-120000.zip");
+        backups.BackupHandler = _ =>
+        {
+            backups.Backups = [BackupInfo(backupPath)];
+            return Task.FromResult(InstanceBackupResult.Success(backupPath, 6, 5_242_880, 2_097_152));
+        };
+
+        await viewModel.BackupSelectedVersionCommand.ExecuteAsync(null);
+
+        var request = Assert.Single(backups.BackupRequests);
+        Assert.Equal(game, request.GameDirectory);
+        Assert.Equal("1.21.8-fabric-0.20.1", request.VersionId);
+        Assert.True(viewModel.HasBackupMessage);
+        Assert.False(viewModel.BackupMessageIsError);
+        Assert.Equal("已备份版本 1.21.8-fabric-0.20.1 到 backups\\1.21.8-fabric-0.20.1-20270102-120000.zip（6 个文件，源大小 5.0 MB，压缩包 2.0 MB）。", viewModel.BackupMessage);
+        Assert.True(viewModel.HasBackups);
+        Assert.Equal("1.21.8-fabric-0.20.1-20270102-120000.zip", Assert.Single(viewModel.Backups).FileName);
+        Assert.False(viewModel.IsBackingUp);
+        Assert.Equal("备份所选版本", viewModel.BackupButtonText);
+        Assert.True(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        Assert.Equal(2, backups.ListBackupsRequests.Count);
+    }
+
+    [Fact]
+    public async Task BackupSelectedVersionCommand_WithNoLaunchableVersion_IsDisabled()
+    {
+        using var temp = new TempDirectory();
+        var launcher = new FakeGameLauncher();
+        var (viewModel, _, _) = CreateContext(temp, launcher);
+        await viewModel.OnNavigatedToAsync();
+        Assert.False(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+
+        launcher.Versions = [TestData.Version("broken", broken: true)];
+        await viewModel.OnNavigatedToAsync();
+
+        Assert.Equal("broken", viewModel.SelectedBackupVersion?.Id);
+        Assert.True(viewModel.HasVersions);
+        Assert.False(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        Assert.Equal("备份所选版本", viewModel.BackupButtonText);
+    }
+
+    [Fact]
+    public async Task BackupSelectedVersionCommand_WhenServiceFails_ShowsErrorAndAllowsRetry()
+    {
+        using var temp = new TempDirectory();
+        var backups = new FakeInstanceBackupService
+        {
+            BackupHandler = _ => Task.FromResult(InstanceBackupResult.Failure("备份实例失败：磁盘已满。"))
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _) = CreateContext(temp, launcher, backups);
+        await viewModel.OnNavigatedToAsync();
+
+        await viewModel.BackupSelectedVersionCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasBackupMessage);
+        Assert.True(viewModel.BackupMessageIsError);
+        Assert.Equal("备份实例失败：磁盘已满。", viewModel.BackupMessage);
+        Assert.False(viewModel.IsBackingUp);
+        Assert.True(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        Assert.Empty(viewModel.Backups);
+    }
+
+    [Fact]
+    public async Task BackupSelectedVersionCommand_WhenServiceThrows_ShowsError()
+    {
+        using var temp = new TempDirectory();
+        var backups = new FakeInstanceBackupService
+        {
+            BackupHandler = _ => throw new IOException("磁盘不可用")
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _) = CreateContext(temp, launcher, backups);
+        await viewModel.OnNavigatedToAsync();
+
+        await viewModel.BackupSelectedVersionCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasBackupMessage);
+        Assert.True(viewModel.BackupMessageIsError);
+        Assert.Contains("备份实例失败", viewModel.BackupMessage, StringComparison.Ordinal);
+        Assert.Contains("磁盘不可用", viewModel.BackupMessage, StringComparison.Ordinal);
+        Assert.False(viewModel.IsBackingUp);
+        Assert.True(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task BackupSelectedVersionCommand_WhileBackingUp_DisablesItselfAndIgnoresRestore()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backups = new FakeInstanceBackupService
+        {
+            Backups = [BackupInfo(Path.Combine(game, "backups", "existing.zip"))]
+        };
+        var launcher = new FakeGameLauncher
+        {
+            Versions = [TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)]
+        };
+        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        await viewModel.OnNavigatedToAsync();
+        var entry = Assert.Single(viewModel.Backups);
+        var gate = new TaskCompletionSource<InstanceBackupResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backups.BackupHandler = _ => gate.Task;
+
+        var backupTask = viewModel.BackupSelectedVersionCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => viewModel.IsBackingUp, "进入备份状态");
+
+        Assert.Equal("正在备份…", viewModel.BackupButtonText);
+        Assert.False(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        await entry.RestoreCommand.ExecuteAsync(null);
+        Assert.Empty(backups.RestoreRequests);
+
+        gate.SetResult(InstanceBackupResult.Success(Path.Combine(game, "backups", "new.zip"), 1, 10, 5));
+        await backupTask;
+
+        Assert.False(viewModel.IsBackingUp);
+        Assert.True(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        Assert.Equal("备份所选版本", viewModel.BackupButtonText);
+    }
+
+    [Fact]
+    public async Task RestoreBackupCommand_WithEmptyTarget_PassesNullAndReloadsVersions()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backupPath = Path.Combine(game, "backups", "1.21.8-fabric-0.20.1-20270102-120000.zip");
+        var backups = new FakeInstanceBackupService { Backups = [BackupInfo(backupPath)] };
+        var launcher = new FakeGameLauncher
+        {
+            Versions = [TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)]
+        };
+        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        await viewModel.OnNavigatedToAsync();
+        var entry = Assert.Single(viewModel.Backups);
+        viewModel.RestoreTargetName = "   ";
+        backups.RestoreHandler = _ =>
+        {
+            launcher.Versions =
+            [
+                TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21),
+                TestData.Version("1.21.8-fabric-0.20.1-restored", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+            ];
+            return Task.FromResult(InstanceRestoreResult.Success("1.21.8-fabric-0.20.1-restored", 6, 4_194_304));
+        };
+
+        await entry.RestoreCommand.ExecuteAsync(null);
+
+        var request = Assert.Single(backups.RestoreRequests);
+        Assert.Equal(game, request.GameDirectory);
+        Assert.Equal(backupPath, request.BackupFilePath);
+        Assert.Null(request.TargetVersionId);
+        Assert.Equal(2, viewModel.Versions.Count);
+        Assert.Equal("1.21.8-fabric-0.20.1-restored", viewModel.SelectedBackupVersion?.Id);
+        Assert.True(viewModel.HasBackupMessage);
+        Assert.False(viewModel.BackupMessageIsError);
+        Assert.Equal("已从备份 1.21.8-fabric-0.20.1-20270102-120000.zip 恢复为版本 1.21.8-fabric-0.20.1-restored（6 个文件，4.0 MB），已刷新版本列表。", viewModel.BackupMessage);
+        Assert.False(entry.IsRestoring);
+        Assert.False(viewModel.IsRestoring);
+        Assert.True(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        Assert.Single(viewModel.Backups);
+    }
+
+    [Fact]
+    public async Task RestoreBackupCommand_WithExplicitTarget_PassesTrimmedName()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backups = new FakeInstanceBackupService
+        {
+            Backups = [BackupInfo(Path.Combine(game, "backups", "pack.zip"))]
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        await viewModel.OnNavigatedToAsync();
+        var entry = Assert.Single(viewModel.Backups);
+        viewModel.RestoreTargetName = "  my-fabric  ";
+        backups.RestoreHandler = _ =>
+        {
+            launcher.Versions = [TestData.Version("my-fabric", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)];
+            return Task.FromResult(InstanceRestoreResult.Success("my-fabric", 6, 1024));
+        };
+
+        await entry.RestoreCommand.ExecuteAsync(null);
+
+        Assert.Equal("my-fabric", Assert.Single(backups.RestoreRequests).TargetVersionId);
+        Assert.Equal("my-fabric", viewModel.SelectedBackupVersion?.Id);
+        Assert.Equal("my-fabric", Assert.Single(viewModel.Versions).Id);
+        Assert.Contains("（6 个文件，1 KB）", viewModel.BackupMessage, StringComparison.Ordinal);
+        Assert.False(viewModel.BackupMessageIsError);
+    }
+
+    [Fact]
+    public async Task RestoreBackupCommand_WhileRestoring_DisablesBackupAndRestoreButtons()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backups = new FakeInstanceBackupService
+        {
+            Backups = [BackupInfo(Path.Combine(game, "backups", "pack.zip"))]
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        await viewModel.OnNavigatedToAsync();
+        var entry = Assert.Single(viewModel.Backups);
+        var gate = new TaskCompletionSource<InstanceRestoreResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backups.RestoreHandler = _ => gate.Task;
+
+        var restoreTask = entry.RestoreCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => viewModel.IsRestoring, "进入恢复状态");
+
+        Assert.True(entry.IsRestoring);
+        Assert.Equal("正在恢复…", entry.RestoreButtonText);
+        Assert.False(entry.RestoreCommand.CanExecute(null));
+        Assert.False(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        await viewModel.BackupSelectedVersionCommand.ExecuteAsync(null);
+        Assert.Empty(backups.BackupRequests);
+
+        gate.SetResult(InstanceRestoreResult.Success("1.20.1-restored", 1, 1));
+        await restoreTask;
+
+        Assert.False(viewModel.IsRestoring);
+        Assert.False(entry.IsRestoring);
+        Assert.Equal("恢复", entry.RestoreButtonText);
+        Assert.True(entry.RestoreCommand.CanExecute(null));
+        Assert.True(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task RestoreBackupCommand_WhenServiceFails_ShowsErrorAndAllowsRetry()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backups = new FakeInstanceBackupService
+        {
+            Backups = [BackupInfo(Path.Combine(game, "backups", "pack.zip"))]
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        await viewModel.OnNavigatedToAsync();
+        var entry = Assert.Single(viewModel.Backups);
+        backups.RestoreHandler = _ => Task.FromResult(
+            InstanceRestoreResult.Failure("恢复目标版本“pack-restored”已存在，请填写新的版本名或先删除该版本。"));
+
+        await entry.RestoreCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasBackupMessage);
+        Assert.True(viewModel.BackupMessageIsError);
+        Assert.Contains("已存在", viewModel.BackupMessage, StringComparison.Ordinal);
+        Assert.Single(viewModel.Backups);
+        Assert.Equal("1.20.1", viewModel.SelectedBackupVersion?.Id);
+        Assert.False(entry.IsRestoring);
+        Assert.False(viewModel.IsRestoring);
+        Assert.True(entry.RestoreCommand.CanExecute(null));
+        Assert.True(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+
+        backups.RestoreHandler = _ => Task.FromResult(InstanceRestoreResult.Success("1.20.1-restored", 2, 2048));
+        launcher.Versions = [TestData.Version("1.20.1"), TestData.Version("1.20.1-restored")];
+        await entry.RestoreCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, backups.RestoreRequests.Count);
+        Assert.False(viewModel.BackupMessageIsError);
+        Assert.Equal("1.20.1-restored", viewModel.SelectedBackupVersion?.Id);
+    }
+
+    [Fact]
+    public async Task RestoreBackupCommand_WhenServiceThrows_ShowsError()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backups = new FakeInstanceBackupService
+        {
+            Backups = [BackupInfo(Path.Combine(game, "backups", "pack.zip"))]
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        await viewModel.OnNavigatedToAsync();
+        var entry = Assert.Single(viewModel.Backups);
+        backups.RestoreHandler = _ => throw new IOException("磁盘错误");
+
+        await entry.RestoreCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasBackupMessage);
+        Assert.True(viewModel.BackupMessageIsError);
+        Assert.Contains("恢复备份失败", viewModel.BackupMessage, StringComparison.Ordinal);
+        Assert.Contains("磁盘错误", viewModel.BackupMessage, StringComparison.Ordinal);
+        Assert.False(entry.IsRestoring);
+        Assert.False(viewModel.IsRestoring);
+        Assert.True(entry.RestoreCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WhenBackupListThrows_StillShowsVersionsAndBackupError()
+    {
+        using var temp = new TempDirectory();
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var backups = new FakeInstanceBackupService
+        {
+            ListBackupsHandler = _ => throw new IOException("备份目录不可读")
+        };
+        var (viewModel, _, _) = CreateContext(temp, launcher, backups);
+
+        await viewModel.OnNavigatedToAsync();
+
+        Assert.True(viewModel.HasVersions);
+        Assert.Single(viewModel.Versions);
+        Assert.False(viewModel.HasError);
+        Assert.Empty(viewModel.Backups);
+        Assert.False(viewModel.HasBackups);
+        Assert.True(viewModel.HasBackupMessage);
+        Assert.True(viewModel.BackupMessageIsError);
+        Assert.Contains("读取备份列表失败", viewModel.BackupMessage, StringComparison.Ordinal);
+        Assert.Contains("备份目录不可读", viewModel.BackupMessage, StringComparison.Ordinal);
+    }
+
 }
