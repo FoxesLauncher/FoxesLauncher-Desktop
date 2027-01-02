@@ -978,7 +978,9 @@ public sealed class HomePageViewModelTests
 
         Assert.True(context.ViewModel.IsConfirmingDelete);
         Assert.Contains("1.20.1", context.ViewModel.DeleteConfirmationText, StringComparison.Ordinal);
-        Assert.Contains("无法恢复", context.ViewModel.DeleteConfirmationText, StringComparison.Ordinal);
+        Assert.Contains("回收站", context.ViewModel.DeleteConfirmationText, StringComparison.Ordinal);
+        Assert.Contains("恢复", context.ViewModel.DeleteConfirmationText, StringComparison.Ordinal);
+        Assert.Contains("启动设置会保留", context.ViewModel.DeleteConfirmationText, StringComparison.Ordinal);
         Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
         Assert.True(context.ViewModel.ConfirmDeleteVersionCommand.CanExecute(null));
 
@@ -999,19 +1001,25 @@ public sealed class HomePageViewModelTests
             TestData.Version("1.20.1-forge-47.2.0", loader: GameLoaderKind.Forge)
         ];
         context.Java.Runtimes.Add(TestData.Java(17));
-        context.InstanceService.DeleteHandler = (_, versionId) =>
+        context.InstanceService.TrashHandler = (_, versionId) =>
         {
             context.Launcher.Versions.RemoveAll(version => version.Id == versionId);
-            return Task.FromResult(InstanceDeleteResult.Success(versionId));
+            return Task.FromResult(InstanceTrashResult.Success(
+                $"{versionId}-20270102-120000",
+                versionId,
+                Path.Combine(context.Settings.Settings.GameDirectory, "trash", $"{versionId}-20270102-120000"),
+                4,
+                4096));
         };
 
         await context.ViewModel.OnNavigatedToAsync();
         context.ViewModel.RequestDeleteVersionCommand.Execute(null);
         await context.ViewModel.ConfirmDeleteVersionCommand.ExecuteAsync(null);
 
-        Assert.Equal(1, context.InstanceService.DeleteCount);
-        Assert.Equal(context.Settings.Settings.GameDirectory, context.InstanceService.LastDeleteGameDirectory);
-        Assert.Equal("1.20.1", context.InstanceService.LastDeleteVersionId);
+        Assert.Equal(1, context.InstanceService.TrashCount);
+        Assert.Equal(context.Settings.Settings.GameDirectory, context.InstanceService.LastTrashGameDirectory);
+        Assert.Equal("1.20.1", context.InstanceService.LastTrashVersionId);
+        Assert.Equal(0, context.VersionLaunchOptions.DeleteCount);
         Assert.Equal(2, context.Launcher.VersionRequestCount);
         Assert.Single(context.ViewModel.Versions);
         Assert.Equal("1.20.1-forge-47.2.0", context.ViewModel.SelectedVersion?.Id);
@@ -1029,8 +1037,8 @@ public sealed class HomePageViewModelTests
         using var context = new HomeContext();
         context.Launcher.Versions = [TestData.Version("1.20.1")];
         context.Java.Runtimes.Add(TestData.Java(17));
-        context.InstanceService.DeleteHandler = (_, _) =>
-            Task.FromResult(InstanceDeleteResult.Failure("版本目录是链接（junction/符号链接），已取消删除。"));
+        context.InstanceService.TrashHandler = (_, _) =>
+            Task.FromResult(InstanceTrashResult.Failure("版本目录是链接（junction/符号链接），已取消删除。"));
 
         await context.ViewModel.OnNavigatedToAsync();
         context.ViewModel.RequestDeleteVersionCommand.Execute(null);
@@ -1069,10 +1077,10 @@ public sealed class HomePageViewModelTests
         using var context = new HomeContext();
         context.Launcher.Versions = [TestData.Version("1.20.1")];
         context.Java.Runtimes.Add(TestData.Java(17));
-        context.InstanceService.DeleteHandler = (_, versionId) =>
+        context.InstanceService.TrashHandler = (_, versionId) =>
         {
             context.Launcher.Versions.RemoveAll(version => version.Id == versionId);
-            return Task.FromResult(InstanceDeleteResult.Success(versionId));
+            return Task.FromResult(InstanceTrashResult.Success($"{versionId}-20270102-120000", versionId, Path.Combine(context.Settings.Settings.GameDirectory, "trash"), 1, 10));
         };
 
         await context.ViewModel.OnNavigatedToAsync();
@@ -1083,7 +1091,8 @@ public sealed class HomePageViewModelTests
         Assert.Null(context.ViewModel.SelectedVersion);
         Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
         Assert.False(context.ViewModel.HasPreflightInfo);
-        Assert.Equal("已删除版本 1.20.1。", context.ViewModel.StatusMessage);
+        Assert.Equal("已删除版本 1.20.1（已移到回收站，可在「游戏版本」页恢复）。", context.ViewModel.StatusMessage);
+        Assert.Equal(1, context.InstanceService.TrashCount);
     }
 
     [Fact]
@@ -1624,17 +1633,17 @@ public sealed class HomePageViewModelTests
     }
 
     [Fact]
-    public async Task ConfirmDeleteVersion_AlsoRemovesThatVersionsLaunchOverride()
+    public async Task ConfirmDeleteVersion_MovesToTrashAndKeepsThatVersionsLaunchOverride()
     {
         using var context = new HomeContext();
         context.VersionLaunchOptions.Overrides["1.20.1"] = VersionOverride();
         context.VersionLaunchOptions.Overrides["1.20.2"] = VersionOverride(2048, 4096);
         context.Launcher.Versions = [TestData.Version("1.20.1"), TestData.Version("1.20.2")];
         context.Java.Runtimes.Add(TestData.Java(17));
-        context.InstanceService.DeleteHandler = (_, versionId) =>
+        context.InstanceService.TrashHandler = (_, versionId) =>
         {
             context.Launcher.Versions = context.Launcher.Versions.Where(version => version.Id != versionId).ToList();
-            return Task.FromResult(InstanceDeleteResult.Success(Path.Combine(context.Settings.Settings.GameDirectory, "versions", versionId)));
+            return Task.FromResult(InstanceTrashResult.Success($"{versionId}-20270102-120000", versionId, Path.Combine(context.Settings.Settings.GameDirectory, "trash"), 1, 10));
         };
         await context.ViewModel.OnNavigatedToAsync();
         Assert.Equal("1.20.1", context.ViewModel.SelectedVersion?.Id);
@@ -1643,9 +1652,9 @@ public sealed class HomePageViewModelTests
         Assert.True(context.ViewModel.IsConfirmingDelete);
         await context.ViewModel.ConfirmDeleteVersionCommand.ExecuteAsync(null);
 
-        Assert.Equal(1, context.VersionLaunchOptions.DeleteCount);
-        Assert.Contains("1.20.1", context.VersionLaunchOptions.DeletedVersionIds);
-        Assert.False(context.VersionLaunchOptions.Overrides.ContainsKey("1.20.1"));
+        Assert.Equal(0, context.VersionLaunchOptions.DeleteCount);
+        Assert.Empty(context.VersionLaunchOptions.DeletedVersionIds);
+        Assert.True(context.VersionLaunchOptions.Overrides.ContainsKey("1.20.1"));
         Assert.True(context.VersionLaunchOptions.Overrides.ContainsKey("1.20.2"));
         Assert.Equal("1.20.2", context.ViewModel.SelectedVersion?.Id);
         Assert.True(context.ViewModel.HasVersionLaunchOverride);

@@ -1254,4 +1254,452 @@ public sealed class VersionsPageViewModelTests
         Assert.True(viewModel.RenameVersionCommand.CanExecute(null));
     }
 
+    // ── 回收站 ──
+
+    private static TrashEntryInfo TrashInfo(
+        string entryName,
+        string versionId,
+        long sizeBytes = 5_242_880,
+        DateTimeOffset? trashedAt = null) => new()
+    {
+        EntryName = entryName,
+        VersionId = versionId,
+        TrashDirectory = Path.Combine(Path.GetTempPath(), "foxes-trash-tests", entryName),
+        FileCount = 2,
+        SizeBytes = sizeBytes,
+        TrashedAt = trashedAt ?? new DateTimeOffset(2027, 1, 2, 12, 0, 0, TimeSpan.Zero)
+    };
+
+    [Fact]
+    public async Task OnNavigatedToAsync_LoadsTrashEntriesAndShowsEmptyState()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var instances = new FakeGameInstanceService
+        {
+            TrashEntries =
+            [
+                TrashInfo("1.21.8-fabric-0.20.1-20270102-120000", "1.21.8-fabric-0.20.1"),
+                TrashInfo("1.20.1-20270101-083000", "1.20.1", 1_048_576, new DateTimeOffset(2027, 1, 1, 8, 30, 0, TimeSpan.Zero))
+            ]
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, instances: instances);
+
+        await viewModel.OnNavigatedToAsync();
+
+        Assert.Equal([game], instances.ListTrashRequests);
+        Assert.True(viewModel.HasTrash);
+        Assert.Equal(2, viewModel.TrashEntries.Count);
+        Assert.Equal("版本 1.21.8-fabric-0.20.1", viewModel.TrashEntries[0].Title);
+        Assert.Contains("5.0 MB", viewModel.TrashEntries[0].DetailLabel, StringComparison.Ordinal);
+        Assert.Contains(
+            new DateTimeOffset(2027, 1, 2, 12, 0, 0, TimeSpan.Zero).ToLocalTime().ToString("yyyy-MM-dd HH:mm"),
+            viewModel.TrashEntries[0].DetailLabel,
+            StringComparison.Ordinal);
+        Assert.Contains("1.21.8-fabric-0.20.1-20270102-120000", viewModel.TrashEntries[0].DetailLabel, StringComparison.Ordinal);
+        Assert.Equal("恢复", viewModel.TrashEntries[0].RestoreButtonText);
+        Assert.Equal("确认永久删除", viewModel.TrashEntries[0].ConfirmDeleteLabel);
+        Assert.Contains("所有文件", viewModel.TrashEntries[0].DeleteHint, StringComparison.Ordinal);
+        Assert.Equal("版本 1.20.1", viewModel.TrashEntries[1].Title);
+        Assert.Contains("1.0 MB", viewModel.TrashEntries[1].DetailLabel, StringComparison.Ordinal);
+        Assert.False(viewModel.HasTrashMessage);
+
+        var instances2 = new FakeGameInstanceService { TrashEntries = [] };
+        var (emptyVm, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, instances: instances2);
+        await emptyVm.OnNavigatedToAsync();
+        Assert.False(emptyVm.HasTrash);
+        Assert.Empty(emptyVm.TrashEntries);
+    }
+
+    [Fact]
+    public async Task RestoreTrashCommand_RestoresVersionRefreshesAndSelectsIt()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var oldId = "1.21.8-fabric-0.20.1";
+        var entryName = $"{oldId}-20270102-120000";
+        var instances = new FakeGameInstanceService { TrashEntries = [TrashInfo(entryName, oldId)] };
+        var launchOptions = new FakeVersionLaunchOptionsService();
+        launchOptions.Overrides[oldId] = new VersionLaunchOptions { MinMemoryMb = 1536, MaxMemoryMb = 2048 };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.21.8")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, instances: instances, launchOptions: launchOptions);
+        await viewModel.OnNavigatedToAsync();
+        var item = Assert.Single(viewModel.TrashEntries);
+        instances.RestoreTrashHandler = (g, name) =>
+        {
+            launcher.Versions = [TestData.Version("1.21.8"), TestData.Version(oldId, minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)];
+            instances.TrashEntries = [];
+            return Task.FromResult(InstanceRestoreResult.Success(oldId, 4, 4_194_304));
+        };
+
+        await item.RestoreCommand.ExecuteAsync(null);
+
+        var request = Assert.Single(instances.RestoreTrashRequests);
+        Assert.Equal((game, entryName), request);
+        Assert.True(viewModel.HasTrashMessage);
+        Assert.False(viewModel.TrashMessageIsError);
+        Assert.Equal($"已从回收站恢复版本 {oldId}（4 个文件，4.0 MB），已刷新版本列表。", viewModel.TrashMessage);
+        Assert.Equal(2, viewModel.Versions.Count);
+        Assert.Equal(oldId, viewModel.SelectedBackupVersion?.Id);
+        Assert.Equal(oldId, viewModel.SelectedExportVersion?.Id);
+        Assert.Equal(oldId, viewModel.SelectedRenameVersion?.Id);
+        Assert.False(viewModel.HasTrash);
+        Assert.Empty(viewModel.TrashEntries);
+        Assert.False(viewModel.IsOperatingTrash);
+        Assert.False(item.IsBusy);
+        Assert.Equal(2, instances.ListTrashRequests.Count);
+        Assert.Equal(0, launchOptions.DeleteCount);
+        Assert.True(launchOptions.Overrides.ContainsKey(oldId));
+    }
+
+    [Fact]
+    public async Task RestoreTrashCommand_WhenTargetExists_ShowsErrorAndKeepsTrash()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var oldId = "1.21.8-fabric-0.20.1";
+        var entryName = $"{oldId}-20270102-120000";
+        var instances = new FakeGameInstanceService
+        {
+            TrashEntries = [TrashInfo(entryName, oldId)],
+            RestoreTrashHandler = (_, _) => Task.FromResult(
+                InstanceRestoreResult.Failure($"无法恢复版本“{oldId}”：versions/{oldId} 已存在，请先重命名或删除现有版本。"))
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version(oldId, minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, instances: instances);
+        await viewModel.OnNavigatedToAsync();
+        var item = Assert.Single(viewModel.TrashEntries);
+
+        await item.RestoreCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasTrashMessage);
+        Assert.True(viewModel.TrashMessageIsError);
+        Assert.Contains("已存在", viewModel.TrashMessage, StringComparison.Ordinal);
+        Assert.Single(viewModel.TrashEntries);
+        Assert.True(viewModel.HasTrash);
+        Assert.Single(viewModel.Versions);
+        Assert.False(viewModel.IsOperatingTrash);
+        Assert.False(item.IsBusy);
+        Assert.True(item.RestoreCommand.CanExecute(null));
+        Assert.Single(instances.ListTrashRequests);
+    }
+
+    [Fact]
+    public async Task RestoreTrashCommand_WhenServiceThrows_ShowsError()
+    {
+        using var temp = new TempDirectory();
+        var instances = new FakeGameInstanceService
+        {
+            TrashEntries = [TrashInfo("1.20.1-20270102-120000", "1.20.1")],
+            RestoreTrashHandler = (_, _) => throw new IOException("磁盘错误")
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, instances: instances, gameDirectory: Path.Combine(temp.Path, "game"));
+        await viewModel.OnNavigatedToAsync();
+
+        await viewModel.TrashEntries.Single().RestoreCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasTrashMessage);
+        Assert.True(viewModel.TrashMessageIsError);
+        Assert.Contains("从回收站恢复版本失败", viewModel.TrashMessage, StringComparison.Ordinal);
+        Assert.Contains("磁盘错误", viewModel.TrashMessage, StringComparison.Ordinal);
+        Assert.Single(viewModel.TrashEntries);
+        Assert.False(viewModel.IsOperatingTrash);
+    }
+
+    [Fact]
+    public async Task DeleteTrashCommands_RequestCancelConfirmAndCleanupLaunchOptions()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var oldId = "1.21.8-fabric-0.20.1";
+        var entryA = TrashInfo($"{oldId}-20270102-120000", oldId);
+        var entryB = TrashInfo("1.20.1-20270101-090000", "1.20.1");
+        var entries = new List<TrashEntryInfo> { entryA, entryB };
+        var instances = new FakeGameInstanceService { TrashEntries = entries };
+        instances.DeleteTrashHandler = (g, name) =>
+        {
+            entries.RemoveAll(entry => entry.EntryName == name);
+            instances.TrashEntries = entries.ToList();
+            return Task.FromResult(InstanceDeleteResult.Success(Path.Combine(g, "trash", name)));
+        };
+        var launchOptions = new FakeVersionLaunchOptionsService();
+        launchOptions.Overrides[oldId] = new VersionLaunchOptions { MinMemoryMb = 1536, MaxMemoryMb = 2048 };
+        launchOptions.Overrides["1.20.1"] = new VersionLaunchOptions { MinMemoryMb = 1024, MaxMemoryMb = 2048 };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, instances: instances, launchOptions: launchOptions);
+        await viewModel.OnNavigatedToAsync();
+        var first = viewModel.TrashEntries[0];
+        var second = viewModel.TrashEntries[1];
+
+        await first.RequestDeleteCommand.ExecuteAsync(null);
+        Assert.True(first.IsConfirmingDelete);
+        Assert.True(first.ConfirmDeleteCommand.CanExecute(null));
+        Assert.False(first.RequestDeleteCommand.CanExecute(null));
+        await second.RequestDeleteCommand.ExecuteAsync(null);
+        Assert.False(first.IsConfirmingDelete);
+        Assert.True(second.IsConfirmingDelete);
+        second.CancelDeleteCommand.Execute(null);
+        Assert.False(second.IsConfirmingDelete);
+        await first.RequestDeleteCommand.ExecuteAsync(null);
+
+        await first.ConfirmDeleteCommand.ExecuteAsync(null);
+
+        var request = Assert.Single(instances.DeleteTrashRequests);
+        Assert.Equal((game, entryA.EntryName), request);
+        Assert.True(viewModel.HasTrashMessage);
+        Assert.False(viewModel.TrashMessageIsError);
+        Assert.Equal($"已永久删除回收站条目 {entryA.EntryName}（版本 {oldId}）。", viewModel.TrashMessage);
+        Assert.Single(viewModel.TrashEntries);
+        Assert.Equal(entryB.EntryName, viewModel.TrashEntries[0].EntryName);
+        Assert.True(viewModel.HasTrash);
+        Assert.Equal(1, launchOptions.DeleteCount);
+        Assert.Equal([oldId], launchOptions.DeletedVersionIds);
+        Assert.False(launchOptions.Overrides.ContainsKey(oldId));
+        Assert.True(launchOptions.Overrides.ContainsKey("1.20.1"));
+        Assert.False(viewModel.IsOperatingTrash);
+
+        // 第二个条目的版本 1.20.1 仍安装着，永久删除条目时不清理它的启动设置。
+        var remaining = Assert.Single(viewModel.TrashEntries);
+        await remaining.RequestDeleteCommand.ExecuteAsync(null);
+        await remaining.ConfirmDeleteCommand.ExecuteAsync(null);
+        Assert.Equal(2, instances.DeleteTrashRequests.Count);
+        Assert.Equal(1, launchOptions.DeleteCount);
+        Assert.True(launchOptions.Overrides.ContainsKey("1.20.1"));
+        Assert.False(viewModel.HasTrash);
+    }
+
+    [Fact]
+    public async Task DeleteTrashCommand_WhenAnotherTrashEntryUsesSameVersion_KeepsLaunchOptions()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var oldId = "1.20.1";
+        var entries = new List<TrashEntryInfo>
+        {
+            TrashInfo($"{oldId}-20270101-090000", oldId),
+            TrashInfo($"{oldId}-20270102-120000", oldId)
+        };
+        var instances = new FakeGameInstanceService { TrashEntries = entries };
+        instances.DeleteTrashHandler = (g, name) =>
+        {
+            entries.RemoveAll(entry => entry.EntryName == name);
+            instances.TrashEntries = entries.ToList();
+            return Task.FromResult(InstanceDeleteResult.Success(Path.Combine(g, "trash", name)));
+        };
+        var launchOptions = new FakeVersionLaunchOptionsService();
+        launchOptions.Overrides[oldId] = new VersionLaunchOptions { MinMemoryMb = 1536, MaxMemoryMb = 2048 };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.21.8")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, instances: instances, launchOptions: launchOptions);
+        await viewModel.OnNavigatedToAsync();
+
+        var first = viewModel.TrashEntries[0];
+        await first.RequestDeleteCommand.ExecuteAsync(null);
+        await first.ConfirmDeleteCommand.ExecuteAsync(null);
+
+        Assert.Single(viewModel.TrashEntries);
+        Assert.Equal(0, launchOptions.DeleteCount);
+        Assert.True(launchOptions.Overrides.ContainsKey(oldId));
+
+        var last = Assert.Single(viewModel.TrashEntries);
+        await last.RequestDeleteCommand.ExecuteAsync(null);
+        await last.ConfirmDeleteCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, launchOptions.DeleteCount);
+        Assert.False(launchOptions.Overrides.ContainsKey(oldId));
+    }
+
+    [Fact]
+    public async Task DeleteTrashCommand_WhenServiceFails_ShowsErrorAndKeepsEntry()
+    {
+        using var temp = new TempDirectory();
+        var instances = new FakeGameInstanceService
+        {
+            TrashEntries = [TrashInfo("1.21.8-fabric-0.20.1-20270102-120000", "1.21.8-fabric-0.20.1")],
+            DeleteTrashHandler = (_, _) => Task.FromResult(
+                InstanceDeleteResult.Failure("永久删除回收站条目失败（可能正被占用或没有权限）：文件被占用。"))
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.21.8")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, instances: instances, gameDirectory: Path.Combine(temp.Path, "game"));
+        await viewModel.OnNavigatedToAsync();
+        var item = Assert.Single(viewModel.TrashEntries);
+        await item.RequestDeleteCommand.ExecuteAsync(null);
+
+        await item.ConfirmDeleteCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasTrashMessage);
+        Assert.True(viewModel.TrashMessageIsError);
+        Assert.Contains("永久删除回收站条目失败", viewModel.TrashMessage, StringComparison.Ordinal);
+        Assert.Contains("文件被占用", viewModel.TrashMessage, StringComparison.Ordinal);
+        Assert.Single(viewModel.TrashEntries);
+        Assert.False(viewModel.IsOperatingTrash);
+        Assert.False(item.IsBusy);
+        // 失败后保留二次确认状态，可直接再次点「确认永久删除」重试。
+        Assert.True(item.IsConfirmingDelete);
+        Assert.True(item.ConfirmDeleteCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task RestoreTrashCommand_WithInvalidGameDirectory_ShowsError()
+    {
+        using var temp = new TempDirectory();
+        var instances = new FakeGameInstanceService
+        {
+            TrashEntries = [TrashInfo("1.21.8-fabric-0.20.1-20270102-120000", "1.21.8-fabric-0.20.1")]
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.21.8")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, instances: instances, gameDirectory: Path.Combine(temp.Path, "game"));
+        await viewModel.OnNavigatedToAsync();
+        viewModel.GameDirectory = "relative/game";
+
+        await viewModel.TrashEntries.Single().RestoreCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasTrashMessage);
+        Assert.True(viewModel.TrashMessageIsError);
+        Assert.Equal("游戏目录尚未设置为有效的绝对路径，无法恢复版本。", viewModel.TrashMessage);
+        Assert.Empty(instances.RestoreTrashRequests);
+        Assert.False(viewModel.IsOperatingTrash);
+    }
+
+    [Fact]
+    public async Task TrashRestore_WhileBusy_DisablesBackupExportRenameAndIgnoresThem()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backups = new FakeInstanceBackupService();
+        var exports = new FakeModpackExportService();
+        var instances = new FakeGameInstanceService
+        {
+            TrashEntries = [TrashInfo("1.21.8-fabric-0.20.1-20270102-120000", "1.21.8-fabric-0.20.1")]
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game, exports, instances);
+        await viewModel.OnNavigatedToAsync();
+        viewModel.ExportPackName = "Pack";
+        viewModel.ExportPackPath = Path.Combine(temp.Path, "packs", "Pack.mrpack");
+        viewModel.RenameVersionName = "custom";
+        var gate = new TaskCompletionSource<InstanceRestoreResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        instances.RestoreTrashHandler = (_, _) => gate.Task;
+
+        var restoreTask = viewModel.TrashEntries.Single().RestoreCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => viewModel.IsOperatingTrash, "进入回收站操作状态");
+
+        Assert.False(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        Assert.False(viewModel.ExportModpackCommand.CanExecute(null));
+        Assert.False(viewModel.RenameVersionCommand.CanExecute(null));
+        await viewModel.BackupSelectedVersionCommand.ExecuteAsync(null);
+        Assert.Empty(backups.BackupRequests);
+        await viewModel.ExportModpackCommand.ExecuteAsync(null);
+        Assert.Empty(exports.ExportRequests);
+        await viewModel.RenameVersionCommand.ExecuteAsync(null);
+        Assert.Empty(instances.RenameRequests);
+
+        gate.SetResult(InstanceRestoreResult.Success("1.21.8-fabric-0.20.1", 2, 2048));
+        await restoreTask;
+
+        Assert.False(viewModel.IsOperatingTrash);
+        Assert.True(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        Assert.True(viewModel.ExportModpackCommand.CanExecute(null));
+        Assert.True(viewModel.RenameVersionCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task TrashOperations_WhileRenamingOrBackingUpOrExporting_AreIgnored()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backups = new FakeInstanceBackupService();
+        var exports = new FakeModpackExportService();
+        var instances = new FakeGameInstanceService
+        {
+            TrashEntries = [TrashInfo("1.21.8-fabric-0.20.1-20270102-120000", "1.21.8-fabric-0.20.1")]
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game, exports, instances);
+        await viewModel.OnNavigatedToAsync();
+        var item = viewModel.TrashEntries.Single();
+
+        // 重命名中：恢复/删除被忽略。
+        viewModel.RenameVersionName = "custom";
+        var renameGate = new TaskCompletionSource<InstanceRenameResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        instances.RenameHandler = (_, _, _) => renameGate.Task;
+        var renameTask = viewModel.RenameVersionCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => viewModel.IsRenamingVersion, "进入重命名状态");
+        await item.RestoreCommand.ExecuteAsync(null);
+        Assert.Empty(instances.RestoreTrashRequests);
+        await item.RequestDeleteCommand.ExecuteAsync(null);
+        Assert.False(item.IsConfirmingDelete);
+        renameGate.SetResult(InstanceRenameResult.Success("1.21.8-fabric-0.20.1", "custom", Path.Combine(game, "versions", "custom")));
+        await renameTask;
+
+        // 备份中：恢复被忽略。
+        var backupGate = new TaskCompletionSource<InstanceBackupResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backups.BackupHandler = _ => backupGate.Task;
+        var backupTask = viewModel.BackupSelectedVersionCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => viewModel.IsBackingUp, "进入备份状态");
+        await viewModel.TrashEntries[0].RestoreCommand.ExecuteAsync(null);
+        Assert.Empty(instances.RestoreTrashRequests);
+        backupGate.SetResult(InstanceBackupResult.Success(Path.Combine(game, "backups", "new.zip"), 1, 10, 5));
+        await backupTask;
+
+        // 导出中：恢复被忽略。
+        viewModel.ExportPackName = "Pack";
+        viewModel.ExportPackPath = Path.Combine(temp.Path, "packs", "Pack.mrpack");
+        var exportGate = new TaskCompletionSource<ModpackExportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        exports.ExportHandler = _ => exportGate.Task;
+        var exportTask = viewModel.ExportModpackCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => viewModel.IsExportingModpack, "进入导出状态");
+        await viewModel.TrashEntries[0].RestoreCommand.ExecuteAsync(null);
+        Assert.Empty(instances.RestoreTrashRequests);
+        exportGate.SetResult(ModpackExportResult.Success(
+            Path.Combine(temp.Path, "packs", "Pack.mrpack"), 0, 0, 0, 128, "Pack", "1.0.0", "1.21.8", GameLoaderKind.Fabric, "0.20.1"));
+        await exportTask;
+        Assert.True(viewModel.TrashEntries[0].RestoreCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WhenTrashListThrows_StillShowsVersionsAndTrashError()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var instances = new FakeGameInstanceService
+        {
+            ListTrashHandler = _ => throw new IOException("回收站不可读")
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, instances: instances);
+
+        await viewModel.OnNavigatedToAsync();
+
+        Assert.True(viewModel.HasVersions);
+        Assert.Single(viewModel.Versions);
+        Assert.False(viewModel.HasError);
+        Assert.Empty(viewModel.TrashEntries);
+        Assert.False(viewModel.HasTrash);
+        Assert.True(viewModel.HasTrashMessage);
+        Assert.True(viewModel.TrashMessageIsError);
+        Assert.Contains("读取回收站失败", viewModel.TrashMessage, StringComparison.Ordinal);
+        Assert.Contains("回收站不可读", viewModel.TrashMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RefreshCommand_ReloadsTrashEntries()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var instances = new FakeGameInstanceService { TrashEntries = [] };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, instances: instances);
+        await viewModel.OnNavigatedToAsync();
+        Assert.False(viewModel.HasTrash);
+        instances.TrashEntries = [TrashInfo("1.20.1-20270102-120000", "1.20.1")];
+
+        await viewModel.RefreshCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, instances.ListTrashRequests.Count);
+        Assert.True(viewModel.HasTrash);
+        Assert.Equal("1.20.1-20270102-120000", Assert.Single(viewModel.TrashEntries).EntryName);
+    }
+
 }

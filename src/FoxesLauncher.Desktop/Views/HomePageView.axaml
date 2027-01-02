@@ -139,7 +139,7 @@
                   <Button Grid.Row="1" Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
                           Command="{Binding RequestDeleteVersionCommand}"
                           HorizontalAlignment="Stretch" Padding="6,5"
-                          ToolTip.Tip="永久删除该版本的目录（含 mods、saves 与配置）；游戏运行中不可删除">
+                          ToolTip.Tip="把该版本的目录移到游戏目录的 trash/ 回收站（可在「游戏版本」页恢复或永久删除）；游戏运行中不可删除">
                     <TextBlock Text="删除版本" FontSize="11.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource DangerBrush}" HorizontalAlignment="Center" />
                   </Button>

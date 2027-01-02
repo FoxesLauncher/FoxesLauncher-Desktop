@@ -334,6 +334,67 @@
                      Text="{Binding ExportMessage}" IsVisible="{Binding HasExportMessage}" />
         </StackPanel>
       </Border>
+
+      <!-- 回收站 -->
+      <Border Classes="card" Padding="20" Margin="0,4,0,0">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="3">
+            <TextBlock Classes="section-title" Text="回收站" />
+            <TextBlock Classes="helper" TextWrapping="Wrap" MaxWidth="940"
+                       Text="在首页删除的版本会先移到游戏目录的 trash/ 回收站（保留 mods、config、saves 等全部文件与专属启动设置）。在这里可恢复到 versions/&lt;原版本名&gt;（目标已存在时不会覆盖、不改动现有版本）；「永久删除」会删除回收站条目（以及没有其它已安装版本或回收站条目使用的专属启动设置），无法恢复。" />
+          </StackPanel>
+
+          <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding !HasTrash}"
+                     Text="回收站是空的。在首页删除版本后会先移到 trash/，可在这里恢复或永久删除。" />
+
+          <ItemsControl ItemsSource="{Binding TrashEntries}" IsVisible="{Binding HasTrash}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:TrashEntryViewModel">
+                <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                        BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,6">
+                  <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                      <StackPanel Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding DetailLabel}" FontSize="10.5"
+                                   Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding RestoreCommand}" Padding="9,5"
+                                ToolTip.Tip="把该回收站条目恢复到 versions/&lt;原版本名&gt;（目标已存在时拒绝；不覆盖已有版本）">
+                          <TextBlock Text="{Binding RestoreButtonText}" FontSize="11.5" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource AccentTextBrush}" />
+                        </Button>
+                        <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding RequestDeleteCommand}" Padding="9,5"
+                                IsVisible="{Binding !IsConfirmingDelete}">
+                          <TextBlock Text="永久删除" FontSize="11.5" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource DangerBrush}" />
+                        </Button>
+                        <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding ConfirmDeleteCommand}" Padding="9,5"
+                                IsVisible="{Binding IsConfirmingDelete}">
+                          <TextBlock Text="{Binding ConfirmDeleteLabel}" FontSize="11.5" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource DangerBrush}" />
+                        </Button>
+                        <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding CancelDeleteCommand}" Padding="9,5"
+                                IsVisible="{Binding IsConfirmingDelete}">
+                          <TextBlock Text="取消" FontSize="11.5" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource InkSecondaryBrush}" />
+                        </Button>
+                      </StackPanel>
+                    </Grid>
+                    <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding IsConfirmingDelete}"
+                               Text="{Binding DeleteHint}" />
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+
+          <TextBlock Classes="status" Classes.error="{Binding TrashMessageIsError}"
+                     Text="{Binding TrashMessage}" IsVisible="{Binding HasTrashMessage}" />
+        </StackPanel>
+      </Border>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

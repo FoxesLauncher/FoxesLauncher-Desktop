@@ -702,7 +702,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             return;
 
         CloseVersionLaunchPanel();
-        DeleteConfirmationText = $"确定删除版本“{version.Name}”吗？将永久删除 versions/{version.Id} 目录（含 mods、saves 与配置），无法恢复。";
+        DeleteConfirmationText = $"确定删除版本“{version.Name}”吗？将把 versions/{version.Id} 目录移到游戏目录的 trash/ 回收站（可在「游戏版本」页恢复或永久删除），不会删除其它版本或 assets 文件；该版本的启动设置会保留。";
         IsConfirmingDelete = true;
     }
 
@@ -723,11 +723,11 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         IsDeletingVersion = true;
         IsConfirmingDelete = false;
         DeleteConfirmationText = string.Empty;
-        AddLog($"正在删除版本 {version.Id} 的版本目录…");
+        AddLog($"正在删除版本 {version.Id} 的版本目录（移到回收站）…");
 
         try
         {
-            var result = await _instanceService.DeleteVersionAsync(_settings.GameDirectory, version.Id);
+            var result = await _instanceService.TrashVersionAsync(_settings.GameDirectory, version.Id);
             if (!result.Succeeded)
             {
                 var message = result.ErrorMessage ?? "删除版本失败。";
@@ -736,23 +736,11 @@ public sealed partial class HomePageViewModel : PageViewModelBase
                 return;
             }
 
-            AddLog($"已删除版本 {version.Id} 的版本目录（含 mods、saves 与配置）。");
-            try
-            {
-                await _versionLaunchOptionsService.DeleteAsync(version.Id);
-                _versionLaunchOptions.Remove(version.Id);
-            }
-            catch (Exception exception)
-            {
-                _logger.LogWarning(
-                    "删除版本 {VersionId} 后清理其启动设置失败：{ExceptionType}: {ExceptionMessage}",
-                    version.Id,
-                    exception.GetType().Name,
-                    SensitiveDataRedactor.RedactAndTruncate(exception.Message));
-            }
-
+            // 软删除：保留该版本的专属启动设置，恢复后继续生效；永久删除回收站条目时再清理。
+            var entryName = string.IsNullOrEmpty(result.EntryName) ? version.Id : result.EntryName!;
+            AddLog($"已删除版本 {version.Id}：已移到回收站 trash\\{entryName}（{result.FileCount} 个文件，{result.TotalBytes} 字节），可在「游戏版本」页恢复或永久删除。");
             await LoadAsync(isManualRefresh: false);
-            SetStatus($"已删除版本 {version.Id}。", HomeStatusTone.Success);
+            SetStatus($"已删除版本 {version.Id}（已移到回收站，可在「游戏版本」页恢复）。", HomeStatusTone.Success);
         }
         catch (OperationCanceledException)
         {

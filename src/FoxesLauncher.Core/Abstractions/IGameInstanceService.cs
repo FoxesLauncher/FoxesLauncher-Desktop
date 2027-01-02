@@ -2,7 +2,7 @@ using FoxesLauncher.Core.Models;
 
 namespace FoxesLauncher.Core.Abstractions;
 
-/// <summary>本地实例管理：统计/列出 mod、启用禁用与删除 mod、删除与重命名版本目录。</summary>
+/// <summary>本地实例管理：统计/列出 mod、启用禁用与删除 mod、删除/重命名版本目录与版本回收站。</summary>
 public interface IGameInstanceService
 {
     /// <summary>统计 versions/&lt;versionId&gt;/mods 下启用的 jar 数量（不含 .jar.disabled）；目录不存在或读取失败时返回 0。</summary>
@@ -34,6 +34,24 @@ public interface IGameInstanceService
     /// 拒绝链接形式的目录；不跟随链接，也不修改其它版本或 launcher_profiles.json。
     /// </summary>
     Task<InstanceDeleteResult> DeleteVersionAsync(string gameDirectory, string versionId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 把 versions/&lt;versionId&gt; 移到 &lt;游戏目录&gt;/trash/&lt;versionId&gt;-&lt;yyyyMMdd-HHmmss&gt;[-N]/&lt;versionId&gt;/（软删除，保留全部文件）。
+    /// 拒绝链接目录；不修改其它版本、libraries/assets、launcher_profiles.json 或按版本启动设置。
+    /// </summary>
+    Task<InstanceTrashResult> TrashVersionAsync(string gameDirectory, string versionId, CancellationToken cancellationToken = default);
+
+    /// <summary>列出回收站（trash/）中结构完整、非链接的版本条目，按移入时间倒序；目录不存在或无效时返回空列表。</summary>
+    Task<IReadOnlyList<TrashEntryInfo>> ListTrashAsync(string gameDirectory, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 把回收站条目恢复为 versions/&lt;原版本名&gt;（版本 JSON 与文件原样保留）；目标目录已存在、条目无效或为链接时失败，
+    /// 不覆盖已有版本、不改动回收站条目。成功后尽力清理空的条目目录。
+    /// </summary>
+    Task<InstanceRestoreResult> RestoreTrashAsync(string gameDirectory, string entryName, CancellationToken cancellationToken = default);
+
+    /// <summary>永久删除一个回收站条目（trash/&lt;entryName&gt; 整个目录），拒绝链接；不影响已安装版本。</summary>
+    Task<InstanceDeleteResult> DeleteTrashEntryAsync(string gameDirectory, string entryName, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// 把 versions/&lt;versionId&gt; 重命名为 versions/&lt;newVersionId&gt;：版本 JSON 改名为 &lt;newVersionId&gt;.json 并改写其中的 id，

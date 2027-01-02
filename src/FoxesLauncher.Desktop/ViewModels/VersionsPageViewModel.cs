@@ -49,6 +49,8 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
 
     public ObservableCollection<BackupEntryViewModel> Backups { get; } = [];
 
+    public ObservableCollection<TrashEntryViewModel> TrashEntries { get; } = [];
+
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
@@ -171,6 +173,26 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
 
     public string RenameVersionButtonText => IsRenamingVersion ? "正在重命名…" : "重命名版本";
 
+    // ── 回收站 ──
+
+    [ObservableProperty]
+    public partial bool HasTrash { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasTrashMessage { get; set; }
+
+    [ObservableProperty]
+    public partial string TrashMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool TrashMessageIsError { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
+    public partial bool IsOperatingTrash { get; set; }
+
     public override Task OnNavigatedToAsync() => LoadAsync();
 
     [RelayCommand]
@@ -197,6 +219,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         !IsRestoring &&
         !IsExportingModpack &&
         !IsRenamingVersion &&
+        !IsOperatingTrash &&
         HasVersions &&
         SelectedBackupVersion is { IsBroken: false } selected &&
         InstallRequestValidator.IsSafeVersionId(selected.Id);
@@ -205,7 +228,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     private async Task BackupSelectedVersionAsync()
     {
         var selected = SelectedBackupVersion;
-        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion)
+        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash)
             return;
 
         var gameDirectory = GameDirectory;
@@ -256,6 +279,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         !IsRestoring &&
         !IsExportingModpack &&
         !IsRenamingVersion &&
+        !IsOperatingTrash &&
         HasVersions &&
         SelectedExportVersion is { IsBroken: false } selected &&
         InstallRequestValidator.IsSafeVersionId(selected.Id);
@@ -264,7 +288,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     private async Task ExportModpackAsync()
     {
         var selected = SelectedExportVersion;
-        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion)
+        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash)
             return;
 
         var gameDirectory = GameDirectory;
@@ -331,6 +355,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         !IsRestoring &&
         !IsExportingModpack &&
         !IsRenamingVersion &&
+        !IsOperatingTrash &&
         HasVersions &&
         SelectedRenameVersion is { IsBroken: false } selected &&
         InstallRequestValidator.IsSafeVersionId(selected.Id);
@@ -339,7 +364,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     private async Task RenameVersionAsync()
     {
         var selected = SelectedRenameVersion;
-        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion)
+        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash)
             return;
 
         var gameDirectory = GameDirectory;
@@ -430,7 +455,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
 
     private async Task RestoreBackupAsync(BackupEntryViewModel item)
     {
-        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || item.IsRestoring)
+        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || item.IsRestoring)
             return;
 
         var gameDirectory = GameDirectory;
@@ -498,6 +523,8 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         ClearRenameMessage();
         Backups.Clear();
         HasBackups = false;
+        TrashEntries.Clear();
+        HasTrash = false;
 
         try
         {
@@ -528,6 +555,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
             SelectedExportVersion = mapped.FirstOrDefault(version => !version.IsBroken) ?? mapped.FirstOrDefault();
             SelectedRenameVersion = mapped.FirstOrDefault(version => !version.IsBroken) ?? mapped.FirstOrDefault();
             await LoadBackupsAsync(GameDirectory);
+            await LoadTrashAsync(GameDirectory);
         }
         catch (Exception exception)
         {
@@ -535,6 +563,8 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
             Versions.Clear();
             HasVersions = false;
             CountLabel = string.Empty;
+            TrashEntries.Clear();
+            HasTrash = false;
             HasError = true;
             ErrorMessage = "扫描游戏版本失败：" + exception.Message;
         }
@@ -564,6 +594,182 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
             HasBackups = false;
             SetBackupMessage("读取备份列表失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200), isError: true);
         }
+    }
+
+    private async Task LoadTrashAsync(string gameDirectory)
+    {
+        try
+        {
+            var entries = await _instanceService.ListTrashAsync(gameDirectory);
+            TrashEntries.Clear();
+            foreach (var info in entries)
+            {
+                TrashEntries.Add(new TrashEntryViewModel(
+                    info,
+                    RestoreTrashAsync,
+                    RequestDeleteTrash,
+                    ConfirmDeleteTrashAsync,
+                    CancelDeleteTrash));
+            }
+
+            HasTrash = TrashEntries.Count > 0;
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(
+                "读取回收站失败：{ExceptionType}: {ExceptionMessage}",
+                exception.GetType().Name,
+                SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
+            TrashEntries.Clear();
+            HasTrash = false;
+            SetTrashMessage("读取回收站失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200), isError: true);
+        }
+    }
+
+    private async Task RestoreTrashAsync(TrashEntryViewModel item)
+    {
+        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || item.IsBusy)
+            return;
+
+        var gameDirectory = GameDirectory;
+        if (!IsValidGameDirectory(gameDirectory))
+        {
+            SetTrashMessage("游戏目录尚未设置为有效的绝对路径，无法恢复版本。", isError: true);
+            return;
+        }
+
+        IsOperatingTrash = true;
+        item.IsBusy = true;
+        ClearTrashMessage();
+        try
+        {
+            var result = await _instanceService.RestoreTrashAsync(gameDirectory, item.EntryName);
+            if (!result.Succeeded)
+            {
+                var message = result.ErrorMessage ?? "从回收站恢复版本失败。";
+                SetTrashMessage(message, isError: true);
+                _logger.LogWarning("从回收站恢复版本失败：{EntryName}：{Message}", item.EntryName, message);
+                return;
+            }
+
+            var restoredId = result.VersionId;
+            _logger.LogInformation("已从回收站恢复版本：{EntryName} → {VersionId}", item.EntryName, restoredId);
+            await LoadAsync();
+            var restored = Versions.FirstOrDefault(version => string.Equals(version.Id, restoredId, StringComparison.OrdinalIgnoreCase));
+            if (restored is not null)
+            {
+                SelectedBackupVersion = restored;
+                SelectedExportVersion = restored;
+                SelectedRenameVersion = restored;
+            }
+
+            SetTrashMessage(
+                $"已从回收站恢复版本 {restoredId}（{result.FileCount} 个文件，{FormatSize(result.TotalBytes)}），已刷新版本列表。",
+                isError: false);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(exception, "从回收站恢复版本时出现未处理的异常：{EntryName}", item.EntryName);
+            SetTrashMessage("从回收站恢复版本失败：" + safeError, isError: true);
+        }
+        finally
+        {
+            item.IsBusy = false;
+            IsOperatingTrash = false;
+        }
+    }
+
+    private Task RequestDeleteTrash(TrashEntryViewModel item)
+    {
+        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || item.IsBusy)
+            return Task.CompletedTask;
+
+        foreach (var entry in TrashEntries)
+            entry.IsConfirmingDelete = ReferenceEquals(entry, item);
+        return Task.CompletedTask;
+    }
+
+    private void CancelDeleteTrash(TrashEntryViewModel item)
+    {
+        item.IsConfirmingDelete = false;
+    }
+
+    private async Task ConfirmDeleteTrashAsync(TrashEntryViewModel item)
+    {
+        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || item.IsBusy)
+            return;
+
+        var gameDirectory = GameDirectory;
+        if (!IsValidGameDirectory(gameDirectory))
+        {
+            SetTrashMessage("游戏目录尚未设置为有效的绝对路径，无法永久删除回收站条目。", isError: true);
+            return;
+        }
+
+        var hasInstalledSameId = Versions.Any(version => string.Equals(version.Id, item.VersionId, StringComparison.OrdinalIgnoreCase));
+        var hasOtherTrashSameId = TrashEntries.Any(entry => !ReferenceEquals(entry, item) && string.Equals(entry.VersionId, item.VersionId, StringComparison.OrdinalIgnoreCase));
+
+        IsOperatingTrash = true;
+        item.IsBusy = true;
+        ClearTrashMessage();
+        try
+        {
+            var result = await _instanceService.DeleteTrashEntryAsync(gameDirectory, item.EntryName);
+            if (!result.Succeeded)
+            {
+                var message = result.ErrorMessage ?? "永久删除回收站条目失败。";
+                SetTrashMessage(message, isError: true);
+                _logger.LogWarning("永久删除回收站条目失败：{EntryName}：{Message}", item.EntryName, message);
+                return;
+            }
+
+            if (!hasInstalledSameId && !hasOtherTrashSameId)
+            {
+                try
+                {
+                    await _versionLaunchOptionsService.DeleteAsync(item.VersionId);
+                }
+                catch (Exception exception)
+                {
+                    _logger.LogWarning(
+                        "永久删除回收站条目 {EntryName} 后清理版本 {VersionId} 的启动设置失败：{ExceptionType}: {ExceptionMessage}",
+                        item.EntryName,
+                        item.VersionId,
+                        exception.GetType().Name,
+                        SensitiveDataRedactor.RedactAndTruncate(exception.Message));
+                }
+            }
+
+            _logger.LogInformation("已永久删除回收站条目：{EntryName}（版本 {VersionId}）", item.EntryName, item.VersionId);
+            await LoadAsync();
+            SetTrashMessage($"已永久删除回收站条目 {item.EntryName}（版本 {item.VersionId}）。", isError: false);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(exception, "永久删除回收站条目时出现未处理的异常：{EntryName}", item.EntryName);
+            SetTrashMessage("永久删除回收站条目失败：" + safeError, isError: true);
+        }
+        finally
+        {
+            item.IsBusy = false;
+            IsOperatingTrash = false;
+        }
+    }
+
+    private void SetTrashMessage(string message, bool isError)
+    {
+        TrashMessage = SensitiveDataRedactor.RedactAndTruncate(message, 500);
+        TrashMessageIsError = isError;
+        HasTrashMessage = true;
+    }
+
+    private void ClearTrashMessage()
+    {
+        TrashMessage = string.Empty;
+        TrashMessageIsError = false;
+        HasTrashMessage = false;
     }
 
     private void SetBackupMessage(string message, bool isError)

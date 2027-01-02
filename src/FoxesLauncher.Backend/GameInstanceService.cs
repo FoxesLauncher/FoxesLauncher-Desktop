@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -9,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace FoxesLauncher.Backend;
 
 /// <summary>
-/// 本地实例管理：统计/列出版本目录 mods 中的文件、启用禁用与删除单个 mod、删除与重命名版本目录。
+/// 本地实例管理：统计/列出版本目录 mods 中的文件、启用禁用与删除单个 mod、删除/重命名版本目录与版本回收站。
 /// 只操作所选游戏目录的 versions/&lt;versionId&gt;；不会跟随链接，也不会触碰其它版本或 launcher_profiles.json。
 /// </summary>
 public sealed class GameInstanceService : IGameInstanceService
@@ -230,6 +231,385 @@ public sealed class GameInstanceService : IGameInstanceService
             _logger.LogWarning(exception, "删除版本目录失败：{VersionDirectory}", versionDirectory);
             return InstanceDeleteResult.Failure(
                 "删除版本目录失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300) + "。若游戏仍在运行，请先关闭游戏后重试。");
+        }
+    }
+
+    public async Task<InstanceTrashResult> TrashVersionAsync(string gameDirectory, string versionId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        if (!TryResolveVersionDirectory(gameDirectory, versionId, out var versionDirectory) ||
+            !TryResolveGameRoot(gameDirectory, out var root))
+            return InstanceTrashResult.Failure("版本 ID 或游戏目录无效，无法删除版本。");
+
+        if (!Directory.Exists(versionDirectory))
+            return InstanceTrashResult.Failure($"未找到版本目录 versions/{versionId}。");
+
+        var trashRoot = Path.Combine(root, "trash");
+        if (File.Exists(trashRoot))
+            return InstanceTrashResult.Failure("trash 路径不是目录，无法移入回收站。");
+        if (Directory.Exists(trashRoot) && IsReparsePoint(trashRoot))
+        {
+            _logger.LogWarning("拒绝使用链接形式的回收站目录：{TrashRoot}", trashRoot);
+            return InstanceTrashResult.Failure("回收站目录 trash 是链接（junction/符号链接），为避免误操作其它位置，已取消删除。");
+        }
+
+        if (IsReparsePoint(versionDirectory))
+        {
+            _logger.LogWarning("拒绝移动链接形式的版本目录：{VersionDirectory}", versionDirectory);
+            return InstanceTrashResult.Failure("版本目录是链接（junction/符号链接），为避免误删其它位置的文件，已取消删除。");
+        }
+
+        return await Task.Run(
+            () => TrashVersionCore(root, trashRoot, versionDirectory, versionId, cancellationToken),
+            cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<IReadOnlyList<TrashEntryInfo>> ListTrashAsync(string gameDirectory, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!TryResolveGameRoot(gameDirectory, out var root))
+            return [];
+
+        return await Task.Run(() => ListTrashCore(root, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<InstanceRestoreResult> RestoreTrashAsync(string gameDirectory, string entryName, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!TryResolveGameRoot(gameDirectory, out var root))
+            return InstanceRestoreResult.Failure("游戏目录或回收站条目无效，无法恢复版本。");
+        if (!IsSafeTrashEntryName(entryName))
+            return InstanceRestoreResult.Failure("回收站条目名称无效，无法恢复版本。");
+
+        return await Task.Run(() => RestoreTrashCore(root, entryName, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<InstanceDeleteResult> DeleteTrashEntryAsync(string gameDirectory, string entryName, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!TryResolveGameRoot(gameDirectory, out var root))
+            return InstanceDeleteResult.Failure("游戏目录或回收站条目无效，无法永久删除。");
+        if (!IsSafeTrashEntryName(entryName))
+            return InstanceDeleteResult.Failure("回收站条目名称无效，无法永久删除。");
+
+        var trashRoot = Path.Combine(root, "trash");
+        var entryDirectory = Path.Combine(trashRoot, entryName);
+        if (!Directory.Exists(trashRoot) || IsReparsePoint(trashRoot) ||
+            !Directory.Exists(entryDirectory) || IsReparsePoint(entryDirectory))
+            return InstanceDeleteResult.Failure($"未找到回收站条目：{entryName}。");
+
+        try
+        {
+            await Task.Run(() => Directory.Delete(entryDirectory, recursive: true), cancellationToken).ConfigureAwait(false);
+            _logger.LogInformation("已永久删除回收站条目：trash/{EntryName}", entryName);
+            return InstanceDeleteResult.Success(entryDirectory);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(exception, "永久删除回收站条目失败：{EntryDirectory}", entryDirectory);
+            return InstanceDeleteResult.Failure(
+                "永久删除回收站条目失败（可能正被占用或没有权限）：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300) + "。");
+        }
+    }
+
+    private InstanceTrashResult TrashVersionCore(
+        string root,
+        string trashRoot,
+        string versionDirectory,
+        string versionId,
+        CancellationToken cancellationToken)
+    {
+        int fileCount;
+        long totalBytes;
+        try
+        {
+            MeasureDirectory(versionDirectory, out fileCount, out totalBytes, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return InstanceTrashResult.Failure(
+                "统计版本文件失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200) + "。");
+        }
+
+        string entryName;
+        string entryDirectory;
+        try
+        {
+            Directory.CreateDirectory(trashRoot);
+            entryName = CreateUniqueTrashEntryName(trashRoot, versionId);
+            entryDirectory = Path.Combine(trashRoot, entryName);
+            Directory.CreateDirectory(entryDirectory);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(exception, "创建回收站目录失败：{TrashRoot}", trashRoot);
+            return InstanceTrashResult.Failure(
+                "创建回收站目录失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200) + "。");
+        }
+
+        var targetDirectory = Path.Combine(entryDirectory, versionId);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Directory.Move(versionDirectory, targetDirectory);
+        }
+        catch (OperationCanceledException)
+        {
+            TryDeleteEmptyDirectory(entryDirectory);
+            throw;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            TryDeleteEmptyDirectory(entryDirectory);
+            _logger.LogWarning(exception, "移到回收站失败：{Source} → {Target}", versionDirectory, targetDirectory);
+            return InstanceTrashResult.Failure(
+                "删除版本失败（可能正被游戏占用或没有权限）：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300) +
+                "。若游戏仍在运行，请先关闭游戏后重试。");
+        }
+
+        _logger.LogInformation(
+            "已将版本移到回收站：versions/{VersionId} → trash/{EntryName}（{FileCount} 个文件，{TotalBytes} 字节）",
+            versionId,
+            entryName,
+            fileCount,
+            totalBytes);
+        return InstanceTrashResult.Success(entryName, versionId, entryDirectory, fileCount, totalBytes);
+    }
+
+    private List<TrashEntryInfo> ListTrashCore(string root, CancellationToken cancellationToken)
+    {
+        var entries = new List<TrashEntryInfo>();
+        var trashRoot = Path.Combine(root, "trash");
+        try
+        {
+            if (!Directory.Exists(trashRoot) || IsReparsePoint(trashRoot))
+                return entries;
+
+            foreach (var entryDirectory in Directory.EnumerateDirectories(trashRoot))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var entryName = Path.GetFileName(entryDirectory);
+                    if (string.IsNullOrEmpty(entryName) || !IsSafeTrashEntryName(entryName) || IsReparsePoint(entryDirectory))
+                        continue;
+
+                    var versionDirectories = Directory.EnumerateDirectories(entryDirectory)
+                        .Where(candidate => !IsReparsePoint(candidate) && InstallRequestValidator.IsSafeVersionId(Path.GetFileName(candidate)))
+                        .ToList();
+                    if (versionDirectories.Count != 1)
+                        continue;
+
+                    var versionDirectory = versionDirectories[0];
+                    var versionId = Path.GetFileName(versionDirectory);
+                    MeasureDirectory(versionDirectory, out var fileCount, out var sizeBytes, cancellationToken);
+                    var trashedAt = new DateTimeOffset(Directory.GetLastWriteTimeUtc(entryDirectory), TimeSpan.Zero);
+                    entries.Add(new TrashEntryInfo
+                    {
+                        EntryName = entryName,
+                        VersionId = versionId,
+                        TrashDirectory = entryDirectory,
+                        FileCount = fileCount,
+                        SizeBytes = sizeBytes,
+                        TrashedAt = trashedAt
+                    });
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    _logger.LogDebug("读取回收站条目失败：{EntryDirectory}：{ErrorType}", entryDirectory, exception.GetType().Name);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogDebug("读取回收站失败：{TrashRoot}：{ErrorType}", trashRoot, exception.GetType().Name);
+            return [];
+        }
+
+        return entries
+            .OrderByDescending(entry => entry.TrashedAt)
+            .ThenByDescending(entry => entry.EntryName, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private InstanceRestoreResult RestoreTrashCore(string root, string entryName, CancellationToken cancellationToken)
+    {
+        var trashRoot = Path.Combine(root, "trash");
+        var entryDirectory = Path.Combine(trashRoot, entryName);
+        if (!Directory.Exists(trashRoot) || IsReparsePoint(trashRoot) ||
+            !Directory.Exists(entryDirectory) || IsReparsePoint(entryDirectory))
+            return InstanceRestoreResult.Failure($"未找到回收站条目：{entryName}。");
+
+        List<string> versionDirectories;
+        try
+        {
+            versionDirectories = Directory.EnumerateDirectories(entryDirectory)
+                .Where(candidate => !IsReparsePoint(candidate) && InstallRequestValidator.IsSafeVersionId(Path.GetFileName(candidate)))
+                .ToList();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return InstanceRestoreResult.Failure(
+                "读取回收站条目失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200) + "。");
+        }
+
+        if (versionDirectories.Count == 0)
+            return InstanceRestoreResult.Failure("回收站条目无效：未找到版本目录，无法恢复。");
+        if (versionDirectories.Count > 1)
+            return InstanceRestoreResult.Failure("回收站条目包含多个版本目录，无法自动恢复。");
+
+        var sourceDirectory = versionDirectories[0];
+        var versionId = Path.GetFileName(sourceDirectory);
+        if (!InstallRequestValidator.IsSafeVersionId(versionId) || IsReparsePoint(sourceDirectory))
+            return InstanceRestoreResult.Failure("回收站条目中的版本目录无效，无法恢复。");
+
+        var versionsRoot = Path.Combine(root, "versions");
+        if (Directory.Exists(versionsRoot) && IsReparsePoint(versionsRoot))
+            return InstanceRestoreResult.Failure("versions 目录是链接（junction/符号链接），无法恢复版本。");
+        if (!TryResolveVersionDirectory(root, versionId, out var targetDirectory))
+            return InstanceRestoreResult.Failure("版本 ID 无效，无法恢复版本。");
+        if (Directory.Exists(targetDirectory) || File.Exists(targetDirectory))
+            return InstanceRestoreResult.Failure($"无法恢复版本“{versionId}”：versions/{versionId} 已存在，请先重命名或删除现有版本。");
+
+        int fileCount;
+        long totalBytes;
+        try
+        {
+            MeasureDirectory(sourceDirectory, out fileCount, out totalBytes, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return InstanceRestoreResult.Failure(
+                "统计回收站版本文件失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200) + "。");
+        }
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Directory.Move(sourceDirectory, targetDirectory);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(exception, "从回收站恢复版本失败：{Source} → {Target}", sourceDirectory, targetDirectory);
+            return InstanceRestoreResult.Failure(
+                "从回收站恢复版本失败（可能正被占用或没有权限）：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300) + "。");
+        }
+
+        TryDeleteEmptyDirectory(entryDirectory);
+        _logger.LogInformation(
+            "已从回收站恢复版本：trash/{EntryName} → versions/{VersionId}（{FileCount} 个文件，{TotalBytes} 字节）",
+            entryName,
+            versionId,
+            fileCount,
+            totalBytes);
+        return InstanceRestoreResult.Success(versionId, fileCount, totalBytes);
+    }
+
+    private static bool TryResolveGameRoot(string gameDirectory, out string root)
+    {
+        root = string.Empty;
+        if (string.IsNullOrWhiteSpace(gameDirectory) || !Path.IsPathFullyQualified(gameDirectory))
+            return false;
+
+        try
+        {
+            root = ProjBobcatGameLauncher.NormalizeDirectory(gameDirectory);
+            return true;
+        }
+        catch (Exception exception) when (exception is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return false;
+        }
+    }
+
+    private static string CreateUniqueTrashEntryName(string trashRoot, string versionId)
+    {
+        var baseName = $"{versionId}-{DateTimeOffset.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture)}";
+        for (var attempt = 1; attempt <= 200; attempt++)
+        {
+            var candidate = attempt == 1 ? baseName : $"{baseName}-{attempt}";
+            if (!Directory.Exists(Path.Combine(trashRoot, candidate)))
+                return candidate;
+        }
+
+        throw new IOException("无法生成唯一的回收站条目名。");
+    }
+
+    private static bool IsSafeTrashEntryName(string? entryName)
+    {
+        if (string.IsNullOrWhiteSpace(entryName) || entryName.Length > 200 || entryName != entryName.Trim())
+            return false;
+        if (entryName.Contains('/') || entryName.Contains('\\'))
+            return false;
+        if (entryName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+            return false;
+        return ModrinthModpackImportService.TryNormalizeRelativePath(entryName, out _);
+    }
+
+    private static void MeasureDirectory(string directory, out int fileCount, out long totalBytes, CancellationToken cancellationToken)
+    {
+        fileCount = 0;
+        totalBytes = 0;
+        var pending = new Stack<string>();
+        pending.Push(directory);
+        while (pending.Count > 0)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var current = pending.Pop();
+            foreach (var entry in Directory.EnumerateFileSystemEntries(current))
+            {
+                if (IsReparsePoint(entry))
+                    continue;
+                if (Directory.Exists(entry))
+                {
+                    pending.Push(entry);
+                }
+                else
+                {
+                    fileCount++;
+                    totalBytes += new FileInfo(entry).Length;
+                }
+            }
+        }
+    }
+
+    private static void TryDeleteEmptyDirectory(string directory)
+    {
+        try
+        {
+            if (!Directory.Exists(directory))
+                return;
+            if (Directory.EnumerateFileSystemEntries(directory).Any())
+                return;
+            Directory.Delete(directory, recursive: false);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
         }
     }
 

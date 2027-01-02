@@ -765,6 +765,67 @@ internal sealed class FakeGameInstanceService : IGameInstanceService
             : DeleteHandler(gameDirectory, versionId);
     }
 
+    public Func<string, string, Task<InstanceTrashResult>>? TrashHandler { get; set; }
+
+    public int TrashCount { get; private set; }
+
+    public string? LastTrashGameDirectory { get; private set; }
+
+    public string? LastTrashVersionId { get; private set; }
+
+    public Func<string, Task<IReadOnlyList<TrashEntryInfo>>>? ListTrashHandler { get; set; }
+
+    public List<string> ListTrashRequests { get; } = [];
+
+    public IReadOnlyList<TrashEntryInfo> TrashEntries { get; set; } = [];
+
+    public Func<string, string, Task<InstanceRestoreResult>>? RestoreTrashHandler { get; set; }
+
+    public List<(string GameDirectory, string EntryName)> RestoreTrashRequests { get; } = [];
+
+    public Func<string, string, Task<InstanceDeleteResult>>? DeleteTrashHandler { get; set; }
+
+    public List<(string GameDirectory, string EntryName)> DeleteTrashRequests { get; } = [];
+
+    public Task<InstanceTrashResult> TrashVersionAsync(string gameDirectory, string versionId, CancellationToken cancellationToken = default)
+    {
+        TrashCount++;
+        LastTrashGameDirectory = gameDirectory;
+        LastTrashVersionId = versionId;
+        if (TrashHandler is not null)
+            return TrashHandler(gameDirectory, versionId);
+
+        var entryName = $"{versionId}-20270102-120000";
+        return Task.FromResult(InstanceTrashResult.Success(
+            entryName,
+            versionId,
+            Path.Combine(gameDirectory, "trash", entryName),
+            4,
+            4096));
+    }
+
+    public Task<IReadOnlyList<TrashEntryInfo>> ListTrashAsync(string gameDirectory, CancellationToken cancellationToken = default)
+    {
+        ListTrashRequests.Add(gameDirectory);
+        return ListTrashHandler is null ? Task.FromResult(TrashEntries) : ListTrashHandler(gameDirectory);
+    }
+
+    public Task<InstanceRestoreResult> RestoreTrashAsync(string gameDirectory, string entryName, CancellationToken cancellationToken = default)
+    {
+        RestoreTrashRequests.Add((gameDirectory, entryName));
+        return RestoreTrashHandler is null
+            ? Task.FromResult(InstanceRestoreResult.Success("1.20.1", 4, 4096))
+            : RestoreTrashHandler(gameDirectory, entryName);
+    }
+
+    public Task<InstanceDeleteResult> DeleteTrashEntryAsync(string gameDirectory, string entryName, CancellationToken cancellationToken = default)
+    {
+        DeleteTrashRequests.Add((gameDirectory, entryName));
+        return DeleteTrashHandler is null
+            ? Task.FromResult(InstanceDeleteResult.Success(Path.Combine(gameDirectory, "trash", entryName)))
+            : DeleteTrashHandler(gameDirectory, entryName);
+    }
+
     public Func<string, string, string, Task<InstanceRenameResult>>? RenameHandler { get; set; }
 
     public List<(string GameDirectory, string VersionId, string NewVersionId)> RenameRequests { get; } = [];
