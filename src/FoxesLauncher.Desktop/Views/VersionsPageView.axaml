@@ -177,6 +177,74 @@
         </ItemsControl.ItemTemplate>
       </ItemsControl>
 
+      <!-- 批量操作 -->
+      <Border Classes="card" Padding="20" Margin="0,4,0,0" IsVisible="{Binding IsBatchCardVisible}">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="3">
+            <TextBlock Classes="section-title" Text="批量操作" />
+            <TextBlock Classes="helper" TextWrapping="Wrap" MaxWidth="940"
+                       Text="勾选多个版本后可一次批量备份或一次移到回收站：批量备份会为每个选中版本各生成一个 backups/ 下的 .zip；批量移到回收站会把 versions/&lt;版本名&gt; 移到 trash/（保留全部文件与专属启动设置，可在下方「回收站」恢复或永久删除）。损坏的版本不能批量操作；操作按版本逐个执行，个别失败时其余版本仍会继续处理并在下方汇总。" />
+          </StackPanel>
+
+          <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                  BorderThickness="1" CornerRadius="10" Padding="10,6">
+            <ItemsControl ItemsSource="{Binding BatchVersions}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel Orientation="Horizontal" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:BatchVersionOptionViewModel">
+                  <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}" IsEnabled="{Binding IsCheckBoxEnabled}"
+                            Margin="0,2,20,2" MinWidth="240">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold" />
+                      <TextBlock Text="{Binding DetailLabel}" FontSize="11"
+                                 Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </CheckBox>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Border>
+
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <Button Theme="{StaticResource PrimaryButtonTheme}" Command="{Binding BatchBackupCommand}" Padding="14,8"
+                    ToolTip.Tip="为每个勾选的版本各生成一个 backups/ 下的 zip（逐个备份；单文件与总量上限同单个备份）">
+              <TextBlock Text="{Binding BatchBackupButtonText}" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFFFFF" />
+            </Button>
+            <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding RequestBatchTrashCommand}" Padding="14,8"
+                    ToolTip.Tip="把勾选的版本移到游戏目录的 trash/ 回收站（保留全部文件与专属启动设置；可在「回收站」恢复或永久删除）">
+              <TextBlock Text="{Binding BatchTrashButtonText}" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource DangerBrush}" />
+            </Button>
+            <TextBlock Classes="helper" VerticalAlignment="Center" Text="{Binding BatchSelectionLabel}" />
+          </StackPanel>
+
+          <Border IsVisible="{Binding IsConfirmingBatchTrash}"
+                  Background="{DynamicResource DangerSoftBrush}"
+                  BorderBrush="#F2C9C2" BorderThickness="1" CornerRadius="10" Padding="10,8">
+            <StackPanel Spacing="6">
+              <TextBlock Text="{Binding BatchTrashConfirmationText}" FontSize="11.5" LineHeight="17"
+                         Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding ConfirmBatchTrashCommand}" Padding="8,4">
+                  <TextBlock Text="确认移到回收站" FontSize="11.5" FontWeight="SemiBold"
+                             Foreground="{DynamicResource DangerBrush}" />
+                </Button>
+                <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding CancelBatchTrashCommand}" Padding="8,4">
+                  <TextBlock Text="取消" FontSize="11.5" FontWeight="SemiBold"
+                             Foreground="{DynamicResource InkSecondaryBrush}" />
+                </Button>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <TextBlock Classes="status" Classes.error="{Binding BatchMessageIsError}"
+                     Text="{Binding BatchMessage}" IsVisible="{Binding HasBatchMessage}" />
+        </StackPanel>
+      </Border>
+
       <!-- 重命名版本 -->
       <Border Classes="card" Padding="20" Margin="0,4,0,0">
         <StackPanel Spacing="12">

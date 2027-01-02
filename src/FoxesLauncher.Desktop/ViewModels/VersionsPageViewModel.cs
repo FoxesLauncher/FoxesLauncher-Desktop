@@ -11,7 +11,7 @@ namespace FoxesLauncher.Desktop.ViewModels;
 
 /// <summary>
 /// “游戏版本”页：扫描当前游戏目录中由 ProjBobcat 能识别到的版本，并展示加载器、Java 要求与损坏原因；
-/// 同时提供实例 zip 备份与从备份恢复（恢复只新建版本目录，不覆盖已有版本）、导出 Modrinth 整合包与重命名版本。
+/// 同时提供实例 zip 备份与从备份恢复（恢复只新建版本目录，不覆盖已有版本）、导出 Modrinth 整合包、重命名版本、批量备份与批量移到回收站。
 /// </summary>
 public sealed partial class VersionsPageViewModel : PageViewModelBase
 {
@@ -23,6 +23,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     private readonly IGameInstanceService _instanceService;
     private readonly IVersionLaunchOptionsService _versionLaunchOptionsService;
     private readonly ILogger<VersionsPageViewModel> _logger;
+    private readonly List<VersionOptionViewModel> _pendingBatchTrashVersions = [];
 
     public VersionsPageViewModel(
         IGameLauncher launcher,
@@ -51,16 +52,27 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
 
     public ObservableCollection<TrashEntryViewModel> TrashEntries { get; } = [];
 
+    public ObservableCollection<BatchVersionOptionViewModel> BatchVersions { get; } = [];
+
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
     [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(BatchBackupCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
     public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
     [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(BatchBackupCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelBatchTrashCommand))]
     public partial bool HasVersions { get; set; }
 
     [ObservableProperty]
@@ -92,12 +104,22 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
     [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
     [NotifyPropertyChangedFor(nameof(BackupButtonText))]
+    [NotifyCanExecuteChangedFor(nameof(BatchBackupCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
     public partial bool IsBackingUp { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
     [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(BatchBackupCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
     public partial bool IsRestoring { get; set; }
 
     [ObservableProperty]
@@ -132,7 +154,13 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
     [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
     [NotifyPropertyChangedFor(nameof(ExportModpackButtonText))]
+    [NotifyCanExecuteChangedFor(nameof(BatchBackupCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
     public partial bool IsExportingModpack { get; set; }
 
     [ObservableProperty]
@@ -160,6 +188,11 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
     [NotifyPropertyChangedFor(nameof(RenameVersionButtonText))]
+    [NotifyCanExecuteChangedFor(nameof(BatchBackupCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
     public partial bool IsRenamingVersion { get; set; }
 
     [ObservableProperty]
@@ -191,13 +224,91 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
     [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
     [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(BatchBackupCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
     public partial bool IsOperatingTrash { get; set; }
+
+    // ── 批量操作 ──
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
+    [NotifyPropertyChangedFor(nameof(IsOperatingBatch))]
+    [NotifyPropertyChangedFor(nameof(BatchBackupButtonText))]
+    [NotifyCanExecuteChangedFor(nameof(BatchBackupCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
+    public partial bool IsBackingUpBatch { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
+    [NotifyPropertyChangedFor(nameof(IsOperatingBatch))]
+    [NotifyPropertyChangedFor(nameof(BatchTrashButtonText))]
+    [NotifyCanExecuteChangedFor(nameof(BatchBackupCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RefreshCommand))]
+    public partial bool IsDeletingBatch { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBatchCardVisible))]
+    public partial bool HasBatchVersions { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsBatchCardVisible))]
+    public partial bool HasBatchMessage { get; set; }
+
+    [ObservableProperty]
+    public partial string BatchMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool BatchMessageIsError { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RenameVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(RequestBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ConfirmBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelBatchTrashCommand))]
+    [NotifyCanExecuteChangedFor(nameof(BatchBackupCommand))]
+    public partial bool IsConfirmingBatchTrash { get; set; }
+
+    [ObservableProperty]
+    public partial string BatchTrashConfirmationText { get; set; } = string.Empty;
+
+    public bool IsOperatingBatch => IsBackingUpBatch || IsDeletingBatch;
+
+    public int SelectedBatchCount => BatchVersions.Count(item => item.IsSelected);
+
+    public bool HasBatchSelection => SelectedBatchCount > 0;
+
+    /// <summary>全部可选版本被移走后仍显示卡片，确保批量结果汇总可见。</summary>
+    public bool IsBatchCardVisible => HasBatchVersions || HasBatchMessage;
+
+    public string BatchSelectionLabel => SelectedBatchCount == 0 ? "尚未勾选版本" : $"已勾选 {SelectedBatchCount} 个版本";
+
+    public string BatchBackupButtonText => IsBackingUpBatch ? "正在备份…" : "批量备份所选版本";
+
+    public string BatchTrashButtonText => IsDeletingBatch ? "正在移到回收站…" : "批量移到回收站";
 
     public override Task OnNavigatedToAsync() => LoadAsync();
 
-    [RelayCommand]
+    [RelayCommand(CanExecute = nameof(CanRefresh))]
     private async Task RefreshAsync()
     {
+        if (!CanRefresh())
+            return;
+
         await LoadAsync();
     }
 
@@ -220,6 +331,8 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         !IsExportingModpack &&
         !IsRenamingVersion &&
         !IsOperatingTrash &&
+        !IsOperatingBatch &&
+        !IsConfirmingBatchTrash &&
         HasVersions &&
         SelectedBackupVersion is { IsBroken: false } selected &&
         InstallRequestValidator.IsSafeVersionId(selected.Id);
@@ -228,7 +341,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     private async Task BackupSelectedVersionAsync()
     {
         var selected = SelectedBackupVersion;
-        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash)
+        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || IsOperatingBatch || IsConfirmingBatchTrash)
             return;
 
         var gameDirectory = GameDirectory;
@@ -280,6 +393,8 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         !IsExportingModpack &&
         !IsRenamingVersion &&
         !IsOperatingTrash &&
+        !IsOperatingBatch &&
+        !IsConfirmingBatchTrash &&
         HasVersions &&
         SelectedExportVersion is { IsBroken: false } selected &&
         InstallRequestValidator.IsSafeVersionId(selected.Id);
@@ -288,7 +403,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     private async Task ExportModpackAsync()
     {
         var selected = SelectedExportVersion;
-        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash)
+        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || IsOperatingBatch || IsConfirmingBatchTrash)
             return;
 
         var gameDirectory = GameDirectory;
@@ -356,6 +471,8 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         !IsExportingModpack &&
         !IsRenamingVersion &&
         !IsOperatingTrash &&
+        !IsOperatingBatch &&
+        !IsConfirmingBatchTrash &&
         HasVersions &&
         SelectedRenameVersion is { IsBroken: false } selected &&
         InstallRequestValidator.IsSafeVersionId(selected.Id);
@@ -364,7 +481,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     private async Task RenameVersionAsync()
     {
         var selected = SelectedRenameVersion;
-        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash)
+        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || IsOperatingBatch || IsConfirmingBatchTrash)
             return;
 
         var gameDirectory = GameDirectory;
@@ -455,7 +572,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
 
     private async Task RestoreBackupAsync(BackupEntryViewModel item)
     {
-        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || item.IsRestoring)
+        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || IsOperatingBatch || IsConfirmingBatchTrash || item.IsRestoring)
             return;
 
         var gameDirectory = GameDirectory;
@@ -525,6 +642,13 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         HasBackups = false;
         TrashEntries.Clear();
         HasTrash = false;
+        BatchVersions.Clear();
+        HasBatchVersions = false;
+        _pendingBatchTrashVersions.Clear();
+        IsConfirmingBatchTrash = false;
+        BatchTrashConfirmationText = string.Empty;
+        ClearBatchMessage();
+        OnBatchSelectionChanged();
 
         try
         {
@@ -554,6 +678,12 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
             SelectedBackupVersion = mapped.FirstOrDefault(version => !version.IsBroken) ?? mapped.FirstOrDefault();
             SelectedExportVersion = mapped.FirstOrDefault(version => !version.IsBroken) ?? mapped.FirstOrDefault();
             SelectedRenameVersion = mapped.FirstOrDefault(version => !version.IsBroken) ?? mapped.FirstOrDefault();
+            BatchVersions.Clear();
+            foreach (var version in mapped)
+                BatchVersions.Add(new BatchVersionOptionViewModel(version, OnBatchSelectionChanged));
+            HasBatchVersions = BatchVersions.Any(item => item.IsSelectable);
+            OnBatchSelectionChanged();
+            UpdateBatchSelectionEnabled();
             await LoadBackupsAsync(GameDirectory);
             await LoadTrashAsync(GameDirectory);
         }
@@ -565,6 +695,9 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
             CountLabel = string.Empty;
             TrashEntries.Clear();
             HasTrash = false;
+            BatchVersions.Clear();
+            HasBatchVersions = false;
+            OnBatchSelectionChanged();
             HasError = true;
             ErrorMessage = "扫描游戏版本失败：" + exception.Message;
         }
@@ -628,7 +761,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
 
     private async Task RestoreTrashAsync(TrashEntryViewModel item)
     {
-        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || item.IsBusy)
+        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || IsOperatingBatch || IsConfirmingBatchTrash || item.IsBusy)
             return;
 
         var gameDirectory = GameDirectory;
@@ -682,7 +815,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
 
     private Task RequestDeleteTrash(TrashEntryViewModel item)
     {
-        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || item.IsBusy)
+        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || IsOperatingBatch || IsConfirmingBatchTrash || item.IsBusy)
             return Task.CompletedTask;
 
         foreach (var entry in TrashEntries)
@@ -697,7 +830,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
 
     private async Task ConfirmDeleteTrashAsync(TrashEntryViewModel item)
     {
-        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || item.IsBusy)
+        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || IsRenamingVersion || IsOperatingTrash || IsOperatingBatch || IsConfirmingBatchTrash || item.IsBusy)
             return;
 
         var gameDirectory = GameDirectory;
@@ -770,6 +903,287 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         TrashMessage = string.Empty;
         TrashMessageIsError = false;
         HasTrashMessage = false;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanBatchBackup))]
+    private async Task BatchBackupAsync()
+    {
+        var selected = GetSelectedBatchVersions();
+        if (!CanBatchBackup() || selected.Count == 0)
+            return;
+
+        var gameDirectory = GameDirectory;
+        if (!IsValidGameDirectory(gameDirectory))
+        {
+            SetBatchMessage("游戏目录尚未设置为有效的绝对路径，无法批量备份。", isError: true);
+            return;
+        }
+
+        IsBackingUpBatch = true;
+        ClearBatchMessage();
+        var succeeded = new List<string>();
+        var failures = new List<string>();
+        try
+        {
+            foreach (var version in selected)
+            {
+                try
+                {
+                    var result = await _backupService.BackupAsync(new InstanceBackupRequest
+                    {
+                        GameDirectory = gameDirectory,
+                        VersionId = version.Id
+                    });
+                    if (result.Succeeded)
+                    {
+                        succeeded.Add(version.Id);
+                        _logger.LogInformation("已备份实例（批量）：{VersionId} → {BackupPath}", version.Id, result.BackupFilePath);
+                    }
+                    else
+                    {
+                        var message = SensitiveDataRedactor.RedactAndTruncate(result.ErrorMessage ?? "备份实例失败。", 120);
+                        failures.Add($"{version.Id}（{message}）");
+                        _logger.LogWarning("批量备份实例失败：{VersionId}：{Message}", version.Id, message);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message, 120);
+                    failures.Add($"{version.Id}（{safeError}）");
+                    _logger.LogError(exception, "批量备份实例时出现未处理的异常：{VersionId}", version.Id);
+                }
+            }
+
+            if (succeeded.Count > 0)
+                await LoadBackupsAsync(gameDirectory);
+
+            if (failures.Count == 0)
+            {
+                SetBatchMessage(
+                    $"已批量备份 {succeeded.Count} 个版本：{string.Join("、", succeeded)}；备份文件已写入 backups/。",
+                    isError: false);
+            }
+            else if (succeeded.Count == 0)
+            {
+                SetBatchMessage($"批量备份失败：{string.Join("；", failures)}", isError: true);
+            }
+            else
+            {
+                SetBatchMessage(
+                    $"批量备份完成：成功 {succeeded.Count} 个（{string.Join("、", succeeded)}），失败 {failures.Count} 个：{string.Join("；", failures)}。",
+                    isError: true);
+            }
+        }
+        finally
+        {
+            IsBackingUpBatch = false;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRequestBatchTrash))]
+    private void RequestBatchTrash()
+    {
+        if (!CanRequestBatchTrash())
+            return;
+
+        var selected = GetSelectedBatchVersions();
+        if (selected.Count == 0)
+            return;
+
+        _pendingBatchTrashVersions.Clear();
+        _pendingBatchTrashVersions.AddRange(selected);
+        BatchTrashConfirmationText =
+            $"将把所选 {selected.Count} 个版本移到游戏目录的 trash/ 回收站：{string.Join("、", selected.Select(version => version.Id))}（含 mods、config、saves 等全部文件；专属启动设置保留，可在下方「回收站」恢复或永久删除）。";
+        IsConfirmingBatchTrash = true;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanCancelBatchTrash))]
+    private void CancelBatchTrash()
+    {
+        _pendingBatchTrashVersions.Clear();
+        IsConfirmingBatchTrash = false;
+        BatchTrashConfirmationText = string.Empty;
+    }
+
+    [RelayCommand(CanExecute = nameof(CanConfirmBatchTrash))]
+    private async Task ConfirmBatchTrashAsync()
+    {
+        if (!CanConfirmBatchTrash() || _pendingBatchTrashVersions.Count == 0)
+            return;
+
+        var versions = _pendingBatchTrashVersions.ToList();
+        _pendingBatchTrashVersions.Clear();
+        var gameDirectory = GameDirectory;
+        if (!IsValidGameDirectory(gameDirectory))
+        {
+            IsConfirmingBatchTrash = false;
+            BatchTrashConfirmationText = string.Empty;
+            SetBatchMessage("游戏目录尚未设置为有效的绝对路径，无法批量移到回收站。", isError: true);
+            return;
+        }
+
+        IsDeletingBatch = true;
+        IsConfirmingBatchTrash = false;
+        BatchTrashConfirmationText = string.Empty;
+        ClearBatchMessage();
+        var succeeded = new List<string>();
+        var failures = new List<string>();
+        var totalFiles = 0;
+        long totalBytes = 0;
+        try
+        {
+            foreach (var version in versions)
+            {
+                try
+                {
+                    var result = await _instanceService.TrashVersionAsync(gameDirectory, version.Id);
+                    if (result.Succeeded)
+                    {
+                        var entryName = string.IsNullOrEmpty(result.EntryName) ? version.Id : result.EntryName!;
+                        succeeded.Add($"{version.Id} → trash\\{entryName}");
+                        totalFiles += result.FileCount;
+                        totalBytes += result.TotalBytes;
+                        _logger.LogInformation(
+                            "已把版本移到回收站（批量）：{VersionId} → trash/{EntryName}（{FileCount} 个文件，{TotalBytes} 字节）",
+                            version.Id,
+                            entryName,
+                            result.FileCount,
+                            result.TotalBytes);
+                    }
+                    else
+                    {
+                        var message = SensitiveDataRedactor.RedactAndTruncate(result.ErrorMessage ?? "删除版本失败。", 120);
+                        failures.Add($"{version.Id}（{message}）");
+                        _logger.LogWarning("批量移到回收站失败：{VersionId}：{Message}", version.Id, message);
+                    }
+                }
+                catch (Exception exception)
+                {
+                    var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message, 120);
+                    failures.Add($"{version.Id}（{safeError}）");
+                    _logger.LogError(exception, "批量移到回收站时出现未处理的异常：{VersionId}", version.Id);
+                }
+            }
+
+            await LoadAsync();
+
+            if (failures.Count == 0)
+            {
+                SetBatchMessage(
+                    $"已把 {succeeded.Count} 个版本移到回收站（共 {totalFiles} 个文件，{FormatSize(totalBytes)}）：{string.Join("；", succeeded)}。可在下方「回收站」恢复或永久删除。",
+                    isError: false);
+            }
+            else if (succeeded.Count == 0)
+            {
+                SetBatchMessage($"批量移到回收站失败：{string.Join("；", failures)}", isError: true);
+            }
+            else
+            {
+                SetBatchMessage(
+                    $"批量移到回收站完成：成功 {succeeded.Count} 个（{string.Join("；", succeeded)}），失败 {failures.Count} 个：{string.Join("；", failures)}。",
+                    isError: true);
+            }
+        }
+        finally
+        {
+            IsDeletingBatch = false;
+        }
+    }
+
+    private bool CanRefresh() =>
+        !IsLoading &&
+        !IsBackingUp &&
+        !IsRestoring &&
+        !IsExportingModpack &&
+        !IsRenamingVersion &&
+        !IsOperatingTrash &&
+        !IsOperatingBatch;
+
+    private bool CanBatchBackup() => CanBatchOperate();
+
+    private bool CanRequestBatchTrash() => CanBatchOperate();
+
+    private bool CanConfirmBatchTrash() =>
+        IsConfirmingBatchTrash &&
+        !IsLoading &&
+        !IsBackingUp &&
+        !IsRestoring &&
+        !IsExportingModpack &&
+        !IsRenamingVersion &&
+        !IsOperatingTrash &&
+        !IsOperatingBatch;
+
+    private bool CanCancelBatchTrash() => IsConfirmingBatchTrash && !IsOperatingBatch;
+
+    private bool CanBatchOperate() =>
+        !IsLoading &&
+        !IsBackingUp &&
+        !IsRestoring &&
+        !IsExportingModpack &&
+        !IsRenamingVersion &&
+        !IsOperatingTrash &&
+        !IsOperatingBatch &&
+        !IsConfirmingBatchTrash &&
+        HasVersions &&
+        BatchSelectionIsValid();
+
+    private bool BatchSelectionIsValid()
+    {
+        var selected = GetSelectedBatchVersions();
+        return selected.Count > 0 &&
+               selected.Count == SelectedBatchCount &&
+               selected.All(version => InstallRequestValidator.IsSafeVersionId(version.Id));
+    }
+
+    private List<VersionOptionViewModel> GetSelectedBatchVersions() =>
+        BatchVersions
+            .Where(item => item.IsSelected && !item.IsBroken)
+            .Select(item => item.Version)
+            .ToList();
+
+    /// <summary>勾选变化时刷新派生属性与命令可用性；若正在等待“批量移到回收站”的二次确认，则取消确认（确认内容必须对应当前选择）。</summary>
+    partial void OnIsBackingUpBatchChanged(bool value) => UpdateBatchSelectionEnabled();
+
+    partial void OnIsDeletingBatchChanged(bool value) => UpdateBatchSelectionEnabled();
+
+    /// <summary>批量操作执行中关闭勾选框（确认期间仍可改选，改选会取消确认）。</summary>
+    private void UpdateBatchSelectionEnabled()
+    {
+        var enabled = !IsOperatingBatch;
+        foreach (var item in BatchVersions)
+            item.IsSelectionEnabled = enabled;
+    }
+
+    private void OnBatchSelectionChanged()
+    {
+        if (IsConfirmingBatchTrash)
+        {
+            _pendingBatchTrashVersions.Clear();
+            IsConfirmingBatchTrash = false;
+            BatchTrashConfirmationText = string.Empty;
+        }
+
+        OnPropertyChanged(nameof(SelectedBatchCount));
+        OnPropertyChanged(nameof(HasBatchSelection));
+        OnPropertyChanged(nameof(BatchSelectionLabel));
+        BatchBackupCommand.NotifyCanExecuteChanged();
+        RequestBatchTrashCommand.NotifyCanExecuteChanged();
+        ConfirmBatchTrashCommand.NotifyCanExecuteChanged();
+        CancelBatchTrashCommand.NotifyCanExecuteChanged();
+    }
+
+    private void SetBatchMessage(string message, bool isError)
+    {
+        BatchMessage = SensitiveDataRedactor.RedactAndTruncate(message, 1200);
+        BatchMessageIsError = isError;
+        HasBatchMessage = true;
+    }
+
+    private void ClearBatchMessage()
+    {
+        BatchMessage = string.Empty;
+        BatchMessageIsError = false;
+        HasBatchMessage = false;
     }
 
     private void SetBackupMessage(string message, bool isError)
