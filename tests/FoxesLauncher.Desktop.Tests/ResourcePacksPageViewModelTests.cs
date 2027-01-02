@@ -8,7 +8,8 @@ namespace FoxesLauncher.Desktop.Tests;
 public sealed class ResourcePacksPageViewModelTests
 {
     private const string VersionId = "1.21.8-fabric-0.20.1";
-    private const string Game = "D:\\game";
+    // 必须使用当前平台上的绝对路径：Linux 上 "D:\\game" 不是绝对路径，会让页面的游戏目录校验失败。
+    private static readonly string Game = Path.Combine(Path.GetTempPath(), "foxes-resource-pack-tests-game");
 
     private static ResourcePackInfo Pack(string name, bool enabled = false, ResourcePackKind kind = ResourcePackKind.Zip, long size = 1024) => new()
     {
