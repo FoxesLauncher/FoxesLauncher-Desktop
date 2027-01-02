@@ -428,12 +428,13 @@ public sealed class ResourcePacksPageViewModelTests
         };
         var (viewModel, _, _, _) = CreateContext(temp, LauncherWithFabric(), service);
         await viewModel.OnNavigatedToAsync();
-        viewModel.ImportPackPath = "  D:\\Packs\\FoxesPack.zip  ";
+        var source = Path.Combine(temp.Path, "Packs", "FoxesPack.zip");
+        viewModel.ImportPackPath = "  " + source + "  ";
 
         await viewModel.ImportResourcePackCommand.ExecuteAsync(null);
 
         var request = Assert.Single(service.ImportRequests);
-        Assert.Equal((Game, VersionId, "D:\\Packs\\FoxesPack.zip"), request);
+        Assert.Equal((Game, VersionId, source), request);
         Assert.Equal(string.Empty, viewModel.ImportPackPath);
         Assert.True(viewModel.HasMessage);
         Assert.False(viewModel.MessageIsError);
