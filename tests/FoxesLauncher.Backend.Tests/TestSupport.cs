@@ -37,6 +37,8 @@ internal sealed class FakeJavaRuntimeProvider : IJavaRuntimeProvider
 
     public JavaRuntime? ProbeResult { get; set; }
 
+    public Func<string, CancellationToken, Task<JavaRuntime?>>? ProbeHandler { get; set; }
+
     public List<string> ProbeRequests { get; } = [];
 
     public Task<IReadOnlyList<JavaRuntime>> DiscoverAsync(CancellationToken cancellationToken = default) =>
@@ -45,7 +47,7 @@ internal sealed class FakeJavaRuntimeProvider : IJavaRuntimeProvider
     public Task<JavaRuntime?> ProbeAsync(string executablePath, CancellationToken cancellationToken = default)
     {
         ProbeRequests.Add(executablePath);
-        return Task.FromResult(ProbeResult);
+        return ProbeHandler is null ? Task.FromResult(ProbeResult) : ProbeHandler(executablePath, cancellationToken);
     }
 }
 

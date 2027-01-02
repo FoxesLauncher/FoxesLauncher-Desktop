@@ -316,6 +316,35 @@ public sealed class AdoptiumJavaRuntimeInstallServiceTests
         Assert.Equal([Path.Combine(targetDirectory, "bin", ExecutableName)], context.Java.ProbeRequests);
         Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".staging-*"));
         Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".backup-*"));
+        Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".failed-*"));
+        Assert.Empty(Directory.EnumerateFiles(javaRoot, ".adoptium-*"));
+    }
+
+    [Fact]
+    public async Task InstallAsync_WhenCancelledDuringProbe_RestoresPreviousRuntime()
+    {
+        var fixture = new ArchiveFixture(archiveKind: ArchiveKind.Zip);
+        using var context = new InstallContext(fixture);
+        var javaRoot = Path.Combine(context.Paths.DataDirectory, "java");
+        var targetDirectory = Path.Combine(javaRoot, "adoptium-21");
+        Directory.CreateDirectory(targetDirectory);
+        await File.WriteAllTextAsync(Path.Combine(targetDirectory, "old.txt"), "previous");
+        using var cts = new CancellationTokenSource();
+        context.Java.ProbeHandler = (_, token) =>
+        {
+            cts.Cancel();
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult<JavaRuntime?>(GameFixtures.Java("downloaded", Major));
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => context.Service.InstallAsync(Major, cancellationToken: cts.Token));
+
+        Assert.True(File.Exists(Path.Combine(targetDirectory, "old.txt")));
+        Assert.False(File.Exists(Path.Combine(targetDirectory, "bin", ExecutableName)));
+        Assert.Equal([Path.Combine(targetDirectory, "bin", ExecutableName)], context.Java.ProbeRequests);
+        Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".staging-*"));
+        Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".backup-*"));
+        Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".failed-*"));
         Assert.Empty(Directory.EnumerateFiles(javaRoot, ".adoptium-*"));
     }
 

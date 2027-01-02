@@ -163,15 +163,68 @@ public sealed class MojangJavaRuntimeInstallService
             }
 
             Report(progress, 0.9, $"正在整理 Java {requiredMajorVersion} 运行时文件…");
+            var backupDirectory = Path.Combine(javaRoot, ".backup-" + Guid.NewGuid().ToString("N"));
+            var movedOldToBackup = false;
+            var newInstalled = false;
+
+            // 备份式替换：先把旧运行时移到隐藏备份目录（被占用时立即失败且不破坏旧目录），再移入新运行时；
+            // 移动、探测失败或被用户取消时删除新目录并把旧目录移回，成功后删除备份。
+            void RestorePreviousRuntime()
+            {
+                if (newInstalled && !TryDeleteDirectory(targetDirectory))
+                {
+                    var failedDirectory = Path.Combine(javaRoot, ".failed-" + Guid.NewGuid().ToString("N"));
+                    try
+                    {
+                        if (Directory.Exists(targetDirectory))
+                            Directory.Move(targetDirectory, failedDirectory);
+                        TryDeleteDirectory(failedDirectory);
+                    }
+                    catch (Exception moveException) when (moveException is IOException or UnauthorizedAccessException)
+                    {
+                        _logger.LogWarning(
+                            "回滚 Minecraft 官方 Java 运行时新目录失败：{ErrorType}: {ErrorMessage}",
+                            moveException.GetType().Name,
+                            SensitiveDataRedactor.RedactAndTruncate(moveException.Message, 200));
+                    }
+                }
+
+                if (movedOldToBackup && !Directory.Exists(targetDirectory) && Directory.Exists(backupDirectory))
+                {
+                    try
+                    {
+                        Directory.Move(backupDirectory, targetDirectory);
+                    }
+                    catch (Exception restoreException) when (restoreException is IOException or UnauthorizedAccessException)
+                    {
+                        _logger.LogWarning(
+                            "还原 Minecraft 官方 Java 运行时旧目录失败：{ErrorType}: {ErrorMessage}",
+                            restoreException.GetType().Name,
+                            SensitiveDataRedactor.RedactAndTruncate(restoreException.Message, 200));
+                    }
+                }
+                else if (movedOldToBackup && Directory.Exists(backupDirectory))
+                {
+                    _logger.LogWarning(
+                        "还原 Minecraft 官方 Java 运行时旧目录失败：目标目录仍存在或被占用，旧运行时保留在备份目录 {BackupDirectory}",
+                        backupDirectory);
+                }
+            }
+
             Directory.CreateDirectory(javaRoot);
             try
             {
                 if (Directory.Exists(targetDirectory))
-                    Directory.Delete(targetDirectory, recursive: true);
+                {
+                    Directory.Move(targetDirectory, backupDirectory);
+                    movedOldToBackup = true;
+                }
                 Directory.Move(stagingRoot, targetDirectory);
+                newInstalled = true;
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
             {
+                RestorePreviousRuntime();
                 return JavaInstallResult.Failure(
                     "无法写入 Java 安装目录（可能正被运行中的游戏占用，或没有权限）：" +
                     SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
@@ -179,12 +232,24 @@ public sealed class MojangJavaRuntimeInstallService
 
             var installedExecutable = Path.Combine(targetDirectory, "bin", executableName);
             Report(progress, 0.95, "正在验证已安装的 Java 运行时…");
-            var probe = await _javaRuntimeProvider.ProbeAsync(installedExecutable, ct).ConfigureAwait(false);
+            JavaRuntime? probe;
+            try
+            {
+                probe = await _javaRuntimeProvider.ProbeAsync(installedExecutable, ct).ConfigureAwait(false);
+            }
+            catch
+            {
+                RestorePreviousRuntime();
+                throw;
+            }
+
             if (probe is null)
             {
-                TryDeleteDirectory(targetDirectory);
+                RestorePreviousRuntime();
                 return JavaInstallResult.Failure("Java 运行时文件已下载，但无法启动验证其可执行文件：" + installedExecutable);
             }
+
+            TryDeleteDirectory(backupDirectory);
 
             Report(progress, 1, $"Java {probe.MajorVersion} 运行时已安装：{installedExecutable}");
             _logger.LogInformation(
@@ -475,16 +540,18 @@ public sealed class MojangJavaRuntimeInstallService
             : null;
     }
 
-    private static void TryDeleteDirectory(string path)
+    private static bool TryDeleteDirectory(string path)
     {
         try
         {
             if (Directory.Exists(path))
                 Directory.Delete(path, recursive: true);
+            return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             // 清理失败不覆盖主结果。
+            return false;
         }
     }
 

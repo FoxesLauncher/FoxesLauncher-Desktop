@@ -62,6 +62,8 @@ public sealed class MojangJavaRuntimeInstallServiceTests
 
         Assert.False(File.Exists(Path.Combine(targetDirectory, "old.txt")));
         Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".staging-*"));
+        Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".backup-*"));
+        Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".failed-*"));
         Assert.Empty(Directory.EnumerateFiles(javaRoot, "*foxes-tmp*", SearchOption.AllDirectories));
 
         Assert.Contains(MojangJavaRuntimeInstallService.RuntimeIndexUrl, context.Handler.Requests);
@@ -191,6 +193,56 @@ public sealed class MojangJavaRuntimeInstallServiceTests
         Assert.False(Directory.Exists(Path.Combine(javaRoot, "java-runtime-delta")));
         Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".staging-*"));
         Assert.Single(context.Java.ProbeRequests);
+    }
+
+    [Fact]
+    public async Task InstallAsync_WhenProbeFailsWithPreviousRuntime_RestoresPreviousRuntime()
+    {
+        var fixture = new Fixture();
+        using var context = new InstallContext(fixture);
+        var javaRoot = Path.Combine(context.Paths.DataDirectory, "java");
+        var targetDirectory = Path.Combine(javaRoot, "java-runtime-delta");
+        Directory.CreateDirectory(targetDirectory);
+        await File.WriteAllTextAsync(Path.Combine(targetDirectory, "old.txt"), "stale");
+        context.Java.ProbeResult = null;
+
+        var result = await context.Service.InstallAsync(21);
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("无法启动验证", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.True(File.Exists(Path.Combine(targetDirectory, "old.txt")));
+        Assert.False(File.Exists(Path.Combine(targetDirectory, "bin", ExecutableName)));
+        Assert.Single(context.Java.ProbeRequests);
+        Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".staging-*"));
+        Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".backup-*"));
+        Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".failed-*"));
+    }
+
+    [Fact]
+    public async Task InstallAsync_WhenCancelledDuringProbe_RestoresPreviousRuntime()
+    {
+        var fixture = new Fixture();
+        using var context = new InstallContext(fixture);
+        var javaRoot = Path.Combine(context.Paths.DataDirectory, "java");
+        var targetDirectory = Path.Combine(javaRoot, "java-runtime-delta");
+        Directory.CreateDirectory(targetDirectory);
+        await File.WriteAllTextAsync(Path.Combine(targetDirectory, "old.txt"), "stale");
+        using var cts = new CancellationTokenSource();
+        context.Java.ProbeHandler = (_, token) =>
+        {
+            cts.Cancel();
+            token.ThrowIfCancellationRequested();
+            return Task.FromResult<JavaRuntime?>(GameFixtures.Java("downloaded", 21));
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => context.Service.InstallAsync(21, cancellationToken: cts.Token));
+
+        Assert.True(File.Exists(Path.Combine(targetDirectory, "old.txt")));
+        Assert.False(File.Exists(Path.Combine(targetDirectory, "bin", ExecutableName)));
+        Assert.Equal([Path.Combine(targetDirectory, "bin", ExecutableName)], context.Java.ProbeRequests);
+        Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".staging-*"));
+        Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".backup-*"));
+        Assert.Empty(Directory.EnumerateDirectories(javaRoot, ".failed-*"));
     }
 
     private static string IndexForManifest(string manifestJson)

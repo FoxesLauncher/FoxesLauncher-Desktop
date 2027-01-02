@@ -754,13 +754,22 @@
                        Classes.success="{Binding JavaDownloadMessageIsSuccess}"
                        Text="{Binding JavaDownloadMessage}" IsVisible="{Binding HasJavaDownloadMessage}" />
           </StackPanel>
-          <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
-                  Command="{Binding DownloadJavaCommand}" Padding="14,8" VerticalAlignment="Center"
-                  IsVisible="{Binding NeedsJavaDownload}"
-                  ToolTip.Tip="按设置中已保存的来源下载托管 Java 运行时（Mojang 官方或 Adoptium Temurin）到启动器数据目录并自动选用（不改动系统 Java）">
-            <TextBlock Text="{Binding JavaDownloadButtonText}" FontSize="12.5" FontWeight="SemiBold"
-                       Foreground="#FFFFFF" />
-          </Button>
+          <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+            <Button Theme="{StaticResource PrimaryButtonTheme}"
+                    Command="{Binding DownloadJavaCommand}" Padding="14,8" VerticalAlignment="Center"
+                    IsVisible="{Binding NeedsJavaDownload}"
+                    ToolTip.Tip="按设置中已保存的来源下载托管 Java 运行时（Mojang 官方或 Adoptium Temurin）到启动器数据目录并自动选用（不改动系统 Java）">
+              <TextBlock Text="{Binding JavaDownloadButtonText}" FontSize="12.5" FontWeight="SemiBold"
+                         Foreground="#FFFFFF" />
+            </Button>
+            <Button Theme="{StaticResource GhostButtonTheme}"
+                    Command="{Binding CancelJavaDownloadCommand}" Padding="12,8" VerticalAlignment="Center"
+                    IsVisible="{Binding IsJavaDownloadCancellable}"
+                    ToolTip.Tip="取消正在进行的 Java 下载；服务会清理暂存文件，已安装的旧运行时保持不变（探测阶段取消会回滚）">
+              <TextBlock Text="取消下载" FontSize="12.5" FontWeight="SemiBold"
+                         Foreground="{DynamicResource DangerBrush}" />
+            </Button>
+          </StackPanel>
         </Grid>
       </Border>
 

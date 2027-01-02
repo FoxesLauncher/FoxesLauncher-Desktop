@@ -547,10 +547,12 @@ internal sealed class FakeJavaRuntimeProvider : IJavaRuntimeProvider
 
     public JavaRuntime? ProbeResult { get; set; }
 
+    public Func<CancellationToken, Task<IReadOnlyList<JavaRuntime>>>? DiscoverHandler { get; set; }
+
     public List<string> ProbeRequests { get; } = [];
 
     public Task<IReadOnlyList<JavaRuntime>> DiscoverAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<JavaRuntime>>(Runtimes);
+        DiscoverHandler is null ? Task.FromResult<IReadOnlyList<JavaRuntime>>(Runtimes) : DiscoverHandler(cancellationToken);
 
     public Task<JavaRuntime?> ProbeAsync(string executablePath, CancellationToken cancellationToken = default)
     {
@@ -657,7 +659,7 @@ internal sealed class FakeJavaInstallService : IJavaInstallService
 
     public List<JavaDownloadSource> RequestedSources { get; } = [];
 
-    public Func<int, JavaDownloadSource, IProgress<JavaInstallProgress>?, Task<JavaInstallResult>>? Handler { get; set; }
+    public Func<int, JavaDownloadSource, IProgress<JavaInstallProgress>?, CancellationToken, Task<JavaInstallResult>>? Handler { get; set; }
 
     public Task<JavaInstallResult> InstallAsync(
         int requiredMajorVersion,
@@ -674,7 +676,7 @@ internal sealed class FakeJavaInstallService : IJavaInstallService
                 "Eclipse Adoptium " + requiredMajorVersion,
                 1024,
                 3))
-            : Handler(requiredMajorVersion, source, progress);
+            : Handler(requiredMajorVersion, source, progress, cancellationToken);
     }
 }
 

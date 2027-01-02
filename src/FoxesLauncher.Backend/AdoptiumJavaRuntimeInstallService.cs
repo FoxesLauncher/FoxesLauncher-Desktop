@@ -113,8 +113,26 @@ public sealed class AdoptiumJavaRuntimeInstallService
             // 再移入新运行时；移动或探测失败时删除新目录并把旧目录移回。成功后删除备份。
             void RestorePreviousRuntime()
             {
-                if (newInstalled)
-                    TryDeleteDirectory(targetDirectory);
+                // 删除新目录失败（例如被取消的探测进程仍占用文件）时先尝试改名隔离，再还原旧目录；
+                // 还原失败时保留隐藏备份并记录警告，避免把旧运行时留在无人知晓的状态。
+                if (newInstalled && !TryDeleteDirectory(targetDirectory))
+                {
+                    var failedDirectory = Path.Combine(javaRoot, ".failed-" + Guid.NewGuid().ToString("N"));
+                    try
+                    {
+                        if (Directory.Exists(targetDirectory))
+                            Directory.Move(targetDirectory, failedDirectory);
+                        TryDeleteDirectory(failedDirectory);
+                    }
+                    catch (Exception moveException) when (moveException is IOException or UnauthorizedAccessException)
+                    {
+                        _logger.LogWarning(
+                            "回滚 Adoptium Temurin 运行时新目录失败：{ErrorType}: {ErrorMessage}",
+                            moveException.GetType().Name,
+                            SensitiveDataRedactor.RedactAndTruncate(moveException.Message, 200));
+                    }
+                }
+
                 if (movedOldToBackup && !Directory.Exists(targetDirectory) && Directory.Exists(backupDirectory))
                 {
                     try
@@ -124,10 +142,16 @@ public sealed class AdoptiumJavaRuntimeInstallService
                     catch (Exception restoreException) when (restoreException is IOException or UnauthorizedAccessException)
                     {
                         _logger.LogWarning(
-                            "还原 Adoptium 运行时旧目录失败：{ErrorType}: {ErrorMessage}",
+                            "还原 Adoptium Temurin 运行时旧目录失败：{ErrorType}: {ErrorMessage}",
                             restoreException.GetType().Name,
                             SensitiveDataRedactor.RedactAndTruncate(restoreException.Message, 200));
                     }
+                }
+                else if (movedOldToBackup && Directory.Exists(backupDirectory))
+                {
+                    _logger.LogWarning(
+                        "还原 Adoptium Temurin 运行时旧目录失败：目标目录仍存在或被占用，旧运行时保留在备份目录 {BackupDirectory}",
+                        backupDirectory);
                 }
             }
 
@@ -565,16 +589,18 @@ public sealed class AdoptiumJavaRuntimeInstallService
             : null;
     }
 
-    private static void TryDeleteDirectory(string path)
+    private static bool TryDeleteDirectory(string path)
     {
         try
         {
             if (Directory.Exists(path))
                 Directory.Delete(path, recursive: true);
+            return true;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
             // 清理失败不覆盖主结果。
+            return false;
         }
     }
 

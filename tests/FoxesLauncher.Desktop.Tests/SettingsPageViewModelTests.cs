@@ -225,7 +225,7 @@ public sealed class SettingsPageViewModelTests
             OperatingSystem.IsWindows() ? "java.exe" : "java");
         Directory.CreateDirectory(Path.GetDirectoryName(downloaded)!);
         await File.WriteAllTextAsync(downloaded, "stub");
-        context.JavaInstall.Handler = (major, source, progress) =>
+        context.JavaInstall.Handler = (major, source, progress, ct) =>
         {
             progress?.Report(new JavaInstallProgress(0.4, "正在下载 Java 21 运行时…"));
             return Task.FromResult(JavaInstallResult.Success(downloaded, 21, "Eclipse Adoptium 21.0.13.1 (x64)", 1024, 3));
@@ -262,7 +262,7 @@ public sealed class SettingsPageViewModelTests
         await context.ViewModel.OnNavigatedToAsync();
         var originalPath = context.ViewModel.JavaExecutablePath;
         context.ViewModel.SelectedJavaDownloadOption = context.ViewModel.JavaDownloadOptions.Single(option => option.Major == 17);
-        context.JavaInstall.Handler = (major, source, progress) =>
+        context.JavaInstall.Handler = (major, source, progress, ct) =>
         {
             progress?.Report(new JavaInstallProgress(0.2, "正在下载 Java 17 运行时…"));
             return Task.FromResult(JavaInstallResult.Failure("下载 Java 运行时失败：连接超时"));
@@ -293,7 +293,7 @@ public sealed class SettingsPageViewModelTests
         using var context = new SettingsContext();
         await context.ViewModel.OnNavigatedToAsync();
         IProgress<JavaInstallProgress>? captured = null;
-        context.JavaInstall.Handler = (_, _, progress) =>
+        context.JavaInstall.Handler = (_, _, progress, ct) =>
         {
             captured = progress;
             progress?.Report(new JavaInstallProgress(0.2, "正在下载 Java 17 运行时…"));
@@ -678,7 +678,7 @@ public sealed class SettingsPageViewModelTests
         Directory.CreateDirectory(Path.GetDirectoryName(downloaded)!);
         await File.WriteAllTextAsync(downloaded, "stub");
         string? initialMessage = null;
-        context.JavaInstall.Handler = (major, source, progress) =>
+        context.JavaInstall.Handler = (major, source, progress, ct) =>
         {
             initialMessage = context.ViewModel.JavaDownloadStatusMessage;
             progress?.Report(new JavaInstallProgress(0.5, "正在下载 Adoptium Temurin Java 21 运行时…"));
@@ -697,6 +697,249 @@ public sealed class SettingsPageViewModelTests
         Assert.Contains("Eclipse Adoptium 21.0.13.1 (x64)", context.ViewModel.JavaDownloadStatusMessage, StringComparison.Ordinal);
         Assert.Equal("下载并安装 Java", context.ViewModel.JavaDownloadButtonText);
         Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+    }
+
+
+    [Fact]
+    public async Task DetectJava_ExposesSelectableRuntimesAndUseFillsJavaPath()
+    {
+        using var context = new SettingsContext();
+        context.Java.Runtimes.Clear();
+        var java25 = Path.Combine(context.Temp.Path, "jdk25", "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
+        var java21 = Path.Combine(context.Temp.Path, "jdk21", "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
+        Directory.CreateDirectory(Path.GetDirectoryName(java25)!);
+        Directory.CreateDirectory(Path.GetDirectoryName(java21)!);
+        await File.WriteAllTextAsync(java25, "stub");
+        await File.WriteAllTextAsync(java21, "stub");
+        context.Java.Runtimes.Add(TestData.Java(25, java25));
+        context.Java.Runtimes.Add(TestData.Java(21, java21));
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.HasDetectedJavaRuntimes);
+        Assert.Equal(2, context.ViewModel.DetectedJavaRuntimes.Count);
+        Assert.Contains("已检测到 2 个 Java 运行时", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
+        Assert.Contains("使用", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
+        Assert.Equal([java25, java21], context.ViewModel.DetectedJavaRuntimes.Select(item => item.ExecutablePath));
+        var item21 = context.ViewModel.DetectedJavaRuntimes.Single(item => item.MajorVersion == 21);
+        Assert.Equal(java21, item21.ExecutablePath);
+        Assert.False(string.IsNullOrWhiteSpace(item21.DisplayName));
+        Assert.Contains(java21, item21.UseAutomationName, StringComparison.Ordinal);
+
+        item21.UseCommand.Execute(null);
+
+        Assert.Equal(java21, context.ViewModel.JavaExecutablePath);
+        await context.ViewModel.SaveCommand.ExecuteAsync(null);
+        Assert.Equal(1, context.Settings.SaveCount);
+        Assert.Equal(java21, context.Settings.LastSaved!.JavaExecutablePath);
+    }
+
+    [Fact]
+    public async Task DetectJava_WhenNoRuntimes_ClearsSelectableList()
+    {
+        using var context = new SettingsContext();
+        context.Java.Runtimes.Clear();
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.False(context.ViewModel.HasDetectedJavaRuntimes);
+        Assert.Empty(context.ViewModel.DetectedJavaRuntimes);
+        Assert.Contains("未检测到 Java 运行时", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RefreshJava_ReplacesSelectableRuntimeList()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.Equal(2, context.ViewModel.DetectedJavaRuntimes.Count);
+        context.Java.Runtimes.Clear();
+        context.Java.Runtimes.Add(TestData.Java(25));
+        context.Java.Runtimes.Add(TestData.Java(21));
+        context.Java.Runtimes.Add(TestData.Java(17));
+
+        await context.ViewModel.RefreshJavaCommand.ExecuteAsync(null);
+
+        Assert.Equal(3, context.ViewModel.DetectedJavaRuntimes.Count);
+        Assert.Equal([25, 21, 17], context.ViewModel.DetectedJavaRuntimes.Select(item => item.MajorVersion));
+        Assert.True(context.ViewModel.HasDetectedJavaRuntimes);
+        Assert.Contains("已检测到 3 个 Java 运行时", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CancelJavaDownloadCommand_CancelsInFlightDownloadAndAllowsRetry()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.False(context.ViewModel.CancelJavaDownloadCommand.CanExecute(null));
+        context.JavaInstall.Handler = async (major, source, progress, ct) =>
+        {
+            progress?.Report(new JavaInstallProgress(0.05, "正在下载 Java 21 运行时…"));
+            await Task.Delay(Timeout.Infinite, ct);
+            return JavaInstallResult.Success("/tmp/never", 21, "never", 1, 1);
+        };
+
+        var task = context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => context.JavaInstall.RequestedMajors.Count == 1, "进入 Java 下载");
+        Assert.True(context.ViewModel.CancelJavaDownloadCommand.CanExecute(null));
+        Assert.True(context.ViewModel.IsDownloadingJava);
+
+        Assert.True(context.ViewModel.IsJavaDownloadCancellable);
+        context.ViewModel.CancelJavaDownloadCommand.Execute(null);
+        Assert.False(context.ViewModel.IsJavaDownloadCancellable);
+        await task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.False(context.ViewModel.IsDownloadingJava);
+        Assert.False(context.ViewModel.ShowJavaDownloadProgress);
+        Assert.Equal(0, context.ViewModel.JavaDownloadProgressPercent);
+        Assert.True(context.ViewModel.HasJavaDownloadStatus);
+        Assert.True(context.ViewModel.JavaDownloadStatusIsError);
+        Assert.False(context.ViewModel.JavaDownloadStatusIsSuccess);
+        Assert.Contains("Java 下载已取消", context.ViewModel.JavaDownloadStatusMessage, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.CancelJavaDownloadCommand.CanExecute(null));
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+        Assert.Equal(string.Empty, context.ViewModel.JavaExecutablePath);
+        Assert.Equal(0, context.Settings.SaveCount);
+        Assert.Equal([JavaDownloadSource.Mojang], context.JavaInstall.RequestedSources);
+
+        // 取消后再次下载可正常完成。
+        var downloaded = Path.Combine(context.Temp.Path, "data", "java", "java-runtime-delta", "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
+        Directory.CreateDirectory(Path.GetDirectoryName(downloaded)!);
+        await File.WriteAllTextAsync(downloaded, "stub");
+        context.JavaInstall.Handler = (major, source, progress, ct) => Task.FromResult(JavaInstallResult.Success(downloaded, 21, "Eclipse Adoptium 21.0.13.1 (x64)", 1024, 3));
+        context.Java.Runtimes.Insert(0, TestData.Java(21));
+
+        await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+
+        Assert.False(context.ViewModel.IsDownloadingJava);
+        Assert.True(context.ViewModel.JavaDownloadStatusIsSuccess);
+        Assert.Equal(downloaded, context.ViewModel.JavaExecutablePath);
+        Assert.False(context.ViewModel.IsJavaDownloadCancellable);
+        Assert.False(context.ViewModel.CancelJavaDownloadCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task DownloadJavaCommand_AfterInstallReturns_HidesCancelBeforeRefreshFinishes()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        var downloaded = Path.Combine(context.Temp.Path, "data", "java", "adoptium-21", "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
+        Directory.CreateDirectory(Path.GetDirectoryName(downloaded)!);
+        await File.WriteAllTextAsync(downloaded, "stub");
+        context.JavaInstall.Handler = (_, _, _, _) => Task.FromResult(JavaInstallResult.Success(downloaded, 21, "Eclipse Adoptium 21.0.13.1 (x64)", 1024, 3));
+        var detectStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDetect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.Java.DiscoverHandler = async _ =>
+        {
+            detectStarted.TrySetResult();
+            await releaseDetect.Task;
+            return context.Java.Runtimes.ToList();
+        };
+
+        var task = context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+        await detectStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        // 安装已返回、正在收尾重新探测：下载仍标记为进行中，但取消入口已关闭且点击取消无效。
+        Assert.True(context.ViewModel.IsDownloadingJava);
+        Assert.False(context.ViewModel.IsJavaDownloadCancellable);
+        Assert.False(context.ViewModel.CancelJavaDownloadCommand.CanExecute(null));
+        context.ViewModel.CancelJavaDownloadCommand.Execute(null);
+        releaseDetect.SetResult();
+        await task.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.False(context.ViewModel.IsDownloadingJava);
+        Assert.True(context.ViewModel.JavaDownloadStatusIsSuccess);
+        Assert.Equal(downloaded, context.ViewModel.JavaExecutablePath);
+        Assert.False(context.ViewModel.CancelJavaDownloadCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ConcurrentDetections_OnlyLatestResultPopulatesDetectedList()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        var downloaded = Path.Combine(context.Temp.Path, "data", "java", "adoptium-21", "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
+        Directory.CreateDirectory(Path.GetDirectoryName(downloaded)!);
+        await File.WriteAllTextAsync(downloaded, "stub");
+        context.JavaInstall.Handler = (_, _, _, _) => Task.FromResult(JavaInstallResult.Success(downloaded, 21, "Eclipse Adoptium 21.0.13.1 (x64)", 1024, 3));
+        var firstDetectStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseFirstDetect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondDetectStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSecondDetect = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        context.Java.DiscoverHandler = async _ =>
+        {
+            var call = Interlocked.Increment(ref calls);
+            if (call == 1)
+            {
+                firstDetectStarted.TrySetResult();
+                await releaseFirstDetect.Task;
+                return [TestData.Java(17), TestData.Java(8)];
+            }
+            secondDetectStarted.TrySetResult();
+            await releaseSecondDetect.Task;
+            return [TestData.Java(21)];
+        };
+
+        // 下载完成后的重新探测先启动；用户随后点「重新检测」启动新一轮。两轮重叠时只允许最新一轮写列表。
+        var downloadTask = context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+        await firstDetectStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var refreshTask = context.ViewModel.RefreshJavaCommand.ExecuteAsync(null);
+        await secondDetectStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        releaseSecondDetect.SetResult();
+        await refreshTask.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Single(context.ViewModel.DetectedJavaRuntimes);
+        Assert.Equal(21, context.ViewModel.DetectedJavaRuntimes[0].MajorVersion);
+
+        releaseFirstDetect.SetResult();
+        await downloadTask.WaitAsync(TimeSpan.FromSeconds(10));
+
+        Assert.True(context.ViewModel.JavaDownloadStatusIsSuccess);
+        Assert.Single(context.ViewModel.DetectedJavaRuntimes);
+        Assert.Equal(21, context.ViewModel.DetectedJavaRuntimes[0].MajorVersion);
+        Assert.True(context.ViewModel.HasDetectedJavaRuntimes);
+        Assert.Contains("已检测到 1 个 Java 运行时", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task RefreshJava_WhenNoRuntimesOrDiscoveryFails_ClearsExistingSelectionList()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.Equal(2, context.ViewModel.DetectedJavaRuntimes.Count);
+
+        context.Java.Runtimes.Clear();
+        await context.ViewModel.RefreshJavaCommand.ExecuteAsync(null);
+        Assert.Empty(context.ViewModel.DetectedJavaRuntimes);
+        Assert.False(context.ViewModel.HasDetectedJavaRuntimes);
+        Assert.Contains("未检测到 Java 运行时", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
+
+        context.Java.Runtimes.Add(TestData.Java(21));
+        await context.ViewModel.RefreshJavaCommand.ExecuteAsync(null);
+        Assert.Single(context.ViewModel.DetectedJavaRuntimes);
+
+        context.Java.DiscoverHandler = _ => Task.FromException<IReadOnlyList<JavaRuntime>>(new InvalidOperationException("探测失败"));
+        await context.ViewModel.RefreshJavaCommand.ExecuteAsync(null);
+        Assert.Empty(context.ViewModel.DetectedJavaRuntimes);
+        Assert.False(context.ViewModel.HasDetectedJavaRuntimes);
+        Assert.Contains("检测 Java 时出错：探测失败", context.ViewModel.JavaDiscoveryDetail, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DetectJava_UseFillsPathAndShowsUnsavedFeedback()
+    {
+        using var context = new SettingsContext();
+        await context.ViewModel.OnNavigatedToAsync();
+        var item = context.ViewModel.DetectedJavaRuntimes[0];
+
+        item.UseCommand.Execute(null);
+
+        Assert.Equal(item.ExecutablePath, context.ViewModel.JavaExecutablePath);
+        Assert.True(context.ViewModel.HasSaveStatus);
+        Assert.True(context.ViewModel.SaveStatusIsSuccess);
+        Assert.Contains("已填入 Java 路径", context.ViewModel.SaveStatusMessage, StringComparison.Ordinal);
+        Assert.Contains("保存设置", context.ViewModel.SaveStatusMessage, StringComparison.Ordinal);
+        Assert.Equal(0, context.Settings.SaveCount);
     }
 
     private sealed class SettingsContext : IDisposable

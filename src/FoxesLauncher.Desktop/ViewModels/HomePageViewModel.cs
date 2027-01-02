@@ -50,6 +50,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private readonly object _javaDownloadProgressGate = new();
     private int _javaDownloadSession;
     private bool _acceptJavaDownloadProgress;
+    private CancellationTokenSource? _javaDownloadCts;
 
     public HomePageViewModel(
         IGameLauncher launcher,
@@ -231,9 +232,15 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(DownloadJavaCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelJavaDownloadCommand))]
     [NotifyPropertyChangedFor(nameof(ShowJavaDownloadPanel))]
     [NotifyPropertyChangedFor(nameof(JavaDownloadButtonText))]
     public partial bool IsDownloadingJava { get; set; }
+
+    /// <summary>下载/安装进行中且尚未完成或取消：「取消下载」可见且可执行；安装返回后、重新探测前立即关闭。</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CancelJavaDownloadCommand))]
+    public partial bool IsJavaDownloadCancellable { get; set; }
 
     [ObservableProperty]
     public partial double JavaDownloadProgressPercent { get; set; }
@@ -3040,6 +3047,19 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         !IsLaunching &&
         _settingsValid;
 
+    private bool CanCancelJavaDownload() => IsJavaDownloadCancellable;
+
+    [RelayCommand(CanExecute = nameof(CanCancelJavaDownload))]
+    private void CancelJavaDownload()
+    {
+        if (!IsJavaDownloadCancellable)
+            return;
+
+        // 首次点击立即关闭取消入口，避免对同一轮下载重复点击或取消到下一轮。
+        IsJavaDownloadCancellable = false;
+        _javaDownloadCts?.Cancel();
+    }
+
     [RelayCommand(CanExecute = nameof(CanDownloadJavaRuntime))]
     private async Task DownloadJavaAsync()
     {
@@ -3084,9 +3104,14 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             }
         });
 
+        var downloadCts = new CancellationTokenSource();
+        _javaDownloadCts = downloadCts;
+        IsJavaDownloadCancellable = true;
         try
         {
-            var result = await _javaInstallService.InstallAsync(major.Value, source, progress);
+            var result = await _javaInstallService.InstallAsync(major.Value, source, progress, downloadCts.Token);
+            // 安装已结束：随后的重新探测属于收尾阶段，不再允许取消（以完成为准）。
+            IsJavaDownloadCancellable = false;
             EndJavaDownloadProgress(0);
             if (!result.Succeeded)
             {
@@ -3128,8 +3153,10 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         }
         catch (OperationCanceledException)
         {
+            _logger.LogInformation("已取消下载 Java {Major} 运行时", major);
             EndJavaDownloadProgress(0);
             SetJavaDownloadMessage("Java 下载已取消。", isError: true);
+            AddLog($"已取消下载 Java {major} 运行时。");
             SetStatus("Java 下载已取消。", HomeStatusTone.Warning);
         }
         catch (Exception exception)
@@ -3148,6 +3175,10 @@ public sealed partial class HomePageViewModel : PageViewModelBase
                 _acceptJavaDownloadProgress = false;
             }
 
+            IsJavaDownloadCancellable = false;
+            if (ReferenceEquals(_javaDownloadCts, downloadCts))
+                _javaDownloadCts = null;
+            downloadCts.Dispose();
             IsDownloadingJava = false;
             ShowJavaDownloadProgress = false;
         }

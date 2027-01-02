@@ -54,13 +54,40 @@
                        Text="留空时，启动器会按版本要求自动选择合适的 Java；填写后始终使用该 Java。版本要求高于本机 Java 时，自动模式会拒绝启动并给出提示。" />
             <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
                     BorderThickness="1" CornerRadius="12" Padding="12,10">
-              <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
-                <Path Data="{StaticResource IconCoffee}" Width="15" Height="15" Stretch="Uniform"
-                      Stroke="{DynamicResource JavaGlyphBrush}" StrokeThickness="1.9"
-                      StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Top" Margin="0,2,0,0" />
-                <TextBlock Grid.Column="1" Text="{Binding JavaDiscoveryDetail}" FontSize="11.5" LineHeight="18"
-                           Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
-              </Grid>
+              <StackPanel Spacing="8">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+                  <Path Data="{StaticResource IconCoffee}" Width="15" Height="15" Stretch="Uniform"
+                        Stroke="{DynamicResource JavaGlyphBrush}" StrokeThickness="1.9"
+                        StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Top" Margin="0,2,0,0" />
+                  <TextBlock Grid.Column="1" Text="{Binding JavaDiscoveryDetail}" FontSize="11.5" LineHeight="18"
+                             Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                </Grid>
+                <ItemsControl ItemsSource="{Binding DetectedJavaRuntimes}" IsVisible="{Binding HasDetectedJavaRuntimes}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:DetectedJavaRuntimeViewModel">
+                      <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                              BorderThickness="1" CornerRadius="9" Padding="9,7" Margin="0,0,0,6">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                          <StackPanel Spacing="1" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding DisplayName}" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding ExecutablePath}" FontSize="10.5"
+                                       Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis"
+                                       ToolTip.Tip="{Binding ExecutablePath}" />
+                          </StackPanel>
+                          <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}" Command="{Binding UseCommand}"
+                                  Padding="10,5" VerticalAlignment="Center"
+                                  AutomationProperties.Name="{Binding UseAutomationName}"
+                                  ToolTip.Tip="把该 Java 的可执行文件路径填入上方 Java 路径；点击「保存设置」后生效">
+                            <TextBlock Text="使用" FontSize="11.5" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentTextBrush}" />
+                          </Button>
+                        </Grid>
+                      </Border>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
             </Border>
 
             <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
@@ -95,16 +122,25 @@
                       </DataTemplate>
                     </ComboBox.ItemTemplate>
                   </ComboBox>
-                  <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
-                          Command="{Binding DownloadJavaCommand}" Padding="12,8" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                      <Path Data="{StaticResource IconDownload}" Width="13" Height="13" Stretch="Uniform"
-                            Stroke="{DynamicResource InkSecondaryBrush}" StrokeThickness="1.9"
-                            StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
-                      <TextBlock Text="{Binding JavaDownloadButtonText}" FontSize="12.5" FontWeight="SemiBold"
-                                 Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" />
-                    </StackPanel>
-                  </Button>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Theme="{StaticResource GhostButtonTheme}"
+                            Command="{Binding DownloadJavaCommand}" Padding="12,8" VerticalAlignment="Center">
+                      <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Path Data="{StaticResource IconDownload}" Width="13" Height="13" Stretch="Uniform"
+                              Stroke="{DynamicResource InkSecondaryBrush}" StrokeThickness="1.9"
+                              StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding JavaDownloadButtonText}" FontSize="12.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource InkSecondaryBrush}" VerticalAlignment="Center" />
+                      </StackPanel>
+                    </Button>
+                    <Button Theme="{StaticResource GhostButtonTheme}"
+                            Command="{Binding CancelJavaDownloadCommand}" Padding="12,8" VerticalAlignment="Center"
+                            IsVisible="{Binding IsJavaDownloadCancellable}"
+                            ToolTip.Tip="取消正在进行的 Java 下载；服务会清理暂存文件，已安装的旧运行时保持不变（探测阶段取消会回滚）">
+                      <TextBlock Text="取消下载" FontSize="12.5" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource DangerBrush}" />
+                    </Button>
+                  </StackPanel>
                 </Grid>
                 <TextBlock Text="{Binding SelectedJavaDownloadOption.Description}" Classes="helper" TextWrapping="Wrap" />
                 <ProgressBar Value="{Binding JavaDownloadProgressPercent}" Maximum="100" Height="5"

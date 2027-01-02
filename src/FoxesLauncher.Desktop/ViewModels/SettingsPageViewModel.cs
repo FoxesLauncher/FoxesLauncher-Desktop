@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.Input;
 using FoxesLauncher.Core.Abstractions;
 using FoxesLauncher.Core.Models;
@@ -25,6 +26,8 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
     private int _javaDownloadSession;
     private readonly object _javaDownloadProgressGate = new();
     private bool _acceptJavaDownloadProgress;
+    private CancellationTokenSource? _javaDownloadCts;
+    private int _javaDiscoverySession;
 
     public SettingsPageViewModel(
         ISettingsService settingsService,
@@ -228,8 +231,14 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(DownloadJavaCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelJavaDownloadCommand))]
     [NotifyPropertyChangedFor(nameof(JavaDownloadButtonText))]
     public partial bool IsDownloadingJava { get; set; }
+
+    /// <summary>下载/安装进行中且尚未完成或取消：「取消下载」可见且可执行；安装返回后、重新探测前立即关闭。</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CancelJavaDownloadCommand))]
+    public partial bool IsJavaDownloadCancellable { get; set; }
 
     [ObservableProperty]
     public partial double JavaDownloadProgressPercent { get; set; }
@@ -279,6 +288,11 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
     [ObservableProperty]
     public partial string JavaDiscoveryDetail { get; set; } = "尚未检测 Java。";
 
+    public ObservableCollection<DetectedJavaRuntimeViewModel> DetectedJavaRuntimes { get; } = [];
+
+    [ObservableProperty]
+    public partial bool HasDetectedJavaRuntimes { get; set; }
+
     [ObservableProperty]
     public partial string SaveStatusMessage { get; set; } = string.Empty;
 
@@ -307,6 +321,19 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
     }
 
     private bool CanDownloadJava() => !IsDownloadingJava && !IsLoading && !IsLoggingInExternalAccount;
+
+    private bool CanCancelJavaDownload() => IsJavaDownloadCancellable;
+
+    [RelayCommand(CanExecute = nameof(CanCancelJavaDownload))]
+    private void CancelJavaDownload()
+    {
+        if (!IsJavaDownloadCancellable)
+            return;
+
+        // 首次点击立即关闭取消入口，避免对同一轮下载重复点击或取消到下一轮。
+        IsJavaDownloadCancellable = false;
+        _javaDownloadCts?.Cancel();
+    }
 
     [RelayCommand(CanExecute = nameof(CanDownloadJava))]
     private async Task DownloadJavaAsync()
@@ -349,9 +376,14 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
             }
         });
 
+        var downloadCts = new CancellationTokenSource();
+        _javaDownloadCts = downloadCts;
+        IsJavaDownloadCancellable = true;
         try
         {
-            var result = await _javaInstallService.InstallAsync(option.Major, source, progress);
+            var result = await _javaInstallService.InstallAsync(option.Major, source, progress, downloadCts.Token);
+            // 安装已结束：随后的重新探测属于收尾阶段，不再允许取消（以完成为准）。
+            IsJavaDownloadCancellable = false;
             EndJavaDownloadProgress(0);
             if (!result.Succeeded)
             {
@@ -377,6 +409,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
         }
         catch (OperationCanceledException)
         {
+            _logger.LogInformation("已取消下载 Java {Major} 运行时", option.Major);
             EndJavaDownloadProgress(0);
             SetJavaDownloadStatus("Java 下载已取消。", isError: true);
         }
@@ -393,6 +426,10 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
                 _acceptJavaDownloadProgress = false;
             }
 
+            IsJavaDownloadCancellable = false;
+            if (ReferenceEquals(_javaDownloadCts, downloadCts))
+                _javaDownloadCts = null;
+            downloadCts.Dispose();
             IsDownloadingJava = false;
             ShowJavaDownloadProgress = false;
         }
@@ -503,12 +540,19 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
 
     private async Task DetectJavaAsync()
     {
+        // 页面激活、刷新按钮与下载完成后的重新检测可能重叠：只让最新一轮写入列表与文案，
+        // 避免旧结果追加到新列表（重复项）、或先完成的新结果被后完成的旧结果覆盖。
+        var session = ++_javaDiscoverySession;
         IsDetectingJava = true;
         JavaDiscoveryDetail = "正在检测本机 Java 运行时…";
+        DetectedJavaRuntimes.Clear();
+        HasDetectedJavaRuntimes = false;
 
         try
         {
             var runtimes = await _javaRuntimeProvider.DiscoverAsync();
+            if (session != _javaDiscoverySession)
+                return;
 
             if (runtimes.Count == 0)
             {
@@ -516,25 +560,35 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
                 return;
             }
 
-            var lines = runtimes
-                .Take(5)
-                .Select(runtime => $"• {runtime.DisplayName} — {runtime.ExecutablePath}")
-                .ToList();
-
-            if (runtimes.Count > lines.Count)
-                lines.Add($"…以及另外 {runtimes.Count - lines.Count} 个运行时。");
-
-            JavaDiscoveryDetail = $"已检测到 {runtimes.Count} 个 Java 运行时：\n" + string.Join("\n", lines);
+            DetectedJavaRuntimes.Clear();
+            foreach (var runtime in runtimes)
+                DetectedJavaRuntimes.Add(new DetectedJavaRuntimeViewModel(runtime, UseDetectedJava));
+            HasDetectedJavaRuntimes = true;
+            JavaDiscoveryDetail = $"已检测到 {runtimes.Count} 个 Java 运行时；可点击「使用」把对应路径填入上方 Java 路径（仍可手动编辑）：";
         }
         catch (Exception exception)
         {
+            if (session != _javaDiscoverySession)
+                return;
+
             _logger.LogWarning(exception, "检测 Java 失败");
+            DetectedJavaRuntimes.Clear();
+            HasDetectedJavaRuntimes = false;
             JavaDiscoveryDetail = "检测 Java 时出错：" + exception.Message;
         }
         finally
         {
-            IsDetectingJava = false;
+            if (session == _javaDiscoverySession)
+                IsDetectingJava = false;
         }
+    }
+
+    /// <summary>点击检测列表中的「使用」：把该 Java 的可执行文件路径填入上方输入框，保存后生效。</summary>
+    private void UseDetectedJava(DetectedJavaRuntimeViewModel item)
+    {
+        JavaExecutablePath = item.ExecutablePath;
+        // 只填路径、不自动保存；给出反馈并让旧的“设置已保存”状态失效（保存时仍会校验路径）。
+        SetSaveStatus($"已填入 Java 路径：{item.ExecutablePath}。点击「保存设置」后生效。", isError: false);
     }
 
     private void Apply(LauncherSettings settings)
