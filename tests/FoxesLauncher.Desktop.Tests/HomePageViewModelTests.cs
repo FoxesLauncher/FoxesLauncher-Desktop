@@ -1647,6 +1647,385 @@ public sealed class HomePageViewModelTests
         Assert.False(context.ViewModel.LaunchCommand.CanExecute(null));
     }
 
+
+    private static ModUpdateInfo ModUpdate(
+        string currentFileName = "sodium-fabric-0.7.2+mc1.21.8.jar",
+        string latestVersion = "mc1.21.8-0.7.3-fabric",
+        string latestFileName = "sodium-fabric-0.7.3+mc1.21.8.jar",
+        string currentSha1 = "ee58562bc918993d62ca457e46b2782fbdde3aaf",
+        string latestSha1 = "c9ed2b00385ea191e81ea4da51c008755fe90a26",
+        string projectId = "AANobbMI",
+        string title = "Sodium") => new()
+    {
+        ProjectId = projectId,
+        ProjectTitle = title,
+        CurrentFileName = currentFileName,
+        CurrentSha1 = currentSha1,
+        LatestVersionNumber = latestVersion,
+        LatestVersionType = "release",
+        LatestFileName = latestFileName,
+        LatestFileSha1 = latestSha1
+    };
+
+    [Fact]
+    public async Task CheckModrinthUpdatesCommand_WhenUpdatesAvailable_ListsThemAndReportsCounts()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckUpdatesHandler = _ => Task.FromResult(
+            ModUpdateCheckResult.Success(3, 2, [ModUpdate()]));
+        Assert.True(context.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+        Assert.Equal("检查更新", context.ViewModel.ModrinthUpdateButtonText);
+
+        await context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.CheckUpdatesCount);
+        var request = context.ModCatalog.LastCheckRequest;
+        Assert.NotNull(request);
+        Assert.Equal(context.Settings.Settings.GameDirectory, request!.GameDirectory);
+        Assert.Equal("1.21.8-fabric-0.20.1", request.VersionId);
+        Assert.Equal("1.21.8", request.MinecraftVersion);
+        Assert.Equal(GameLoaderKind.Fabric, request.Loader);
+        var item = Assert.Single(context.ViewModel.ModrinthUpdates);
+        Assert.Equal("Sodium", item.Title);
+        Assert.Equal("AANobbMI", item.ProjectId);
+        Assert.Equal("sodium-fabric-0.7.2+mc1.21.8.jar", item.CurrentFileName);
+        Assert.Equal("ee58562bc918993d62ca457e46b2782fbdde3aaf", item.CurrentSha1);
+        Assert.Equal("mc1.21.8-0.7.3-fabric", item.LatestVersionNumber);
+        Assert.Equal("sodium-fabric-0.7.3+mc1.21.8.jar", item.LatestFileName);
+        Assert.Equal("c9ed2b00385ea191e81ea4da51c008755fe90a26", item.LatestFileSha1);
+        Assert.Contains("当前 sodium-fabric-0.7.2+mc1.21.8.jar", item.ChangeLabel, StringComparison.Ordinal);
+        Assert.Contains("最新 mc1.21.8-0.7.3-fabric", item.ChangeLabel, StringComparison.Ordinal);
+        Assert.Contains("sodium-fabric-0.7.3+mc1.21.8.jar", item.ChangeLabel, StringComparison.Ordinal);
+        Assert.True(item.UpdateCommand.CanExecute(null));
+        Assert.Equal("更新", item.UpdateButtonText);
+        Assert.True(context.ViewModel.HasModrinthUpdates);
+        Assert.True(context.ViewModel.HasModrinthUpdateMessage);
+        Assert.False(context.ViewModel.ModrinthUpdateMessageIsError);
+        Assert.Contains("发现 1 个可用更新", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.Contains("已检查 3 个已启用 jar", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.Contains("识别 2 个 Modrinth mod", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.IsCheckingModrinthUpdates);
+        Assert.Equal("检查更新", context.ViewModel.ModrinthUpdateButtonText);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("发现 1 个 mod 可用更新", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("Modrinth 更新检查完成", StringComparison.Ordinal));
+        Assert.True(context.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckModrinthUpdatesCommand_WhenNoUpdates_ReportsCheckedCounts()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckUpdatesHandler = _ => Task.FromResult(
+            ModUpdateCheckResult.Success(2, 2, []));
+
+        await context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+
+        Assert.Empty(context.ViewModel.ModrinthUpdates);
+        Assert.False(context.ViewModel.HasModrinthUpdates);
+        Assert.True(context.ViewModel.HasModrinthUpdateMessage);
+        Assert.False(context.ViewModel.ModrinthUpdateMessageIsError);
+        Assert.Contains("未发现可用更新", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.Contains("已检查 2 个已启用 jar", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.Contains("识别 2 个 Modrinth mod", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("未发现 Modrinth mod 可用更新", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.IsCheckingModrinthUpdates);
+        Assert.True(context.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckModrinthUpdatesCommand_WhenServiceReturnsFailure_ShowsErrorAndAllowsRetry()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckUpdatesHandler = _ => Task.FromResult(
+            ModUpdateCheckResult.Failure("检查 Modrinth 更新失败（HTTP 500）。请稍后重试。", 1, 0));
+
+        await context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+
+        Assert.Empty(context.ViewModel.ModrinthUpdates);
+        Assert.False(context.ViewModel.HasModrinthUpdates);
+        Assert.True(context.ViewModel.HasModrinthUpdateMessage);
+        Assert.True(context.ViewModel.ModrinthUpdateMessageIsError);
+        Assert.Contains("HTTP 500", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains(context.ViewModel.Logs, line => line.IsError && line.Message.Contains("检查 Modrinth 更新失败", StringComparison.Ordinal));
+        Assert.False(context.ViewModel.IsCheckingModrinthUpdates);
+        Assert.True(context.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckModrinthUpdatesCommand_WhenServiceThrows_ShowsError()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckUpdatesHandler = _ =>
+            throw new InvalidOperationException("检查 Modrinth 更新超时，请检查网络后重试。");
+
+        await context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+
+        Assert.True(context.ViewModel.HasModrinthUpdateMessage);
+        Assert.True(context.ViewModel.ModrinthUpdateMessageIsError);
+        Assert.Contains("检查 Modrinth 更新超时", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.False(context.ViewModel.IsCheckingModrinthUpdates);
+        Assert.True(context.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckModrinthUpdatesCommand_RequiresOpenPanelAndSupportedLoader()
+    {
+        using (var closed = new HomeContext())
+        {
+            closed.Launcher.Versions =
+            [
+                TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+            ];
+            closed.Java.Runtimes.Add(TestData.Java(21));
+            await closed.ViewModel.OnNavigatedToAsync();
+
+            Assert.False(closed.ViewModel.IsModsPanelOpen);
+            Assert.False(closed.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+        }
+
+        using var vanilla = new HomeContext();
+        vanilla.Launcher.Versions = [TestData.Version("1.20.1")];
+        vanilla.Java.Runtimes.Add(TestData.Java(17));
+        await vanilla.ViewModel.OnNavigatedToAsync();
+        await vanilla.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+
+        Assert.True(vanilla.ViewModel.IsModsPanelOpen);
+        Assert.False(vanilla.ViewModel.IsModrinthSupported);
+        Assert.False(vanilla.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckModrinthUpdatesCommand_WhileChecking_DisablesSearchAndCheck()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        var gate = new TaskCompletionSource<ModUpdateCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.ModCatalog.CheckUpdatesHandler = _ => gate.Task;
+
+        var checkTask = context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => context.ViewModel.IsCheckingModrinthUpdates, "进入检查更新状态");
+
+        Assert.Equal("检查中…", context.ViewModel.ModrinthUpdateButtonText);
+        Assert.False(context.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+        Assert.False(context.ViewModel.SearchModrinthCommand.CanExecute(null));
+
+        gate.SetResult(ModUpdateCheckResult.Success(1, 0, []));
+        await checkTask;
+
+        Assert.False(context.ViewModel.IsCheckingModrinthUpdates);
+        Assert.Equal("检查更新", context.ViewModel.ModrinthUpdateButtonText);
+        Assert.True(context.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+        Assert.True(context.ViewModel.SearchModrinthCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckModrinthUpdatesCommand_WhenPanelClosedBeforeResult_IsDiscarded()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        var gate = new TaskCompletionSource<ModUpdateCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.ModCatalog.CheckUpdatesHandler = _ => gate.Task;
+        var checkTask = context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => context.ViewModel.IsCheckingModrinthUpdates, "进入检查更新状态");
+
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+
+        Assert.False(context.ViewModel.IsModsPanelOpen);
+        Assert.False(context.ViewModel.IsCheckingModrinthUpdates);
+        gate.SetResult(ModUpdateCheckResult.Success(1, 1, [ModUpdate()]));
+        await checkTask;
+
+        Assert.Empty(context.ViewModel.ModrinthUpdates);
+        Assert.False(context.ViewModel.HasModrinthUpdates);
+        Assert.False(context.ViewModel.HasModrinthUpdateMessage);
+    }
+
+    [Fact]
+    public async Task UpdateModrinthCommand_UpdatesFileRefreshesModsAndMarksItemUpdated()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckUpdatesHandler = _ => Task.FromResult(
+            ModUpdateCheckResult.Success(1, 1, [ModUpdate()]));
+        context.ModCatalog.UpdateHandler = request =>
+        {
+            context.InstanceService.Mods =
+            [
+                new ModFileInfo
+                {
+                    FileName = "sodium-fabric-0.7.3+mc1.21.8.jar",
+                    DisplayName = "sodium-fabric-0.7.3+mc1.21.8",
+                    IsEnabled = true,
+                    SizeBytes = 1621285
+                }
+            ];
+            context.InstanceService.ModCount = 1;
+            return Task.FromResult(ModUpdateResult.Success(
+                request.CurrentFileName,
+                "sodium-fabric-0.7.3+mc1.21.8.jar",
+                "mc1.21.8-0.7.3-fabric",
+                "release",
+                1621285));
+        };
+        await context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+        var item = Assert.Single(context.ViewModel.ModrinthUpdates);
+
+        await item.UpdateCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.UpdateCount);
+        var request = context.ModCatalog.LastUpdateRequest;
+        Assert.NotNull(request);
+        Assert.Equal(context.Settings.Settings.GameDirectory, request!.GameDirectory);
+        Assert.Equal("1.21.8-fabric-0.20.1", request.VersionId);
+        Assert.Equal("1.21.8", request.MinecraftVersion);
+        Assert.Equal(GameLoaderKind.Fabric, request.Loader);
+        Assert.Equal("AANobbMI", request.ProjectId);
+        Assert.Equal("Sodium", request.ProjectTitle);
+        Assert.Equal("sodium-fabric-0.7.2+mc1.21.8.jar", request.CurrentFileName);
+        Assert.Equal("ee58562bc918993d62ca457e46b2782fbdde3aaf", request.CurrentSha1);
+        Assert.Equal("c9ed2b00385ea191e81ea4da51c008755fe90a26", request.ExpectedLatestSha1);
+        Assert.True(item.IsUpdated);
+        Assert.False(item.IsUpdating);
+        Assert.Equal("已更新", item.UpdateButtonText);
+        Assert.False(item.UpdateCommand.CanExecute(null));
+        Assert.False(context.ViewModel.IsInstallingModrinthMod);
+        Assert.True(context.ViewModel.HasModrinthUpdateMessage);
+        Assert.False(context.ViewModel.ModrinthUpdateMessageIsError);
+        Assert.Contains("已更新 Sodium 至 mc1.21.8-0.7.3-fabric", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.Contains("sodium-fabric-0.7.3+mc1.21.8.jar", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.Contains("旧文件 sodium-fabric-0.7.2+mc1.21.8.jar 已移除", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.Equal(2, context.InstanceService.ListModsCount);
+        Assert.True(context.ViewModel.HasMods);
+        Assert.Equal("共 1 个 mod：1 个已启用，0 个已禁用。", context.ViewModel.ModsPanelSummary);
+        Assert.Equal("mods：1 个", context.ViewModel.SelectedVersionModsLabel);
+        Assert.Equal("sodium-fabric-0.7.3+mc1.21.8.jar", Assert.Single(context.ViewModel.Mods).FileName);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("已更新 mod Sodium", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已更新 Modrinth mod：Sodium", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task UpdateModrinthCommand_WhenNewFileAlreadyPresent_ReportsItWithoutReDownload()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckUpdatesHandler = _ => Task.FromResult(
+            ModUpdateCheckResult.Success(1, 1, [ModUpdate()]));
+        context.ModCatalog.UpdateHandler = request => Task.FromResult(ModUpdateResult.Success(
+            request.CurrentFileName,
+            "sodium-fabric-0.7.3+mc1.21.8.jar",
+            "mc1.21.8-0.7.3-fabric",
+            "release",
+            0,
+            newFileAlreadyPresent: true));
+        await context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+        var item = Assert.Single(context.ViewModel.ModrinthUpdates);
+
+        await item.UpdateCommand.ExecuteAsync(null);
+
+        Assert.True(item.IsUpdated);
+        Assert.True(context.ViewModel.HasModrinthUpdateMessage);
+        Assert.False(context.ViewModel.ModrinthUpdateMessageIsError);
+        Assert.Contains("已存在新文件 sodium-fabric-0.7.3+mc1.21.8.jar", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.Contains("旧文件 sodium-fabric-0.7.2+mc1.21.8.jar 已移除", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.Contains("已更新 mod Sodium", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task UpdateModrinthCommand_WhenFails_ShowsErrorRefreshesModsAndAllowsRetry()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckUpdatesHandler = _ => Task.FromResult(
+            ModUpdateCheckResult.Success(1, 1, [ModUpdate()]));
+        context.ModCatalog.UpdateHandler = _ => Task.FromResult(
+            ModUpdateResult.Failure("该 mod 的最新版本已变化，请重新检查更新。", "sodium-fabric-0.7.2+mc1.21.8.jar"));
+        await context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+        var item = Assert.Single(context.ViewModel.ModrinthUpdates);
+
+        await item.UpdateCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.UpdateCount);
+        Assert.False(item.IsUpdated);
+        Assert.False(item.IsUpdating);
+        Assert.Equal("更新", item.UpdateButtonText);
+        Assert.True(item.UpdateCommand.CanExecute(null));
+        Assert.False(context.ViewModel.IsInstallingModrinthMod);
+        Assert.True(context.ViewModel.HasModrinthUpdateMessage);
+        Assert.True(context.ViewModel.ModrinthUpdateMessageIsError);
+        Assert.Contains("更新 Sodium 失败", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.Contains("最新版本已变化", context.ViewModel.ModrinthUpdateMessage, StringComparison.Ordinal);
+        Assert.Single(context.ViewModel.ModrinthUpdates);
+        Assert.Equal(2, context.InstanceService.ListModsCount);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains(context.ViewModel.Logs, line => line.IsError && line.Message.Contains("更新 Modrinth mod 失败：Sodium", StringComparison.Ordinal));
+        Assert.True(context.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task UpdateModrinthCommand_WhenGameRunning_IsRefused()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckUpdatesHandler = _ => Task.FromResult(
+            ModUpdateCheckResult.Success(1, 1, [ModUpdate()]));
+        await context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+        var item = Assert.Single(context.ViewModel.ModrinthUpdates);
+        context.ViewModel.IsGameRunning = true;
+
+        await item.UpdateCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.ModCatalog.UpdateCount);
+        Assert.False(item.IsUpdated);
+        Assert.False(item.IsUpdating);
+        Assert.False(context.ViewModel.IsInstallingModrinthMod);
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("暂不能更新 mod", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ToggleMod_AfterUpdateCheck_ClearsStaleUpdateEntries()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions =
+        [
+            TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+        ];
+        context.Java.Runtimes.Add(TestData.Java(21));
+        context.InstanceService.Mods =
+        [
+            new ModFileInfo
+            {
+                FileName = "sodium-fabric-0.7.2+mc1.21.8.jar",
+                DisplayName = "sodium-fabric-0.7.2+mc1.21.8",
+                IsEnabled = true,
+                SizeBytes = 1620053
+            }
+        ];
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+        context.ModCatalog.CheckUpdatesHandler = _ => Task.FromResult(
+            ModUpdateCheckResult.Success(1, 1, [ModUpdate()]));
+        await context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+        Assert.Single(context.ViewModel.ModrinthUpdates);
+        Assert.True(context.ViewModel.HasModrinthUpdateMessage);
+        context.InstanceService.SetModHandler = (_, _, fileName, enabled) =>
+        {
+            var newName = enabled ? fileName : fileName + ".disabled";
+            context.InstanceService.Mods =
+            [
+                new ModFileInfo { FileName = newName, DisplayName = "sodium", IsEnabled = enabled, SizeBytes = 1620053 }
+            ];
+            context.InstanceService.ModCount = enabled ? 1 : 0;
+            return ModFileOperationResult.Success(newName);
+        };
+
+        await context.ViewModel.Mods[0].ToggleCommand.ExecuteAsync(null);
+
+        Assert.Empty(context.ViewModel.ModrinthUpdates);
+        Assert.False(context.ViewModel.HasModrinthUpdates);
+        Assert.False(context.ViewModel.HasModrinthUpdateMessage);
+        Assert.False(context.ViewModel.ModrinthUpdateMessageIsError);
+    }
+
     private static ModProjectSummary ModrinthProject(
         string id = "AANobbMI",
         string title = "Sodium",
@@ -2028,6 +2407,12 @@ public sealed class HomePageViewModelTests
         await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
         Assert.Single(context.ViewModel.ModrinthResults);
         Assert.True(context.ViewModel.HasSearchedModrinth);
+        context.ModCatalog.CheckUpdatesHandler = _ => Task.FromResult(
+            ModUpdateCheckResult.Success(1, 1, [ModUpdate()]));
+        await context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+        var update = Assert.Single(context.ViewModel.ModrinthUpdates);
+        Assert.True(update.UpdateCommand.CanExecute(null));
+        Assert.True(context.ViewModel.HasModrinthUpdateMessage);
         var vanilla = TestData.Version("1.20.1");
         context.ViewModel.Versions.Add(new VersionOptionViewModel(vanilla));
 
@@ -2043,6 +2428,12 @@ public sealed class HomePageViewModelTests
         Assert.False(context.ViewModel.IsSearchingModrinth);
         Assert.False(context.ViewModel.IsModrinthSupported);
         Assert.False(context.ViewModel.SearchModrinthCommand.CanExecute(null));
+        Assert.Empty(context.ViewModel.ModrinthUpdates);
+        Assert.False(context.ViewModel.HasModrinthUpdates);
+        Assert.False(context.ViewModel.HasModrinthUpdateMessage);
+        Assert.Equal(string.Empty, context.ViewModel.ModrinthUpdateMessage);
+        Assert.False(context.ViewModel.IsCheckingModrinthUpdates);
+        Assert.False(context.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
     }
 
     [Fact]

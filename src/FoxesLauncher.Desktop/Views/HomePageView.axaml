@@ -290,6 +290,52 @@
 
           <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,2,0,0" />
 
+          <!-- 检查 Modrinth 更新（已安装的启用 jar） -->
+          <StackPanel Spacing="8" IsVisible="{Binding IsModrinthSupported}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <StackPanel Spacing="2">
+                <TextBlock Classes="section-title" Text="检查 Modrinth 更新" />
+                <TextBlock Classes="helper" TextWrapping="Wrap"
+                           Text="按已安装 jar 的 SHA1 在 Modrinth 识别对应的 mod 并查询最新兼容版本；只扫描已启用的 .jar（忽略 .jar.disabled）。更新会校验 SHA1 与大小后替换同名文件或写入新文件名并移除旧文件；不会自动安装新版本新增的依赖。" />
+              </StackPanel>
+              <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
+                      Command="{Binding CheckModrinthUpdatesCommand}" Padding="14,8" VerticalAlignment="Top"
+                      ToolTip.Tip="用 mods 目录中已启用 jar 的 SHA1 查询 Modrinth 最新兼容版本（只读检查，不改动任何文件）">
+                <TextBlock Text="{Binding ModrinthUpdateButtonText}" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="#FFFFFF" />
+              </Button>
+            </Grid>
+            <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding IsCheckingModrinthUpdates}"
+                       Text="正在检查 Modrinth 更新…" />
+            <TextBlock Classes="status" Classes.error="{Binding ModrinthUpdateMessageIsError}"
+                       Text="{Binding ModrinthUpdateMessage}" IsVisible="{Binding HasModrinthUpdateMessage}" />
+            <ItemsControl ItemsSource="{Binding ModrinthUpdates}" IsVisible="{Binding HasModrinthUpdates}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ModUpdateViewModel">
+                  <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                          BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                      <StackPanel Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding ChangeLabel}" FontSize="10.5" LineHeight="15"
+                                   Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                      </StackPanel>
+                      <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
+                              Command="{Binding UpdateCommand}" Padding="10,5" VerticalAlignment="Center"
+                              ToolTip.Tip="下载该 mod 的最新兼容版本，校验 SHA1/大小后替换或移除旧文件（不自动安装新版本新增依赖）">
+                        <TextBlock Text="{Binding UpdateButtonText}" FontSize="11.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource AccentTextBrush}" />
+                      </Button>
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+
+          <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,2,0,0" />
+
           <!-- Modrinth 搜索与安装 -->
           <StackPanel Spacing="8">
             <StackPanel Spacing="2">

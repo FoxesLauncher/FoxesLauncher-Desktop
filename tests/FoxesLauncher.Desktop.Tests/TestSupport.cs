@@ -194,6 +194,36 @@ internal sealed class FakeModCatalogService : IModCatalogService
             ? Task.FromResult(ModInstallResult.Failure("测试未配置 InstallHandler。"))
             : InstallHandler(request);
     }
+
+    public Func<ModUpdateCheckRequest, Task<ModUpdateCheckResult>>? CheckUpdatesHandler { get; set; }
+
+    public int CheckUpdatesCount { get; private set; }
+
+    public ModUpdateCheckRequest? LastCheckRequest { get; private set; }
+
+    public Func<ModUpdateRequest, Task<ModUpdateResult>>? UpdateHandler { get; set; }
+
+    public int UpdateCount { get; private set; }
+
+    public ModUpdateRequest? LastUpdateRequest { get; private set; }
+
+    public Task<ModUpdateCheckResult> CheckUpdatesAsync(ModUpdateCheckRequest request, CancellationToken cancellationToken = default)
+    {
+        CheckUpdatesCount++;
+        LastCheckRequest = request;
+        return CheckUpdatesHandler is null
+            ? Task.FromResult(ModUpdateCheckResult.Failure("测试未配置 CheckUpdatesHandler。"))
+            : CheckUpdatesHandler(request);
+    }
+
+    public Task<ModUpdateResult> UpdateInstalledAsync(ModUpdateRequest request, CancellationToken cancellationToken = default)
+    {
+        UpdateCount++;
+        LastUpdateRequest = request;
+        return UpdateHandler is null
+            ? Task.FromResult(ModUpdateResult.Failure("测试未配置 UpdateHandler。"))
+            : UpdateHandler(request);
+    }
 }
 
 internal sealed class FakeExternalAccountService : IExternalAccountService

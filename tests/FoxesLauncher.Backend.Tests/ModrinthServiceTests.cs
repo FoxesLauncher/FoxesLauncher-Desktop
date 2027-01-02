@@ -134,6 +134,50 @@ public sealed class ModrinthServiceTests
 
     private static string ModsDirectory(string game) => Path.Combine(game, "versions", VersionId, "mods");
 
+    private const string UpdateUrl = "https://api.modrinth.com/v2/version_files/update";
+    private const string OldFileName = "sodium-fabric-0.7.2+mc1.21.8.jar";
+
+    private static async Task<string> WriteModAsync(string game, string fileName, byte[] bytes)
+    {
+        var modsDirectory = ModsDirectory(game);
+        Directory.CreateDirectory(modsDirectory);
+        var path = Path.Combine(modsDirectory, fileName);
+        await File.WriteAllBytesAsync(path, bytes);
+        return InstallFixture.Sha1(bytes);
+    }
+
+    private static ModUpdateCheckRequest CreateCheckRequest(string game, GameLoaderKind loader = GameLoaderKind.Fabric) => new()
+    {
+        GameDirectory = game,
+        VersionId = VersionId,
+        MinecraftVersion = McVersion,
+        Loader = loader
+    };
+
+    private static ModUpdateRequest CreateUpdateRequest(
+        string game,
+        string currentFileName,
+        string currentSha1,
+        string expectedLatestSha1,
+        string projectId = ProjectId,
+        string projectTitle = "Sodium",
+        GameLoaderKind loader = GameLoaderKind.Fabric,
+        string minecraftVersion = McVersion) => new()
+    {
+        GameDirectory = game,
+        VersionId = VersionId,
+        MinecraftVersion = minecraftVersion,
+        Loader = loader,
+        ProjectId = projectId,
+        ProjectTitle = projectTitle,
+        CurrentFileName = currentFileName,
+        CurrentSha1 = currentSha1,
+        ExpectedLatestSha1 = expectedLatestSha1
+    };
+
+    private static string UpdateMapJson(params (string Hash, Dictionary<string, object?> Version)[] entries) =>
+        JsonSerializer.Serialize(entries.ToDictionary(entry => entry.Hash, entry => (object?)entry.Version));
+
     private static int RequestIndex(StubHttpMessageHandler handler, string url) =>
         handler.Requests.ToList().IndexOf(url);
 
@@ -1138,4 +1182,543 @@ public sealed class ModrinthServiceTests
         Assert.False(ModrinthService.IsSafeModFileName(" evil.jar"));
         Assert.False(ModrinthService.IsSafeModFileName(""));
     }
+
+    [Fact]
+    public async Task CheckUpdatesAsync_ListsOutdatedJarWithLatestCompatibleVersionAndSendsFilters()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium-0.7.3");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(UpdateUrl),
+            UpdateMapJson((oldSha, Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes, versionId: "7pwil2dy"))));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+
+        var result = await service.CheckUpdatesAsync(CreateCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(1, result.ScannedCount);
+        Assert.Equal(1, result.IdentifiedCount);
+        var update = Assert.Single(result.Updates);
+        Assert.Equal(ProjectId, update.ProjectId);
+        Assert.Equal("Sodium", update.ProjectTitle);
+        Assert.Equal(OldFileName, update.CurrentFileName);
+        Assert.Equal(oldSha, update.CurrentSha1);
+        Assert.Equal(ReleaseVersionNumber, update.LatestVersionNumber);
+        Assert.Equal("release", update.LatestVersionType);
+        Assert.Equal(FileName, update.LatestFileName);
+        Assert.Equal(InstallFixture.Sha1(newBytes), update.LatestFileSha1);
+        Assert.Equal([Canon(UpdateUrl), ProjectUrl(ProjectId)], handler.Requests);
+        var body = Assert.Single(handler.RequestBodies);
+        using var document = JsonDocument.Parse(body);
+        Assert.Equal("sha1", document.RootElement.GetProperty("algorithm").GetString());
+        Assert.Equal("fabric", document.RootElement.GetProperty("loaders")[0].GetString());
+        Assert.Equal(McVersion, document.RootElement.GetProperty("game_versions")[0].GetString());
+        Assert.Contains(oldSha, body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CheckUpdatesAsync_WhenInstalledJarIsAlreadyLatest_ReturnsNoUpdatesOrTitleLookup()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium-0.7.3");
+        var newSha = await WriteModAsync(game, FileName, newBytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(UpdateUrl),
+            UpdateMapJson((newSha, Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes))));
+
+        var result = await service.CheckUpdatesAsync(CreateCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(1, result.ScannedCount);
+        Assert.Equal(1, result.IdentifiedCount);
+        Assert.Empty(result.Updates);
+        Assert.Equal([Canon(UpdateUrl)], handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckUpdatesAsync_IgnoresDisabledJarsUnknownHashesAndNonJars()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium-0.7.3");
+        var unknownBytes = Encoding.UTF8.GetBytes("unknown-mod");
+        var disabledBytes = Encoding.UTF8.GetBytes("disabled-mod");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var newSha = await WriteModAsync(game, FileName, newBytes);
+        await WriteModAsync(game, "custom-mod.jar", unknownBytes);
+        var modsDirectory = ModsDirectory(game);
+        await File.WriteAllBytesAsync(Path.Combine(modsDirectory, "sodium-old.jar.disabled"), disabledBytes);
+        await File.WriteAllTextAsync(Path.Combine(modsDirectory, "readme.txt"), "not a mod");
+        var (service, handler) = CreateServices();
+        var latest = Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes);
+        handler.AddText(Canon(UpdateUrl), UpdateMapJson((oldSha, latest), (newSha, latest)));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+
+        var result = await service.CheckUpdatesAsync(CreateCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(3, result.ScannedCount);
+        Assert.Equal(2, result.IdentifiedCount);
+        var update = Assert.Single(result.Updates);
+        Assert.Equal(OldFileName, update.CurrentFileName);
+        Assert.Equal(2, handler.Requests.Count);
+        var body = Assert.Single(handler.RequestBodies);
+        Assert.DoesNotContain(InstallFixture.Sha1(disabledBytes), body, StringComparison.Ordinal);
+        Assert.Contains(InstallFixture.Sha1(unknownBytes), body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CheckUpdatesAsync_WhenModsDirectoryMissing_ReturnsEmptySuccessWithoutRequests()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+
+        var result = await service.CheckUpdatesAsync(CreateCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(0, result.ScannedCount);
+        Assert.Equal(0, result.IdentifiedCount);
+        Assert.Empty(result.Updates);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckUpdatesAsync_WhenHttpFails_ReturnsFailureWithoutTitleLookup()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldSha = await WriteModAsync(game, OldFileName, Encoding.UTF8.GetBytes("old-sodium-0.7.2"));
+        var (service, handler) = CreateServices();
+        handler.AddText(Canon(UpdateUrl), "server error", System.Net.HttpStatusCode.InternalServerError);
+
+        var result = await service.CheckUpdatesAsync(CreateCheckRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("检查 Modrinth 更新失败（HTTP 500）", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(1, result.ScannedCount);
+        Assert.Equal(0, result.IdentifiedCount);
+        Assert.Empty(result.Updates);
+        Assert.Equal([Canon(UpdateUrl)], handler.Requests);
+        Assert.True(File.Exists(Path.Combine(ModsDirectory(game), OldFileName)));
+        _ = oldSha;
+    }
+
+    [Fact]
+    public async Task CheckUpdatesAsync_WithUnsupportedLoader_ReturnsFailure()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        await WriteModAsync(game, OldFileName, Encoding.UTF8.GetBytes("old-sodium-0.7.2"));
+        var (service, handler) = CreateServices();
+
+        var result = await service.CheckUpdatesAsync(CreateCheckRequest(game, GameLoaderKind.Vanilla));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("仅 Fabric、Quilt、Forge 与 NeoForge", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckUpdatesAsync_WithTwoOldVersionsOfSameProject_ListsEachFile()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium");
+        const string olderFileName = "sodium-0.7.1.jar";
+        const string oldFileName = "sodium-0.7.2.jar";
+        var olderSha = await WriteModAsync(game, olderFileName, Encoding.UTF8.GetBytes("old-sodium-0.7.1"));
+        var oldSha = await WriteModAsync(game, oldFileName, Encoding.UTF8.GetBytes("old-sodium-0.7.2"));
+        var (service, handler) = CreateServices();
+        var latest = Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes);
+        handler.AddText(Canon(UpdateUrl), UpdateMapJson((olderSha, latest), (oldSha, latest)));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+
+        var result = await service.CheckUpdatesAsync(CreateCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(2, result.ScannedCount);
+        Assert.Equal(2, result.IdentifiedCount);
+        Assert.Equal([olderFileName, oldFileName], result.Updates.Select(update => update.CurrentFileName));
+        Assert.All(result.Updates, update => Assert.Equal("Sodium", update.ProjectTitle));
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.Equal(Canon(UpdateUrl), handler.Requests[0]);
+        Assert.Equal(ProjectUrl(ProjectId), handler.Requests[1]);
+    }
+
+    [Fact]
+    public async Task CheckUpdatesAsync_SplitsHashesIntoBatchesOf64()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var newBytes = Encoding.UTF8.GetBytes("latest-bytes");
+        var entries = new List<(string Hash, Dictionary<string, object?> Version)>();
+        for (var i = 0; i < 65; i++)
+        {
+            var bytes = Encoding.UTF8.GetBytes($"installed-mod-{i}");
+            var sha = await WriteModAsync(game, $"mod-{i:00}.jar", bytes);
+            entries.Add((sha, Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes)));
+        }
+
+        var (service, handler) = CreateServices();
+        handler.AddText(Canon(UpdateUrl), UpdateMapJson([.. entries]));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+
+        var result = await service.CheckUpdatesAsync(CreateCheckRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(65, result.ScannedCount);
+        Assert.Equal(65, result.IdentifiedCount);
+        Assert.Equal(65, result.Updates.Count);
+        Assert.Equal(2, handler.RequestBodies.Count);
+        Assert.Equal(3, handler.Requests.Count);
+        using var first = JsonDocument.Parse(handler.RequestBodies[0]);
+        using var second = JsonDocument.Parse(handler.RequestBodies[1]);
+        Assert.Equal(64, first.RootElement.GetProperty("hashes").GetArrayLength());
+        Assert.Equal(1, second.RootElement.GetProperty("hashes").GetArrayLength());
+    }
+
+
+    [Fact]
+    public async Task UpdateInstalledAsync_ReplacesOldFileWithNewNameAndRemovesOld()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium-0.7.3");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var newSha = InstallFixture.Sha1(newBytes);
+        var (service, handler) = CreateServices();
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        handler.AddText(versionsUrl, VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes)));
+        handler.Add(FileUrl, newBytes);
+
+        var result = await service.UpdateInstalledAsync(CreateUpdateRequest(game, OldFileName, oldSha, newSha));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(OldFileName, result.OldFileName);
+        Assert.Equal(FileName, result.NewFileName);
+        Assert.Equal(ReleaseVersionNumber, result.VersionNumber);
+        Assert.Equal("release", result.VersionType);
+        Assert.Equal(newBytes.LongLength, result.BytesDownloaded);
+        Assert.False(result.NewFileAlreadyPresent);
+        var modsDirectory = ModsDirectory(game);
+        Assert.False(File.Exists(Path.Combine(modsDirectory, OldFileName)));
+        Assert.Equal(newBytes, await File.ReadAllBytesAsync(Path.Combine(modsDirectory, FileName)));
+        Assert.Empty(Directory.GetFiles(modsDirectory, "*.part"));
+        Assert.Equal([versionsUrl, FileUrl], handler.Requests);
+    }
+
+    [Fact]
+    public async Task UpdateInstalledAsync_WithSameFileName_DownloadsAndOverwritesInPlace()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium");
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium-with-more-bytes");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var newSha = InstallFixture.Sha1(newBytes);
+        var (service, handler) = CreateServices();
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        handler.AddText(versionsUrl, VersionsJson(Version(ReleaseVersionNumber, "release", OldFileName, FileUrl, newBytes)));
+        handler.Add(FileUrl, newBytes);
+
+        var result = await service.UpdateInstalledAsync(CreateUpdateRequest(game, OldFileName, oldSha, newSha));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(OldFileName, result.OldFileName);
+        Assert.Equal(OldFileName, result.NewFileName);
+        Assert.False(result.NewFileAlreadyPresent);
+        var modsDirectory = ModsDirectory(game);
+        Assert.Equal([OldFileName], Directory.GetFiles(modsDirectory).Select(Path.GetFileName));
+        Assert.Equal(newBytes, await File.ReadAllBytesAsync(Path.Combine(modsDirectory, OldFileName)));
+        Assert.Empty(Directory.GetFiles(modsDirectory, "*.part"));
+        Assert.Equal([versionsUrl, FileUrl], handler.Requests);
+    }
+
+    [Fact]
+    public async Task UpdateInstalledAsync_WhenNewFileAlreadyPresent_RemovesOldWithoutDownloading()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium-0.7.3");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var newSha = await WriteModAsync(game, FileName, newBytes);
+        var (service, handler) = CreateServices();
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        handler.AddText(versionsUrl, VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes)));
+
+        var result = await service.UpdateInstalledAsync(CreateUpdateRequest(game, OldFileName, oldSha, newSha));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.True(result.NewFileAlreadyPresent);
+        Assert.Equal(0, result.BytesDownloaded);
+        Assert.Equal(FileName, result.NewFileName);
+        var modsDirectory = ModsDirectory(game);
+        Assert.False(File.Exists(Path.Combine(modsDirectory, OldFileName)));
+        Assert.Equal(newBytes, await File.ReadAllBytesAsync(Path.Combine(modsDirectory, FileName)));
+        Assert.Equal([versionsUrl], handler.Requests);
+    }
+
+    [Fact]
+    public async Task UpdateInstalledAsync_WhenNewFileNameConflicts_ReturnsFailureAndKeepsBothFiles()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium-0.7.3");
+        var conflictBytes = Encoding.UTF8.GetBytes("different-file-with-same-name");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        await WriteModAsync(game, FileName, conflictBytes);
+        var (service, handler) = CreateServices();
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        handler.AddText(versionsUrl, VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes)));
+
+        var result = await service.UpdateInstalledAsync(
+            CreateUpdateRequest(game, OldFileName, oldSha, InstallFixture.Sha1(newBytes)));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("已存在同名文件", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains(FileName, result.ErrorMessage, StringComparison.Ordinal);
+        var modsDirectory = ModsDirectory(game);
+        Assert.Equal(oldBytes, await File.ReadAllBytesAsync(Path.Combine(modsDirectory, OldFileName)));
+        Assert.Equal(conflictBytes, await File.ReadAllBytesAsync(Path.Combine(modsDirectory, FileName)));
+        Assert.Equal([versionsUrl], handler.Requests);
+    }
+
+    [Fact]
+    public async Task UpdateInstalledAsync_WhenCurrentFileChanged_ReturnsFailureWithoutRequests()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium-0.7.3");
+        await WriteModAsync(game, OldFileName, oldBytes);
+        var (service, handler) = CreateServices();
+
+        var result = await service.UpdateInstalledAsync(CreateUpdateRequest(
+            game,
+            OldFileName,
+            InstallFixture.Sha1(Encoding.UTF8.GetBytes("changed-by-user")),
+            InstallFixture.Sha1(newBytes)));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("当前 mod 文件内容已变化", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(oldBytes, await File.ReadAllBytesAsync(Path.Combine(ModsDirectory(game), OldFileName)));
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task UpdateInstalledAsync_WhenLatestVersionChanged_ReturnsFailureAndKeepsOldFile()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium-0.7.3");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var (service, handler) = CreateServices();
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        handler.AddText(versionsUrl, VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes)));
+
+        var result = await service.UpdateInstalledAsync(CreateUpdateRequest(
+            game, OldFileName, oldSha, InstallFixture.Sha1(Encoding.UTF8.GetBytes("expected-older-latest"))));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("该 mod 的最新版本已变化", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(oldBytes, await File.ReadAllBytesAsync(Path.Combine(ModsDirectory(game), OldFileName)));
+        Assert.False(File.Exists(Path.Combine(ModsDirectory(game), FileName)));
+        Assert.Equal([versionsUrl], handler.Requests);
+    }
+
+    [Fact]
+    public async Task UpdateInstalledAsync_WhenAlreadyLatest_ReturnsFailureWithoutDownload()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var (service, handler) = CreateServices();
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        handler.AddText(versionsUrl, VersionsJson(Version(ReleaseVersionNumber, "release", OldFileName, FileUrl, oldBytes)));
+
+        var result = await service.UpdateInstalledAsync(CreateUpdateRequest(game, OldFileName, oldSha, oldSha));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("当前已是最新版本", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(oldBytes, await File.ReadAllBytesAsync(Path.Combine(ModsDirectory(game), OldFileName)));
+        Assert.Equal([versionsUrl], handler.Requests);
+    }
+
+    [Fact]
+    public async Task UpdateInstalledAsync_WhenCurrentFileMissing_ReturnsFailureWithoutRequests()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        Directory.CreateDirectory(ModsDirectory(game));
+        var (service, handler) = CreateServices();
+        var sha = InstallFixture.Sha1(Encoding.UTF8.GetBytes("missing"));
+
+        var result = await service.UpdateInstalledAsync(CreateUpdateRequest(game, OldFileName, sha, sha));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("未找到当前 mod 文件", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("../evil.jar")]
+    [InlineData("sub/evil.jar")]
+    [InlineData("evil.txt")]
+    public async Task UpdateInstalledAsync_WithUnsafeCurrentFileName_ReturnsFailure(string fileName)
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var sha = InstallFixture.Sha1(Encoding.UTF8.GetBytes("x"));
+        var (service, handler) = CreateServices();
+
+        var result = await service.UpdateInstalledAsync(CreateUpdateRequest(game, fileName, sha, sha));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("当前 mod 文件名无效", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+        Assert.False(Directory.Exists(ModsDirectory(game)));
+    }
+
+    [Fact]
+    public async Task UpdateInstalledAsync_WithInvalidSha1_ReturnsFailure()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+
+        var result = await service.UpdateInstalledAsync(CreateUpdateRequest(game, OldFileName, "not-a-sha1", "also-not-a-sha1"));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("mod 校验信息无效", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task UpdateInstalledAsync_WhenDownloadSha1Mismatch_ReturnsFailureAndKeepsOldFile()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium-0.7.3");
+        var corrupted = (byte[])newBytes.Clone();
+        corrupted[0] ^= 0xFF;
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var (service, handler) = CreateServices();
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        handler.AddText(versionsUrl, VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes)));
+        handler.Add(FileUrl, corrupted);
+
+        var result = await service.UpdateInstalledAsync(
+            CreateUpdateRequest(game, OldFileName, oldSha, InstallFixture.Sha1(newBytes)));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("SHA1 校验失败", result.ErrorMessage, StringComparison.Ordinal);
+        var modsDirectory = ModsDirectory(game);
+        Assert.Equal([OldFileName], Directory.GetFiles(modsDirectory).Select(Path.GetFileName));
+        Assert.Equal(oldBytes, await File.ReadAllBytesAsync(Path.Combine(modsDirectory, OldFileName)));
+        Assert.Empty(Directory.GetFiles(modsDirectory, "*.part"));
+        Assert.Equal([versionsUrl, FileUrl], handler.Requests);
+    }
+
+    [Fact]
+    public async Task UpdateInstalledAsync_WhenDownloadFails_ReturnsFailureAndKeepsOldFile()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium-0.7.3");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var (service, handler) = CreateServices();
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        handler.AddText(versionsUrl, VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes)));
+        handler.AddText(FileUrl, "not found", System.Net.HttpStatusCode.NotFound);
+
+        var result = await service.UpdateInstalledAsync(
+            CreateUpdateRequest(game, OldFileName, oldSha, InstallFixture.Sha1(newBytes)));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("下载 mod 失败（HTTP 404）", result.ErrorMessage, StringComparison.Ordinal);
+        var modsDirectory = ModsDirectory(game);
+        Assert.Equal([OldFileName], Directory.GetFiles(modsDirectory).Select(Path.GetFileName));
+        Assert.Equal(oldBytes, await File.ReadAllBytesAsync(Path.Combine(modsDirectory, OldFileName)));
+    }
+
+    [Fact]
+    public async Task UpdateInstalledAsync_WhenVersionListFails_ReturnsFailureAndKeepsOldFile()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-0.7.2");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var (service, handler) = CreateServices();
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        handler.AddText(versionsUrl, "server error", System.Net.HttpStatusCode.InternalServerError);
+
+        var result = await service.UpdateInstalledAsync(CreateUpdateRequest(
+            game, OldFileName, oldSha, InstallFixture.Sha1(Encoding.UTF8.GetBytes("latest"))));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("获取 Modrinth 版本列表失败（HTTP 500）", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(oldBytes, await File.ReadAllBytesAsync(Path.Combine(ModsDirectory(game), OldFileName)));
+        Assert.Equal([versionsUrl], handler.Requests);
+    }
+
+    [Fact]
+    public async Task UpdateInstalledAsync_DoesNotInstallNewDependencies()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium-0.7.3");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var (service, handler) = CreateServices();
+        var versionsUrl = Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric));
+        handler.AddText(
+            versionsUrl,
+            VersionsJson(Version(
+                ReleaseVersionNumber,
+                "release",
+                FileName,
+                FileUrl,
+                newBytes,
+                dependencies: [Dependency("P7dR8mSH")])));
+        handler.Add(FileUrl, newBytes);
+
+        var result = await service.UpdateInstalledAsync(
+            CreateUpdateRequest(game, OldFileName, oldSha, InstallFixture.Sha1(newBytes)));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal([versionsUrl, FileUrl], handler.Requests);
+        Assert.Equal([FileName], Directory.GetFiles(ModsDirectory(game)).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task UpdateInstalledAsync_WithUnsupportedLoader_ReturnsFailure()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldSha = await WriteModAsync(game, OldFileName, Encoding.UTF8.GetBytes("old-sodium-0.7.2"));
+        var (service, handler) = CreateServices();
+
+        var result = await service.UpdateInstalledAsync(CreateUpdateRequest(
+            game, OldFileName, oldSha, oldSha, loader: GameLoaderKind.Vanilla));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("仅 Fabric、Quilt、Forge 与 NeoForge", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+    }
+
 }

@@ -23,4 +23,17 @@ public interface IModCatalogService
     /// versions/&lt;VersionId&gt;/mods；不覆盖已有同名文件。
     /// </summary>
     Task<ModInstallResult> InstallLatestAsync(ModInstallRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 扫描指定实例 mods 顶层的已启用 `.jar`，按 SHA1 查询 Modrinth 上兼容当前加载器与 Minecraft 版本的最新版本；
+    /// 返回存在更新的文件；未识别或已是最新的文件不列出。只读，不会改动文件；忽略 `.jar.disabled`。
+    /// </summary>
+    Task<ModUpdateCheckResult> CheckUpdatesAsync(ModUpdateCheckRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 更新一个已安装的 mod：重新确认当前文件 SHA1 未变且最新版本仍为检查时看到的版本，
+    /// 下载并校验新版本后替换同名文件或写入新文件名并移除旧文件；失败时尽量保持原文件不变。
+    /// 不自动安装新版本新增的必需依赖。
+    /// </summary>
+    Task<ModUpdateResult> UpdateInstalledAsync(ModUpdateRequest request, CancellationToken cancellationToken = default);
 }

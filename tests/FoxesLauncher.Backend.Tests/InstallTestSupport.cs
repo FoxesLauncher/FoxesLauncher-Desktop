@@ -9,6 +9,7 @@ internal sealed class StubHttpMessageHandler : HttpMessageHandler
 {
     private readonly Dictionary<string, StubResponse> _responses = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _requests = [];
+    private readonly List<string> _requestBodies = [];
 
     public IReadOnlyList<string> Requests
     {
@@ -16,6 +17,16 @@ internal sealed class StubHttpMessageHandler : HttpMessageHandler
         {
             lock (_requests)
                 return [.. _requests];
+        }
+    }
+
+    /// <summary>按请求顺序记录带正文请求的正文（目前用于断言 Modrinth 更新查询的 JSON）。</summary>
+    public IReadOnlyList<string> RequestBodies
+    {
+        get
+        {
+            lock (_requestBodies)
+                return [.. _requestBodies];
         }
     }
 
@@ -31,24 +42,30 @@ internal sealed class StubHttpMessageHandler : HttpMessageHandler
             _requests.Clear();
     }
 
-    protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var url = request.RequestUri!.ToString();
         lock (_requests)
             _requests.Add(url);
+        if (request.Content is not null)
+        {
+            var body = await request.Content.ReadAsStringAsync(cancellationToken);
+            lock (_requestBodies)
+                _requestBodies.Add(body);
+        }
 
         if (!_responses.TryGetValue(url, out var response))
         {
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)
+            return new HttpResponseMessage(HttpStatusCode.NotFound)
             {
                 Content = new StringContent("stub: not found")
-            });
+            };
         }
 
-        return Task.FromResult(new HttpResponseMessage(response.Status)
+        return new HttpResponseMessage(response.Status)
         {
             Content = new ByteArrayContent(response.Content)
-        });
+        };
     }
 
     private sealed record StubResponse(byte[] Content, HttpStatusCode Status);

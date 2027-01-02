@@ -1,5 +1,6 @@
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using FoxesLauncher.Core.Abstractions;
@@ -10,9 +11,10 @@ using Microsoft.Extensions.Logging;
 namespace FoxesLauncher.Backend;
 
 /// <summary>
-/// 通过 Modrinth v2 API 搜索与安装 mod：搜索按当前实例的 Minecraft 版本与加载器筛选；
-/// 安装时取最新兼容版本（优先 release），下载主文件并校验 SHA1 与大小后写入 versions/&lt;id&gt;/mods。
-/// 只写目标实例的 mods 目录，不覆盖同名文件、不跟随链接、不自动安装依赖。
+/// 通过 Modrinth v2 API 搜索、安装与更新 mod：搜索按当前实例的 Minecraft 版本与加载器筛选；
+/// 安装时取最新兼容版本（优先 release）并递归安装必需依赖，下载主文件并校验 SHA1 与大小后写入 versions/&lt;id&gt;/mods；
+/// 更新时按已安装 jar 的 SHA1 识别 Modrinth 项目并用新版本安全替换旧文件。
+/// 只写目标实例的 mods 目录，不跟随链接；安装不覆盖同名文件。
 /// </summary>
 public sealed class ModrinthService : IModCatalogService
 {
@@ -25,6 +27,7 @@ public sealed class ModrinthService : IModCatalogService
     private const int DownloadTimeoutSeconds = 180;
     private const int MaxDependencies = 16;
     private const int MaxDependencyDepth = 8;
+    private const int MaxUpdateHashBatch = 64;
     private const int MaxSearchLimit = 20;
     private const int MaxDescriptionLength = 240;
     private const int MaxQueryLength = 64;
@@ -304,6 +307,418 @@ public sealed class ModrinthService : IModCatalogService
             rootInstall.BytesDownloaded,
             alreadyInstalled: rootInstall.AlreadyInstalled,
             dependencies: dependencyResults);
+    }
+
+    public async Task<ModUpdateCheckResult> CheckUpdatesAsync(
+        ModUpdateCheckRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!IsSupportedLoader(request.Loader))
+            return ModUpdateCheckResult.Failure("仅 Fabric、Quilt、Forge 与 NeoForge 实例支持检查 Modrinth 更新。");
+        if (!InstallRequestValidator.IsSafeVersionId(request.MinecraftVersion))
+            return ModUpdateCheckResult.Failure("Minecraft 版本 ID 无效，无法检查 mod 更新。");
+        if (!TryResolveInstance(request.GameDirectory, request.VersionId, out _, out var modsDirectory, out var pathError))
+            return ModUpdateCheckResult.Failure(pathError);
+
+        List<string> jarFiles;
+        try
+        {
+            jarFiles = Directory.Exists(modsDirectory)
+                ? Directory.EnumerateFiles(modsDirectory, "*", SearchOption.TopDirectoryOnly)
+                    .Where(path => path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+                    .ToList()
+                : [];
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return ModUpdateCheckResult.Failure(
+                "扫描 mods 目录失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
+        }
+
+        var scannedCount = jarFiles.Count;
+        var hashToFile = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in jarFiles)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var hash = await ComputeSha1Async(path, cancellationToken).ConfigureAwait(false);
+                if (!hashToFile.ContainsKey(hash))
+                    hashToFile[hash] = Path.GetFileName(path);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(
+                    "计算已安装 mod 的 SHA1 失败：{FileName}：{ExceptionType}",
+                    Path.GetFileName(path),
+                    exception.GetType().Name);
+            }
+        }
+
+        if (hashToFile.Count == 0)
+            return ModUpdateCheckResult.Success(scannedCount, 0, []);
+
+        var candidates = new List<UpdateCandidate>();
+        var identifiedHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var hashes = hashToFile.Keys.ToList();
+        for (var offset = 0; offset < hashes.Count; offset += MaxUpdateHashBatch)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var batch = hashes.Skip(offset).Take(MaxUpdateHashBatch).ToList();
+            var outcome = await QueryUpdatesAsync(batch, request, cancellationToken).ConfigureAwait(false);
+            if (outcome.ErrorMessage is not null)
+                return ModUpdateCheckResult.Failure(outcome.ErrorMessage, scannedCount, identifiedHashes.Count);
+
+            foreach (var identified in outcome.IdentifiedHashes)
+                identifiedHashes.Add(identified);
+            candidates.AddRange(outcome.Candidates);
+        }
+
+        var updates = new List<ModUpdateInfo>();
+        var titles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var candidate in candidates
+                     .OrderBy(candidate => candidate.Latest.ProjectId, StringComparer.OrdinalIgnoreCase)
+                     .ThenBy(candidate => hashToFile[candidate.CurrentHash], StringComparer.OrdinalIgnoreCase))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!hashToFile.ContainsKey(candidate.CurrentHash))
+                continue;
+            // /version_files/update 对已是最新的 hash 也会原样返回当前版本；只有主文件 SHA1 不同才算有更新。
+            if (candidate.Latest.Sha1.Equals(candidate.CurrentHash, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!titles.TryGetValue(candidate.Latest.ProjectId, out var title))
+            {
+                title = await TryGetProjectTitleAsync(candidate.Latest.ProjectId, cancellationToken).ConfigureAwait(false)
+                        ?? candidate.Latest.ProjectId;
+                titles[candidate.Latest.ProjectId] = title;
+            }
+
+            updates.Add(new ModUpdateInfo
+            {
+                ProjectId = candidate.Latest.ProjectId,
+                ProjectTitle = title,
+                CurrentFileName = hashToFile[candidate.CurrentHash],
+                CurrentSha1 = candidate.CurrentHash.ToLowerInvariant(),
+                LatestVersionNumber = candidate.Latest.VersionNumber,
+                LatestVersionType = candidate.Latest.VersionType,
+                LatestFileName = candidate.Latest.FileName,
+                LatestFileSha1 = candidate.Latest.Sha1
+            });
+        }
+
+        _logger.LogInformation(
+            "Modrinth 更新检查完成：扫描 {Scanned} 个已启用 jar，识别 {Identified} 个 Modrinth mod，发现 {Updates} 个更新",
+            scannedCount,
+            identifiedHashes.Count,
+            updates.Count);
+        return ModUpdateCheckResult.Success(scannedCount, identifiedHashes.Count, updates);
+    }
+
+    public async Task<ModUpdateResult> UpdateInstalledAsync(
+        ModUpdateRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!IsSupportedLoader(request.Loader))
+            return ModUpdateResult.Failure("仅 Fabric、Quilt、Forge 与 NeoForge 实例支持更新 Modrinth mod。");
+        if (!InstallRequestValidator.IsSafeVersionId(request.MinecraftVersion))
+            return ModUpdateResult.Failure("Minecraft 版本 ID 无效，无法更新 mod。");
+
+        var projectId = (request.ProjectId ?? string.Empty).Trim();
+        if (!ProjectIdRegex.IsMatch(projectId))
+            return ModUpdateResult.Failure("Modrinth 项目 ID 无效，无法更新。");
+        if (!Sha1Regex.IsMatch(request.CurrentSha1 ?? string.Empty) ||
+            !Sha1Regex.IsMatch(request.ExpectedLatestSha1 ?? string.Empty))
+        {
+            return ModUpdateResult.Failure("mod 校验信息无效，无法更新。");
+        }
+        if (!IsSafeModFileName(request.CurrentFileName))
+            return ModUpdateResult.Failure("当前 mod 文件名无效，无法更新。");
+        if (!TryResolveInstance(request.GameDirectory, request.VersionId, out _, out var modsDirectory, out var pathError))
+            return ModUpdateResult.Failure(pathError);
+
+        var oldTarget = ResolveTargetPath(modsDirectory, request.CurrentFileName);
+        if (oldTarget is null)
+            return ModUpdateResult.Failure("当前 mod 文件路径无效，无法更新。");
+        if (!File.Exists(oldTarget))
+            return ModUpdateResult.Failure($"未找到当前 mod 文件 {request.CurrentFileName}，请重新检查更新。");
+
+        string localSha1;
+        try
+        {
+            localSha1 = await ComputeSha1Async(oldTarget, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return ModUpdateResult.Failure(
+                "读取当前 mod 文件失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200),
+                request.CurrentFileName);
+        }
+        if (!localSha1.Equals(request.CurrentSha1, StringComparison.OrdinalIgnoreCase))
+            return ModUpdateResult.Failure("当前 mod 文件内容已变化，请重新检查更新。", request.CurrentFileName);
+
+        var title = string.IsNullOrWhiteSpace(request.ProjectTitle) ? projectId : request.ProjectTitle.Trim();
+        var latestSelection = await FetchLatestCompatibleAsync(
+            projectId,
+            title,
+            request.MinecraftVersion,
+            request.Loader,
+            cancellationToken).ConfigureAwait(false);
+        if (latestSelection.Version is null)
+            return ModUpdateResult.Failure(latestSelection.ErrorMessage ?? "没有找到可更新的兼容版本。", request.CurrentFileName);
+
+        var latest = latestSelection.Version;
+        if (latest.Sha1.Equals(localSha1, StringComparison.OrdinalIgnoreCase))
+            return ModUpdateResult.Failure("当前已是最新版本，无需更新。", request.CurrentFileName, latest.FileName);
+        if (!latest.Sha1.Equals(request.ExpectedLatestSha1, StringComparison.OrdinalIgnoreCase))
+            return ModUpdateResult.Failure("该 mod 的最新版本已变化，请重新检查更新。", request.CurrentFileName, latest.FileName);
+
+        var newTarget = ResolveTargetPath(modsDirectory, latest.FileName);
+        if (newTarget is null)
+            return ModUpdateResult.Failure("新版本文件名无效，已取消更新。", request.CurrentFileName, latest.FileName);
+
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var sameTarget = string.Equals(oldTarget, newTarget, comparison);
+
+        if (!sameTarget && File.Exists(newTarget))
+        {
+            string existingSha1;
+            try
+            {
+                existingSha1 = await ComputeSha1Async(newTarget, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return ModUpdateResult.Failure(
+                    "读取已存在的新版本文件失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200),
+                    request.CurrentFileName,
+                    latest.FileName);
+            }
+
+            if (!existingSha1.Equals(latest.Sha1, StringComparison.OrdinalIgnoreCase))
+            {
+                return ModUpdateResult.Failure(
+                    $"mods 目录已存在同名文件 {latest.FileName}，无法更新；请先手动处理该文件。",
+                    request.CurrentFileName,
+                    latest.FileName);
+            }
+
+            // 新版本文件已经存在（例如同一项目的两个版本并存）：确认旧文件未变化后移除旧文件。
+            try
+            {
+                var stillCurrent = await ComputeSha1Async(oldTarget, cancellationToken).ConfigureAwait(false);
+                if (!stillCurrent.Equals(request.CurrentSha1, StringComparison.OrdinalIgnoreCase))
+                    return ModUpdateResult.Failure("当前 mod 文件内容已变化，请重新检查更新。", request.CurrentFileName, latest.FileName);
+                File.Delete(oldTarget);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return ModUpdateResult.Failure(
+                    "删除旧版本文件失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200) + "；请检查 mods 目录。",
+                    request.CurrentFileName,
+                    latest.FileName);
+            }
+
+            _logger.LogInformation(
+                "已更新 Modrinth mod：{OldFileName} → {NewFileName}（新文件已存在，{Version}）",
+                request.CurrentFileName,
+                latest.FileName,
+                latest.VersionNumber);
+            return ModUpdateResult.Success(
+                request.CurrentFileName,
+                latest.FileName,
+                latest.VersionNumber,
+                latest.VersionType,
+                0,
+                newFileAlreadyPresent: true);
+        }
+
+        var download = await DownloadToTempAsync(latest, modsDirectory, cancellationToken).ConfigureAwait(false);
+        if (download.TempPath is null)
+        {
+            return ModUpdateResult.Failure(
+                download.ErrorMessage ?? "下载更新失败。",
+                request.CurrentFileName,
+                latest.FileName);
+        }
+
+        try
+        {
+            // 下载期间用户可能改动/删除旧文件；替换或删除前再次确认。
+            string currentAgain;
+            try
+            {
+                currentAgain = await ComputeSha1Async(oldTarget, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                return ModUpdateResult.Failure(
+                    "读取当前 mod 文件失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200),
+                    request.CurrentFileName,
+                    latest.FileName);
+            }
+            if (!currentAgain.Equals(request.CurrentSha1, StringComparison.OrdinalIgnoreCase))
+                return ModUpdateResult.Failure("当前 mod 文件内容已变化，请重新检查更新。", request.CurrentFileName, latest.FileName);
+
+            if (sameTarget)
+            {
+                try
+                {
+                    File.Move(download.TempPath, newTarget, overwrite: true);
+                }
+                catch (IOException exception)
+                {
+                    return ModUpdateResult.Failure(
+                        "写入 mods 目录或更新失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200),
+                        request.CurrentFileName,
+                        latest.FileName);
+                }
+                catch (UnauthorizedAccessException exception)
+                {
+                    return ModUpdateResult.Failure(
+                        "没有权限写入 mods 目录：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200),
+                        request.CurrentFileName,
+                        latest.FileName);
+                }
+            }
+            else
+            {
+                try
+                {
+                    File.Move(download.TempPath, newTarget, overwrite: false);
+                }
+                catch (IOException exception)
+                {
+                    return ModUpdateResult.Failure(
+                        "写入 mods 目录或更新失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200),
+                        request.CurrentFileName,
+                        latest.FileName);
+                }
+                catch (UnauthorizedAccessException exception)
+                {
+                    return ModUpdateResult.Failure(
+                        "没有权限写入 mods 目录：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200),
+                        request.CurrentFileName,
+                        latest.FileName);
+                }
+
+                try
+                {
+                    File.Delete(oldTarget);
+                }
+                catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                {
+                    var rollback = "已回滚新文件";
+                    try
+                    {
+                        File.Delete(newTarget);
+                    }
+                    catch (Exception rollbackException) when (rollbackException is IOException or UnauthorizedAccessException)
+                    {
+                        rollback = "回滚新文件也失败，mods 目录中可能同时存在旧文件与新文件，请手动检查";
+                    }
+
+                    return ModUpdateResult.Failure(
+                        "安装新版本后删除旧文件失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200) +
+                        "（" + rollback + "）。",
+                        request.CurrentFileName,
+                        latest.FileName);
+                }
+            }
+
+            _logger.LogInformation(
+                "已更新 Modrinth mod：{OldFileName} → {NewFileName}（{Version}，{Bytes} 字节）",
+                request.CurrentFileName,
+                latest.FileName,
+                latest.VersionNumber,
+                latest.SizeBytes);
+            return ModUpdateResult.Success(
+                request.CurrentFileName,
+                latest.FileName,
+                latest.VersionNumber,
+                latest.VersionType,
+                latest.SizeBytes);
+        }
+        finally
+        {
+            TryDeleteFile(download.TempPath);
+        }
+    }
+
+    private async Task<UpdateQueryOutcome> QueryUpdatesAsync(
+        IReadOnlyList<string> hashes,
+        ModUpdateCheckRequest request,
+        CancellationToken cancellationToken)
+    {
+        var body = JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["hashes"] = hashes,
+            ["algorithm"] = "sha1",
+            ["loaders"] = new[] { MapLoader(request.Loader) },
+            ["game_versions"] = new[] { request.MinecraftVersion }
+        });
+
+        var client = _httpClientFactory.CreateClient(GameInstallService.HttpClientName);
+        string json;
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(VersionsTimeoutSeconds));
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, $"{ApiRoot}/version_files/update");
+            httpRequest.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            httpRequest.Headers.TryAddWithoutValidation("Accept", "application/json");
+            httpRequest.Content = new StringContent(body, Encoding.UTF8, "application/json");
+            using var response = await client
+                .SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return UpdateQueryOutcome.Failure(
+                    $"检查 Modrinth 更新失败（HTTP {(int)response.StatusCode}）。请稍后重试。");
+            }
+
+            json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return UpdateQueryOutcome.Failure("检查 Modrinth 更新超时，请检查网络后重试。");
+        }
+        catch (HttpRequestException exception)
+        {
+            return UpdateQueryOutcome.Failure(
+                "检查 Modrinth 更新失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                return UpdateQueryOutcome.Failure("Modrinth 返回了无法解析的更新数据。");
+
+            var requested = new HashSet<string>(hashes, StringComparer.OrdinalIgnoreCase);
+            var identified = new List<string>();
+            var candidates = new List<UpdateCandidate>();
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (!requested.Contains(property.Name) || property.Value.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                identified.Add(property.Name);
+                var selected = SelectVersion(property.Value, request.Loader, request.MinecraftVersion, string.Empty, string.Empty);
+                if (selected is null || string.IsNullOrWhiteSpace(selected.ProjectId))
+                    continue;
+
+                candidates.Add(new UpdateCandidate(property.Name.ToLowerInvariant(), selected));
+            }
+
+            return UpdateQueryOutcome.Success(identified, candidates);
+        }
+        catch (JsonException)
+        {
+            return UpdateQueryOutcome.Failure("Modrinth 返回了无法解析的更新数据。");
+        }
     }
 
     private async Task<VersionSelection> FetchLatestCompatibleAsync(
@@ -596,7 +1011,43 @@ public sealed class ModrinthService : IModCatalogService
             return FileInstallOutcome.Success(0, alreadyInstalled: true);
         }
 
+        var download = await DownloadToTempAsync(selected, modsDirectory, cancellationToken).ConfigureAwait(false);
+        if (download.TempPath is null)
+            return FileInstallOutcome.Failure(download.ErrorMessage ?? "下载 mod 失败。");
+
+        try
+        {
+            try
+            {
+                File.Move(download.TempPath, targetPath, overwrite: false);
+            }
+            catch (IOException exception)
+            {
+                return FileInstallOutcome.Failure(
+                    "写入 mods 目录或下载失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
+            }
+            catch (UnauthorizedAccessException exception)
+            {
+                return FileInstallOutcome.Failure(
+                    "没有权限写入 mods 目录：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
+            }
+
+            return FileInstallOutcome.Success(selected.SizeBytes, alreadyInstalled: false);
+        }
+        finally
+        {
+            TryDeleteFile(download.TempPath);
+        }
+    }
+
+    /// <summary>下载到同目录的临时 .part 文件并校验大小/SHA1；成功时返回临时文件路径，由调用方负责移动或清理。</summary>
+    private async Task<DownloadOutcome> DownloadToTempAsync(
+        ModVersionFile selected,
+        string modsDirectory,
+        CancellationToken cancellationToken)
+    {
         var tempPath = Path.Combine(modsDirectory, $".{selected.FileName}.{Guid.NewGuid():N}.part");
+        var keepTemp = false;
         try
         {
             var client = _httpClientFactory.CreateClient(GameInstallService.HttpClientName);
@@ -609,7 +1060,7 @@ public sealed class ModrinthService : IModCatalogService
                 .ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                return FileInstallOutcome.Failure(
+                return DownloadOutcome.Failure(
                     $"下载 mod 失败（HTTP {(int)response.StatusCode}）。请稍后重试。");
             }
 
@@ -627,12 +1078,10 @@ public sealed class ModrinthService : IModCatalogService
                     selected.FileName,
                     selected.SizeBytes,
                     info.Length);
-                return FileInstallOutcome.Failure("下载的 mod 文件大小与 Modrinth 记录不一致，已取消安装。");
+                return DownloadOutcome.Failure("下载的 mod 文件大小与 Modrinth 记录不一致，已取消安装。");
             }
 
-            string actualSha1;
-            await using (var stream = File.OpenRead(tempPath))
-                actualSha1 = Convert.ToHexString(await SHA1.HashDataAsync(stream, cancellationToken).ConfigureAwait(false));
+            var actualSha1 = await ComputeSha1Async(tempPath, cancellationToken).ConfigureAwait(false);
             if (!actualSha1.Equals(selected.Sha1, StringComparison.OrdinalIgnoreCase))
             {
                 _logger.LogWarning(
@@ -640,42 +1089,55 @@ public sealed class ModrinthService : IModCatalogService
                     selected.FileName,
                     selected.Sha1,
                     actualSha1);
-                return FileInstallOutcome.Failure("下载的 mod 文件 SHA1 校验失败，已取消安装并删除临时文件。");
+                return DownloadOutcome.Failure("下载的 mod 文件 SHA1 校验失败，已取消安装并删除临时文件。");
             }
 
-            File.Move(tempPath, targetPath, overwrite: false);
-            return FileInstallOutcome.Success(selected.SizeBytes, alreadyInstalled: false);
+            keepTemp = true;
+            return DownloadOutcome.Success(tempPath);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return FileInstallOutcome.Failure("下载 mod 超时，请检查网络后重试。");
+            return DownloadOutcome.Failure("下载 mod 超时，请检查网络后重试。");
         }
         catch (HttpRequestException exception)
         {
-            return FileInstallOutcome.Failure(
+            return DownloadOutcome.Failure(
                 "下载 mod 失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
         }
         catch (IOException exception)
         {
-            return FileInstallOutcome.Failure(
+            return DownloadOutcome.Failure(
                 "写入 mods 目录或下载失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
         }
         catch (UnauthorizedAccessException exception)
         {
-            return FileInstallOutcome.Failure(
+            return DownloadOutcome.Failure(
                 "没有权限写入 mods 目录：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
         }
         finally
         {
-            try
-            {
-                if (File.Exists(tempPath))
-                    File.Delete(tempPath);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                // 临时文件清理失败不影响已返回的结果。
-            }
+            if (!keepTemp)
+                TryDeleteFile(tempPath);
+        }
+    }
+
+    private static async Task<string> ComputeSha1Async(string path, CancellationToken cancellationToken)
+    {
+        await using var stream = File.OpenRead(path);
+        var hash = await SHA1.HashDataAsync(stream, cancellationToken).ConfigureAwait(false);
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // 临时文件清理失败不影响结果。
         }
     }
 
@@ -994,4 +1456,24 @@ public sealed class ModrinthService : IModCatalogService
         string VersionId,
         string Title,
         IReadOnlyList<ModDependency> Dependencies);
+
+    private sealed record DownloadOutcome(string? TempPath, string? ErrorMessage)
+    {
+        public static DownloadOutcome Success(string tempPath) => new(tempPath, null);
+
+        public static DownloadOutcome Failure(string errorMessage) => new(null, errorMessage);
+    }
+
+    private sealed record UpdateCandidate(string CurrentHash, ModVersionFile Latest);
+
+    private sealed record UpdateQueryOutcome(
+        IReadOnlyList<string> IdentifiedHashes,
+        IReadOnlyList<UpdateCandidate> Candidates,
+        string? ErrorMessage)
+    {
+        public static UpdateQueryOutcome Success(IReadOnlyList<string> identifiedHashes, IReadOnlyList<UpdateCandidate> candidates) =>
+            new(identifiedHashes, candidates, null);
+
+        public static UpdateQueryOutcome Failure(string errorMessage) => new([], [], errorMessage);
+    }
 }
