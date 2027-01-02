@@ -576,6 +576,36 @@
         </Border>
       </Grid>
 
+      <!-- 缺少合适 Java 时的一键下载（自动模式） -->
+      <Border Classes="card" Padding="16,12" IsVisible="{Binding ShowJavaDownloadPanel}">
+        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+          <StackPanel Spacing="4">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Border Width="26" Height="26" CornerRadius="8" Background="{DynamicResource JavaTileBrush}" VerticalAlignment="Center">
+                <Path Data="{StaticResource IconCoffee}" Width="14" Height="14" Stretch="Uniform"
+                      Stroke="{DynamicResource JavaGlyphBrush}" StrokeThickness="1.9"
+                      StrokeLineCap="Round" StrokeJoin="Round" />
+              </Border>
+              <TextBlock Text="{Binding JavaDownloadHeadline}" FontSize="13.5" FontWeight="SemiBold"
+                         Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+            <TextBlock Classes="helper" TextWrapping="Wrap" Text="{Binding JavaDownloadDetail}" />
+            <ProgressBar Value="{Binding JavaDownloadProgressPercent}" Maximum="100" Height="5"
+                         IsVisible="{Binding ShowJavaDownloadProgress}" />
+            <TextBlock Classes="status" Classes.error="{Binding JavaDownloadMessageIsError}"
+                       Classes.success="{Binding JavaDownloadMessageIsSuccess}"
+                       Text="{Binding JavaDownloadMessage}" IsVisible="{Binding HasJavaDownloadMessage}" />
+          </StackPanel>
+          <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
+                  Command="{Binding DownloadJavaCommand}" Padding="14,8" VerticalAlignment="Center"
+                  IsVisible="{Binding NeedsJavaDownload}"
+                  ToolTip.Tip="下载 Minecraft 官方 Java 运行时到启动器数据目录并自动选用（不改动系统 Java）">
+            <TextBlock Text="{Binding JavaDownloadButtonText}" FontSize="12.5" FontWeight="SemiBold"
+                       Foreground="#FFFFFF" />
+          </Button>
+        </Grid>
+      </Border>
+
       <!-- 启动日志 -->
       <Grid ColumnDefinitions="*,Auto" Margin="4,6,4,0">
         <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">

@@ -24,6 +24,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private readonly IModCatalogService _modCatalogService;
     private readonly IExternalShell _externalShell;
     private readonly IJavaRuntimeProvider _javaRuntimeProvider;
+    private readonly IJavaInstallService _javaInstallService;
     private readonly ISettingsService _settingsService;
     private readonly IExternalAccountService _externalAccountService;
     private readonly IVersionLaunchOptionsService _versionLaunchOptionsService;
@@ -43,6 +44,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private readonly Dictionary<string, VersionLaunchOptions> _versionLaunchOptions = new(StringComparer.OrdinalIgnoreCase);
     private int _modrinthSearchRequestId;
     private int _modrinthUpdateRequestId;
+    private readonly object _javaDownloadProgressGate = new();
+    private int _javaDownloadSession;
+    private bool _acceptJavaDownloadProgress;
 
     public HomePageViewModel(
         IGameLauncher launcher,
@@ -51,6 +55,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         IModCatalogService modCatalogService,
         IExternalShell externalShell,
         IJavaRuntimeProvider javaRuntimeProvider,
+        IJavaInstallService javaInstallService,
         ISettingsService settingsService,
         IExternalAccountService externalAccountService,
         IVersionLaunchOptionsService versionLaunchOptionsService,
@@ -64,6 +69,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         _modCatalogService = modCatalogService;
         _externalShell = externalShell;
         _javaRuntimeProvider = javaRuntimeProvider;
+        _javaInstallService = javaInstallService;
         _settingsService = settingsService;
         _externalAccountService = externalAccountService;
         _versionLaunchOptionsService = versionLaunchOptionsService;
@@ -87,6 +93,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(ToggleVersionLaunchPanelCommand))]
     [NotifyCanExecuteChangedFor(nameof(SaveVersionLaunchOptionsCommand))]
     [NotifyCanExecuteChangedFor(nameof(ClearVersionLaunchOverrideCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadJavaCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
     [NotifyPropertyChangedFor(nameof(SelectedVersionMeta))]
     public partial bool IsLoading { get; set; }
@@ -102,6 +109,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     [NotifyCanExecuteChangedFor(nameof(ToggleVersionLaunchPanelCommand))]
     [NotifyCanExecuteChangedFor(nameof(SaveVersionLaunchOptionsCommand))]
     [NotifyCanExecuteChangedFor(nameof(ClearVersionLaunchOverrideCommand))]
+    [NotifyCanExecuteChangedFor(nameof(DownloadJavaCommand))]
     [NotifyPropertyChangedFor(nameof(LaunchButtonText))]
     [NotifyPropertyChangedFor(nameof(IsVersionSelectionEnabled))]
     public partial bool IsLaunching { get; set; }
@@ -203,6 +211,82 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
     [ObservableProperty]
     public partial string JavaDetail { get; set; } = "扫描本机 Java 运行时";
+
+    // ── 首页 Java 运行时一键下载（自动模式下缺少合适 Java 时显示） ──
+
+    private static readonly int[] JavaDownloadMajors = [8, 17, 21, 25];
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(DownloadJavaCommand))]
+    [NotifyPropertyChangedFor(nameof(ShowJavaDownloadPanel))]
+    [NotifyPropertyChangedFor(nameof(JavaDownloadHeadline))]
+    [NotifyPropertyChangedFor(nameof(JavaDownloadDetail))]
+    [NotifyPropertyChangedFor(nameof(JavaDownloadButtonText))]
+    public partial bool NeedsJavaDownload { get; set; }
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(DownloadJavaCommand))]
+    [NotifyPropertyChangedFor(nameof(ShowJavaDownloadPanel))]
+    [NotifyPropertyChangedFor(nameof(JavaDownloadButtonText))]
+    public partial bool IsDownloadingJava { get; set; }
+
+    [ObservableProperty]
+    public partial double JavaDownloadProgressPercent { get; set; }
+
+    [ObservableProperty]
+    public partial bool ShowJavaDownloadProgress { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowJavaDownloadPanel))]
+    public partial bool HasJavaDownloadMessage { get; set; }
+
+    [ObservableProperty]
+    public partial string JavaDownloadMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool JavaDownloadMessageIsError { get; set; }
+
+    [ObservableProperty]
+    public partial bool JavaDownloadMessageIsSuccess { get; set; }
+
+    public bool ShowJavaDownloadPanel => NeedsJavaDownload || IsDownloadingJava || HasJavaDownloadMessage;
+
+    /// <summary>自动模式下缺少的 Java 应为哪个主版本：取版本要求，向上映射到可下载的 8 / 17 / 21 / 25；未知要求默认 21。</summary>
+    public int? JavaDownloadTargetMajor
+    {
+        get
+        {
+            var required = SelectedVersion is { IsBroken: false } version ? version.Version.RequiredJavaMajor : null;
+            if (required is not > 0)
+                return 21;
+            foreach (var major in JavaDownloadMajors)
+            {
+                if (major >= required.Value)
+                    return major;
+            }
+
+            return null;
+        }
+    }
+
+    public string JavaDownloadHeadline => NeedsJavaDownload ? "缺少可用的 Java 运行时" : "Java 运行时已就绪";
+
+    public string JavaDownloadDetail
+    {
+        get
+        {
+            if (!NeedsJavaDownload)
+                return "已找到满足当前版本的 Java；如需更换下载版本或手动指定路径，请前往设置。";
+
+            var required = SelectedVersion is { IsBroken: false } version ? version.Version.RequiredJavaMajor : null;
+            var target = JavaDownloadTargetMajor ?? 21;
+            return required is > 0
+                ? $"所选版本需要 Java {required} 或更高版本，本机未找到合适的运行时。将下载 Minecraft 官方 Java {target} 运行时（约 100 MB，写入启动器数据目录，不改动系统 Java），完成后自动选用。"
+                : $"本机未检测到 Java 运行时。将下载 Minecraft 官方 Java {target} 运行时（约 100 MB，写入启动器数据目录，不改动系统 Java），完成后自动选用。";
+        }
+    }
+
+    public string JavaDownloadButtonText => IsDownloadingJava ? "正在下载…" : $"下载 Java {JavaDownloadTargetMajor ?? 21}";
 
     [ObservableProperty]
     public partial string VersionsHeadline { get; set; } = "正在扫描…";
@@ -1618,6 +1702,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             return;
 
         IsLoading = true;
+        ClearJavaDownloadMessage();
         CloseModsPanel();
         CloseVersionLaunchPanel();
 
@@ -1648,17 +1733,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
             await Task.WhenAll(javaTask, versionsTask);
 
-            _javaRuntimes = await javaTask;
+            _javaRuntimes = await ProbeConfiguredJavaAsync(await javaTask);
             var versions = await versionsTask;
-
-            // 手动指定的 Java 可能不在常见安装目录中；单独探测它，保证环境卡片与启动后端使用同一份信息。
-            if (!string.IsNullOrWhiteSpace(_settings.JavaExecutablePath) &&
-                !_javaRuntimes.Any(runtime => PathsEqual(runtime.ExecutablePath, _settings.JavaExecutablePath)))
-            {
-                var configuredRuntime = await _javaRuntimeProvider.ProbeAsync(_settings.JavaExecutablePath);
-                if (configuredRuntime is not null)
-                    _javaRuntimes = [.. _javaRuntimes, configuredRuntime];
-            }
 
             var newVersions = versions.Select(version => new VersionOptionViewModel(version)).ToList();
             Versions.Clear();
@@ -1698,9 +1774,21 @@ public sealed partial class HomePageViewModel : PageViewModelBase
                                  selectedJava.MajorVersion < required;
 
                 if (_javaRuntimes.Count == 0)
-                    SetStatus("未检测到 Java 运行时，请在设置中指定 Java 路径后再启动。", HomeStatusTone.Warning);
+                {
+                    SetStatus(
+                        NeedsJavaDownload
+                            ? $"未检测到 Java 运行时，可点击「下载 Java {JavaDownloadTargetMajor ?? 21}」安装官方运行时后再启动。"
+                            : "未检测到 Java 运行时，请在设置中指定 Java 路径后再启动。",
+                        HomeStatusTone.Warning);
+                }
                 else if (javaTooOld)
-                    SetStatus("当前 Java 版本低于所选版本的要求，请在设置中指定合适的 Java。", HomeStatusTone.Warning);
+                {
+                    SetStatus(
+                        NeedsJavaDownload
+                            ? $"当前 Java 版本低于所选版本的要求，可点击「下载 Java {JavaDownloadTargetMajor ?? 21}」安装官方运行时，或在设置中指定合适的 Java。"
+                            : "当前 Java 版本低于所选版本的要求，请在设置中指定合适的 Java。",
+                        HomeStatusTone.Warning);
+                }
                 else if (Versions.Count == 0)
                     SetStatus("未发现已安装的游戏版本，请检查游戏目录后重新检测。", HomeStatusTone.Warning);
                 else if (SelectedVersion is { IsBroken: true })
@@ -2234,6 +2322,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     {
         IsConfirmingDelete = false;
         DeleteConfirmationText = string.Empty;
+        ClearJavaDownloadMessage();
         CloseModsPanel();
         CloseVersionLaunchPanel();
         UpdateVersionLaunchState();
@@ -2247,6 +2336,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     {
         var required = SelectedVersion?.Version.RequiredJavaMajor;
         var configuredPath = _settings.JavaExecutablePath;
+        var selected = ResolveSelectedJava();
 
         if (!string.IsNullOrWhiteSpace(configuredPath))
         {
@@ -2254,29 +2344,207 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             if (configured is null)
             {
                 JavaHeadline = "Java 不可用";
-                JavaDetail = "设置中指定的 Java 路径无法识别";
+                JavaDetail = "设置中指定的 Java 路径无法识别，可在设置中重新选择或下载";
+            }
+            else
+            {
+                JavaHeadline = $"Java {configured.MajorVersion}";
+                JavaDetail = required is > 0 && configured.MajorVersion < required
+                    ? $"手动指定 · 低于版本要求 Java {required}+"
+                    : $"手动指定 · {configured.DisplayName}";
+            }
+        }
+        else if (selected is null)
+        {
+            JavaHeadline = "未检测到 Java";
+            JavaDetail = JavaDownloadTargetMajor is not null
+                ? "未找到可用的 Java；可下载官方运行时或前往设置"
+                : "请在设置中填写 Java 路径";
+        }
+        else
+        {
+            JavaHeadline = $"Java {selected.MajorVersion}";
+            JavaDetail = required is > 0 && selected.MajorVersion < required
+                ? $"低于版本要求（需要 Java {required}+）"
+                : $"自动选择 · {selected.DisplayName}";
+        }
+
+        UpdateJavaDownloadState();
+    }
+
+    /// <summary>更新首页 Java 下载提示的可见性：仅在未手动指定 Java 且当前版本没有合适运行时时提示下载。</summary>
+    private void UpdateJavaDownloadState()
+    {
+        var required = SelectedVersion is { IsBroken: false } version ? version.Version.RequiredJavaMajor : null;
+        var selected = ResolveSelectedJava();
+        NeedsJavaDownload =
+            _settingsValid &&
+            string.IsNullOrWhiteSpace(_settings.JavaExecutablePath) &&
+            SelectedVersion is { IsBroken: false } &&
+            JavaDownloadTargetMajor is not null &&
+            (selected is null || (required is > 0 && selected.MajorVersion < required.Value));
+
+        // 版本要求变化时 NeedsJavaDownload 可能仍为 true，衍生文案与命令可执行性必须显式刷新。
+        OnPropertyChanged(nameof(JavaDownloadHeadline));
+        OnPropertyChanged(nameof(JavaDownloadDetail));
+        OnPropertyChanged(nameof(JavaDownloadButtonText));
+        OnPropertyChanged(nameof(ShowJavaDownloadPanel));
+        DownloadJavaCommand.NotifyCanExecuteChanged();
+    }
+
+    private bool CanDownloadJavaRuntime() =>
+        NeedsJavaDownload &&
+        !IsDownloadingJava &&
+        !IsLoading &&
+        !IsLaunching &&
+        _settingsValid;
+
+    [RelayCommand(CanExecute = nameof(CanDownloadJavaRuntime))]
+    private async Task DownloadJavaAsync()
+    {
+        if (!NeedsJavaDownload || IsDownloadingJava || IsLoading || IsLaunching || !_settingsValid)
+            return;
+
+        var major = JavaDownloadTargetMajor;
+        if (major is null)
+            return;
+
+        IsDownloadingJava = true;
+        ShowJavaDownloadProgress = true;
+        JavaDownloadProgressPercent = 0;
+        JavaDownloadMessageIsError = false;
+        JavaDownloadMessageIsSuccess = false;
+        HasJavaDownloadMessage = true;
+        JavaDownloadMessage = $"正在准备下载 Java {major} 官方运行时…";
+
+        int session;
+        lock (_javaDownloadProgressGate)
+        {
+            session = ++_javaDownloadSession;
+            _acceptJavaDownloadProgress = true;
+        }
+
+        // 与设置页一致：进度回调与终态写入互斥，迟到的回调不得覆盖最终结果。
+        var progress = new Progress<JavaInstallProgress>(entry =>
+        {
+            lock (_javaDownloadProgressGate)
+            {
+                if (!IsDownloadingJava || !_acceptJavaDownloadProgress || session != _javaDownloadSession)
+                    return;
+
+                JavaDownloadProgressPercent = Math.Clamp(entry.Fraction * 100, 0, 100);
+                JavaDownloadMessage = SensitiveDataRedactor.RedactAndTruncate(entry.Message, 400);
+                HasJavaDownloadMessage = true;
+                JavaDownloadMessageIsError = false;
+                JavaDownloadMessageIsSuccess = false;
+            }
+        });
+
+        try
+        {
+            var result = await _javaInstallService.InstallAsync(major.Value, progress);
+            EndJavaDownloadProgress(0);
+            if (!result.Succeeded)
+            {
+                var error = result.ErrorMessage ?? "未知错误。";
+                SetJavaDownloadMessage("下载 Java 失败：" + error, isError: true);
+                _logger.LogWarning(
+                    "首页下载 Java {Major} 失败：{ErrorMessage}",
+                    major.Value,
+                    SensitiveDataRedactor.RedactAndTruncate(error, 300));
+                AddLog("下载 Java 失败：" + error, isError: true);
+                SetStatus("下载 Java 失败：" + error, HomeStatusTone.Error);
                 return;
             }
 
-            JavaHeadline = $"Java {configured.MajorVersion}";
-            JavaDetail = required is > 0 && configured.MajorVersion < required
-                ? $"手动指定 · 低于版本要求 Java {required}+"
-                : $"手动指定 · {configured.DisplayName}";
-            return;
-        }
+            EndJavaDownloadProgress(100);
+            _logger.LogInformation(
+                "已下载 Minecraft 官方 Java {Major} 运行时：{Path}",
+                result.MajorVersion,
+                result.ExecutablePath);
+            AddLog($"已下载 Minecraft 官方 Java {result.MajorVersion} 运行时：{result.ExecutablePath}");
 
-        var selected = ResolveSelectedJava();
-        if (selected is null)
+            // 重新探测（不写设置）：自动模式会按版本要求选择新下载的运行时，启动后端同样通过探测选择它。
+            _javaRuntimes = await ProbeConfiguredJavaAsync(await _javaRuntimeProvider.DiscoverAsync());
+            UpdateJavaDisplay();
+            if (NeedsJavaDownload)
+            {
+                SetJavaDownloadMessage(
+                    $"已下载 Java {result.MajorVersion} 运行时，但仍未找到满足所选版本要求的 Java。请检查版本要求，或前往设置手动指定 Java。",
+                    isError: true);
+                SetStatus("Java 已下载，但仍不满足所选版本的要求。", HomeStatusTone.Warning);
+                return;
+            }
+
+            SetJavaDownloadMessage(
+                $"已下载并安装 Java {result.MajorVersion}（{result.DisplayName}）：{result.ExecutablePath}。已自动选用，现在可以启动游戏。",
+                isError: false);
+            SetStatus($"Java {result.MajorVersion} 已就绪，现在可以启动游戏。", HomeStatusTone.Success);
+        }
+        catch (OperationCanceledException)
         {
-            JavaHeadline = "未检测到 Java";
-            JavaDetail = "请在设置中填写 Java 路径";
-            return;
+            EndJavaDownloadProgress(0);
+            SetJavaDownloadMessage("Java 下载已取消。", isError: true);
+            SetStatus("Java 下载已取消。", HomeStatusTone.Warning);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogError(exception, "首页下载 Java 时出现未处理的异常");
+            EndJavaDownloadProgress(0);
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300);
+            SetJavaDownloadMessage("下载 Java 时出错：" + safeError, isError: true);
+            AddLog("下载 Java 失败：" + safeError, isError: true);
+            SetStatus("下载 Java 失败：" + safeError, HomeStatusTone.Error);
+        }
+        finally
+        {
+            lock (_javaDownloadProgressGate)
+            {
+                _acceptJavaDownloadProgress = false;
+            }
+
+            IsDownloadingJava = false;
+            ShowJavaDownloadProgress = false;
+        }
+    }
+
+    /// <summary>在进度互斥锁内关闭进度接受并写入最终百分比，避免迟到的进度回调覆盖结果。</summary>
+    private void EndJavaDownloadProgress(double finalPercent)
+    {
+        lock (_javaDownloadProgressGate)
+        {
+            _acceptJavaDownloadProgress = false;
+            JavaDownloadProgressPercent = finalPercent;
+        }
+    }
+
+    private void SetJavaDownloadMessage(string message, bool isError)
+    {
+        JavaDownloadMessage = SensitiveDataRedactor.RedactAndTruncate(message, 700);
+        HasJavaDownloadMessage = true;
+        JavaDownloadMessageIsError = isError;
+        JavaDownloadMessageIsSuccess = !isError;
+    }
+
+    private void ClearJavaDownloadMessage()
+    {
+        JavaDownloadMessage = string.Empty;
+        HasJavaDownloadMessage = false;
+        JavaDownloadMessageIsError = false;
+        JavaDownloadMessageIsSuccess = false;
+    }
+
+    /// <summary>找不到指定 Java 时单独探测手动路径；让环境卡片与启动后端使用同一份运行时信息。</summary>
+    private async Task<IReadOnlyList<JavaRuntime>> ProbeConfiguredJavaAsync(IReadOnlyList<JavaRuntime> runtimes)
+    {
+        if (string.IsNullOrWhiteSpace(_settings.JavaExecutablePath) ||
+            runtimes.Any(runtime => PathsEqual(runtime.ExecutablePath, _settings.JavaExecutablePath)))
+        {
+            return runtimes;
         }
 
-        JavaHeadline = $"Java {selected.MajorVersion}";
-        JavaDetail = required is > 0 && selected.MajorVersion < required
-            ? $"低于版本要求（需要 Java {required}+）"
-            : $"自动选择 · {selected.DisplayName}";
+        var configuredRuntime = await _javaRuntimeProvider.ProbeAsync(_settings.JavaExecutablePath);
+        return configuredRuntime is null ? runtimes : [.. runtimes, configuredRuntime];
     }
 
     private JavaRuntime? ResolveSelectedJava()

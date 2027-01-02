@@ -107,6 +107,390 @@ public sealed class HomePageViewModelTests
     }
 
     [Fact]
+    public async Task OnNavigatedToAsync_NoJava_ShowsDownloadPanelAndTargetsRequiredMajor()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Equal("未检测到 Java", context.ViewModel.JavaHeadline);
+        Assert.Contains("可下载官方运行时", context.ViewModel.JavaDetail, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.NeedsJavaDownload);
+        Assert.True(context.ViewModel.ShowJavaDownloadPanel);
+        Assert.Equal("缺少可用的 Java 运行时", context.ViewModel.JavaDownloadHeadline);
+        Assert.Contains("需要 Java 21", context.ViewModel.JavaDownloadDetail, StringComparison.Ordinal);
+        Assert.Contains("Minecraft 官方 Java 21", context.ViewModel.JavaDownloadDetail, StringComparison.Ordinal);
+        Assert.Equal("下载 Java 21", context.ViewModel.JavaDownloadButtonText);
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("可点击「下载 Java 21」", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.HasJavaDownloadMessage);
+        Assert.False(context.ViewModel.IsDownloadingJava);
+        Assert.False(context.ViewModel.ShowJavaDownloadProgress);
+        Assert.Equal(0, context.ViewModel.JavaDownloadProgressPercent);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_JavaTooOld_OffersDownloadForRequiredMajor()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
+        context.Java.Runtimes.Add(TestData.Java(17));
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Equal("Java 17", context.ViewModel.JavaHeadline);
+        Assert.Contains("低于版本要求", context.ViewModel.JavaDetail, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.NeedsJavaDownload);
+        Assert.Equal("下载 Java 21", context.ViewModel.JavaDownloadButtonText);
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("当前 Java 版本低于所选版本的要求", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains("可点击「下载 Java 21」", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WithSuitableJava_HidesDownloadPanel()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
+        context.Java.Runtimes.Add(TestData.Java(21));
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Equal("Java 21", context.ViewModel.JavaHeadline);
+        Assert.Contains("自动选择", context.ViewModel.JavaDetail, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.NeedsJavaDownload);
+        Assert.False(context.ViewModel.ShowJavaDownloadPanel);
+        Assert.False(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+        Assert.False(context.ViewModel.HasJavaDownloadMessage);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+    }
+
+    [Theory]
+    [InlineData(8, "下载 Java 8")]
+    [InlineData(17, "下载 Java 17")]
+    [InlineData(21, "下载 Java 21")]
+    [InlineData(22, "下载 Java 25")]
+    [InlineData(25, "下载 Java 25")]
+    [InlineData(null, "下载 Java 21")]
+    public async Task JavaDownloadButtonText_MapsVersionRequirementToSupportedMajor(int? required, string expected)
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("custom", requiredJavaMajor: required)];
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.NeedsJavaDownload);
+        Assert.Equal(expected, context.ViewModel.JavaDownloadButtonText);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_RequirementAboveSupportedDownload_DoesNotOfferDownload()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("future", requiredJavaMajor: 30)];
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Equal("未检测到 Java", context.ViewModel.JavaHeadline);
+        Assert.False(context.ViewModel.NeedsJavaDownload);
+        Assert.False(context.ViewModel.ShowJavaDownloadPanel);
+        Assert.False(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+        Assert.Contains("请在设置中指定 Java 路径后再启动", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_ManualJavaPath_DoesNotOfferAutoDownload()
+    {
+        using (var tooOld = new HomeContext())
+        {
+            var javaPath = Path.Combine(tooOld.Temp.Path, "custom-java", "bin", "java");
+            Directory.CreateDirectory(Path.GetDirectoryName(javaPath)!);
+            await File.WriteAllTextAsync(javaPath, "stub");
+            tooOld.Settings.Settings = tooOld.Settings.Settings with { JavaExecutablePath = javaPath };
+            tooOld.Java.ProbeResult = TestData.Java(17, javaPath);
+            tooOld.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
+
+            await tooOld.ViewModel.OnNavigatedToAsync();
+
+            Assert.Equal("Java 17", tooOld.ViewModel.JavaHeadline);
+            Assert.Contains("手动指定 · 低于版本要求 Java 21+", tooOld.ViewModel.JavaDetail, StringComparison.Ordinal);
+            Assert.False(tooOld.ViewModel.NeedsJavaDownload);
+            Assert.False(tooOld.ViewModel.ShowJavaDownloadPanel);
+            Assert.False(tooOld.ViewModel.DownloadJavaCommand.CanExecute(null));
+            Assert.Contains("请在设置中指定合适的 Java", tooOld.ViewModel.StatusMessage, StringComparison.Ordinal);
+        }
+
+        using var invalid = new HomeContext();
+        invalid.Settings.Settings = invalid.Settings.Settings with
+        {
+            JavaExecutablePath = Path.Combine(invalid.Temp.Path, "missing-java", "bin", "java")
+        };
+        invalid.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
+
+        await invalid.ViewModel.OnNavigatedToAsync();
+
+        Assert.Equal("Java 不可用", invalid.ViewModel.JavaHeadline);
+        Assert.False(invalid.ViewModel.NeedsJavaDownload);
+        Assert.False(invalid.ViewModel.ShowJavaDownloadPanel);
+        Assert.False(invalid.ViewModel.DownloadJavaCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_NoVersionSelected_DoesNotOfferDownload()
+    {
+        using var context = new HomeContext();
+        context.Java.Runtimes.Clear();
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Null(context.ViewModel.SelectedVersion);
+        Assert.False(context.ViewModel.NeedsJavaDownload);
+        Assert.False(context.ViewModel.ShowJavaDownloadPanel);
+        Assert.False(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task DownloadJavaCommand_WhenSucceeds_AutoSelectsAndRefreshesEnvironment()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
+        await context.ViewModel.OnNavigatedToAsync();
+        var downloaded = Path.Combine(context.Temp.Path, "data", "java", "java-runtime-delta", "bin", "java.exe");
+        Directory.CreateDirectory(Path.GetDirectoryName(downloaded)!);
+        await File.WriteAllTextAsync(downloaded, "stub");
+        context.JavaInstall.Handler = (major, progress) =>
+        {
+            progress?.Report(new JavaInstallProgress(0.5, "正在下载 Java 21 运行时…"));
+            context.Java.Runtimes.Add(TestData.Java(21, downloaded));
+            return Task.FromResult(JavaInstallResult.Success(downloaded, 21, "Eclipse Adoptium 21.0.13.1 (x64)", 1048576, 10));
+        };
+
+        await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+        await Task.Delay(100);
+
+        Assert.Equal([21], context.JavaInstall.RequestedMajors);
+        Assert.False(context.ViewModel.IsDownloadingJava);
+        Assert.False(context.ViewModel.ShowJavaDownloadProgress);
+        Assert.Equal(100, context.ViewModel.JavaDownloadProgressPercent);
+        Assert.False(context.ViewModel.NeedsJavaDownload);
+        Assert.True(context.ViewModel.HasJavaDownloadMessage);
+        Assert.False(context.ViewModel.JavaDownloadMessageIsError);
+        Assert.True(context.ViewModel.JavaDownloadMessageIsSuccess);
+        Assert.Contains("已下载并安装 Java 21", context.ViewModel.JavaDownloadMessage, StringComparison.Ordinal);
+        Assert.Contains(downloaded, context.ViewModel.JavaDownloadMessage, StringComparison.Ordinal);
+        Assert.Contains("已自动选用", context.ViewModel.JavaDownloadMessage, StringComparison.Ordinal);
+        Assert.Equal("Java 21", context.ViewModel.JavaHeadline);
+        Assert.Contains("自动选择", context.ViewModel.JavaDetail, StringComparison.Ordinal);
+        Assert.Equal("Java 运行时已就绪", context.ViewModel.JavaDownloadHeadline);
+        Assert.True(context.ViewModel.ShowJavaDownloadPanel);
+        Assert.False(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("Java 21 已就绪", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已下载 Minecraft 官方 Java 21 运行时", StringComparison.Ordinal));
+        Assert.Equal(0, context.Settings.SaveCount);
+    }
+
+    [Fact]
+    public async Task DownloadJavaCommand_WhenFails_ShowsErrorAndAllowsRetry()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
+        await context.ViewModel.OnNavigatedToAsync();
+        context.JavaInstall.Handler = (_, progress) =>
+        {
+            progress?.Report(new JavaInstallProgress(0.2, "正在下载 Java 21 运行时…"));
+            return Task.FromResult(JavaInstallResult.Failure("下载 Java 运行时失败：连接超时"));
+        };
+
+        await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+        await Task.Delay(100);
+
+        Assert.Equal([21], context.JavaInstall.RequestedMajors);
+        Assert.False(context.ViewModel.IsDownloadingJava);
+        Assert.False(context.ViewModel.ShowJavaDownloadProgress);
+        Assert.Equal(0, context.ViewModel.JavaDownloadProgressPercent);
+        Assert.True(context.ViewModel.NeedsJavaDownload);
+        Assert.True(context.ViewModel.HasJavaDownloadMessage);
+        Assert.True(context.ViewModel.JavaDownloadMessageIsError);
+        Assert.False(context.ViewModel.JavaDownloadMessageIsSuccess);
+        Assert.Contains("下载 Java 失败", context.ViewModel.JavaDownloadMessage, StringComparison.Ordinal);
+        Assert.Contains("连接超时", context.ViewModel.JavaDownloadMessage, StringComparison.Ordinal);
+        Assert.Equal("下载 Java 21", context.ViewModel.JavaDownloadButtonText);
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("下载 Java 失败", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.IsError && line.Message.Contains("下载 Java 失败", StringComparison.Ordinal));
+        Assert.Equal("未检测到 Java", context.ViewModel.JavaHeadline);
+
+        var downloaded = Path.Combine(context.Temp.Path, "data", "java", "java-runtime-delta", "bin", "java.exe");
+        context.JavaInstall.Handler = (_, _) =>
+        {
+            context.Java.Runtimes.Add(TestData.Java(21, downloaded));
+            return Task.FromResult(JavaInstallResult.Success(downloaded, 21, "Eclipse Adoptium 21.0.13.1 (x64)", 1048576, 10));
+        };
+
+        await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+
+        Assert.Equal([21, 21], context.JavaInstall.RequestedMajors);
+        Assert.False(context.ViewModel.NeedsJavaDownload);
+        Assert.False(context.ViewModel.JavaDownloadMessageIsError);
+        Assert.True(context.ViewModel.JavaDownloadMessageIsSuccess);
+        Assert.Equal("Java 21", context.ViewModel.JavaHeadline);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+    }
+
+    [Fact]
+    public async Task DownloadJavaCommand_WhenLateProgressArrivesAfterCompletion_DoesNotOverwriteTerminalState()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
+        await context.ViewModel.OnNavigatedToAsync();
+        IProgress<JavaInstallProgress>? captured = null;
+        context.JavaInstall.Handler = (_, progress) =>
+        {
+            captured = progress;
+            progress?.Report(new JavaInstallProgress(0.2, "正在下载 Java 21 运行时…"));
+            return Task.FromResult(JavaInstallResult.Failure("下载 Java 运行时失败：连接超时"));
+        };
+
+        await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+        await Task.Delay(100);
+        captured?.Report(new JavaInstallProgress(0.8, "迟到的进度"));
+        await Task.Delay(100);
+
+        Assert.False(context.ViewModel.IsDownloadingJava);
+        Assert.False(context.ViewModel.ShowJavaDownloadProgress);
+        Assert.Equal(0, context.ViewModel.JavaDownloadProgressPercent);
+        Assert.True(context.ViewModel.HasJavaDownloadMessage);
+        Assert.True(context.ViewModel.JavaDownloadMessageIsError);
+        Assert.Contains("下载 Java 失败", context.ViewModel.JavaDownloadMessage, StringComparison.Ordinal);
+        Assert.Contains("连接超时", context.ViewModel.JavaDownloadMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("迟到的进度", context.ViewModel.JavaDownloadMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DownloadJavaCommand_WhileDownloading_DisablesCommandAndReportsProgress()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
+        await context.ViewModel.OnNavigatedToAsync();
+        var gate = new TaskCompletionSource<JavaInstallResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        IProgress<JavaInstallProgress>? captured = null;
+        context.JavaInstall.Handler = (_, progress) =>
+        {
+            captured = progress;
+            return gate.Task;
+        };
+
+        var downloadTask = context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => context.ViewModel.IsDownloadingJava, "进入 Java 下载状态");
+
+        Assert.True(context.ViewModel.ShowJavaDownloadProgress);
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null) == false);
+        Assert.Equal("正在下载…", context.ViewModel.JavaDownloadButtonText);
+        Assert.Contains("正在准备下载 Java 21", context.ViewModel.JavaDownloadMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.ShowJavaDownloadPanel);
+
+        captured?.Report(new JavaInstallProgress(0.4, "正在下载 Java 21 运行时（1/3）…"));
+        await AsyncTest.WaitUntilAsync(() => context.ViewModel.JavaDownloadProgressPercent == 40, "Java 下载进度更新");
+        Assert.Equal(40, context.ViewModel.JavaDownloadProgressPercent);
+        Assert.Contains("正在下载 Java 21 运行时（1/3）", context.ViewModel.JavaDownloadMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.NeedsJavaDownload);
+
+        gate.SetResult(JavaInstallResult.Failure("用户取消"));
+        await downloadTask;
+
+        Assert.False(context.ViewModel.IsDownloadingJava);
+        Assert.False(context.ViewModel.ShowJavaDownloadProgress);
+        Assert.True(context.ViewModel.HasJavaDownloadMessage);
+        Assert.True(context.ViewModel.JavaDownloadMessageIsError);
+        Assert.Equal("下载 Java 21", context.ViewModel.JavaDownloadButtonText);
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task DownloadJavaCommand_WhileLaunching_IsDisabled()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+
+        context.ViewModel.IsLaunching = true;
+
+        Assert.False(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+        context.ViewModel.IsLaunching = false;
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task DownloadJavaCommand_WhenDownloadedJavaStillUnsatisfied_KeepsDownloadAvailable()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions = [TestData.Version("future", requiredJavaMajor: 25)];
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.Equal("下载 Java 25", context.ViewModel.JavaDownloadButtonText);
+        context.JavaInstall.Handler = (_, _) =>
+        {
+            context.Java.Runtimes.Add(TestData.Java(21));
+            return Task.FromResult(JavaInstallResult.Success("/tmp/java21/bin/java", 21, "Test Runtime 21", 1024, 3));
+        };
+
+        await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+
+        Assert.Equal([25], context.JavaInstall.RequestedMajors);
+        Assert.True(context.ViewModel.NeedsJavaDownload);
+        Assert.True(context.ViewModel.HasJavaDownloadMessage);
+        Assert.True(context.ViewModel.JavaDownloadMessageIsError);
+        Assert.Contains("但仍未找到满足所选版本要求", context.ViewModel.JavaDownloadMessage, StringComparison.Ordinal);
+        Assert.Equal("下载 Java 25", context.ViewModel.JavaDownloadButtonText);
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("Java 已下载，但仍不满足", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SelectedVersionChangeAndRefresh_ClearJavaDownloadMessagesAndRetarget()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions =
+        [
+            TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21),
+            TestData.Version("1.20.1", minecraftVersion: "1.20.1", requiredJavaMajor: 17)
+        ];
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.Equal("1.21.8", context.ViewModel.SelectedVersion?.Id);
+        Assert.Equal("下载 Java 21", context.ViewModel.JavaDownloadButtonText);
+        context.JavaInstall.Handler = (_, _) => Task.FromResult(JavaInstallResult.Failure("网络错误"));
+        await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+        Assert.True(context.ViewModel.HasJavaDownloadMessage);
+        Assert.True(context.ViewModel.JavaDownloadMessageIsError);
+
+        context.ViewModel.SelectedVersion = context.ViewModel.Versions.Single(version => version.Id == "1.20.1");
+
+        Assert.False(context.ViewModel.HasJavaDownloadMessage);
+        Assert.Equal(string.Empty, context.ViewModel.JavaDownloadMessage);
+        Assert.False(context.ViewModel.JavaDownloadMessageIsError);
+        Assert.False(context.ViewModel.JavaDownloadMessageIsSuccess);
+        Assert.True(context.ViewModel.NeedsJavaDownload);
+        Assert.Equal("下载 Java 17", context.ViewModel.JavaDownloadButtonText);
+        Assert.Contains("需要 Java 17", context.ViewModel.JavaDownloadDetail, StringComparison.Ordinal);
+
+        await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+        Assert.True(context.ViewModel.HasJavaDownloadMessage);
+        await context.ViewModel.RefreshCommand.ExecuteAsync(null);
+
+        Assert.False(context.ViewModel.HasJavaDownloadMessage);
+        Assert.Equal(string.Empty, context.ViewModel.JavaDownloadMessage);
+        Assert.True(context.ViewModel.NeedsJavaDownload);
+        Assert.Equal("下载 Java 17", context.ViewModel.JavaDownloadButtonText);
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+    }
+
+    [Fact]
     public async Task OnNavigatedToAsync_InstanceVersionWithAutoMode_ReportsIsolatedLaunchDirectory()
     {
         using var context = new HomeContext();
@@ -2575,6 +2959,7 @@ public sealed class HomePageViewModelTests
                 ModCatalog,
                 Shell,
                 Java,
+                JavaInstall,
                 Settings,
                 ExternalAccount,
                 VersionLaunchOptions,
@@ -2595,6 +2980,8 @@ public sealed class HomePageViewModelTests
         public FakeExternalShell Shell { get; } = new();
 
         public FakeJavaRuntimeProvider Java { get; } = new();
+
+        public FakeJavaInstallService JavaInstall { get; } = new();
 
         public FakeSettingsService Settings { get; }
 

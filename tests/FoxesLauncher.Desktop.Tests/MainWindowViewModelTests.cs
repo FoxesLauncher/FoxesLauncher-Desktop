@@ -41,6 +41,7 @@ public sealed class MainWindowViewModelTests
             new FakeModCatalogService(),
             new FakeExternalShell(),
             java,
+            new FakeJavaInstallService(),
             settings,
             externalAccount,
             new FakeVersionLaunchOptionsService(),
