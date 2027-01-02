@@ -26,6 +26,7 @@ public static class BackendServiceCollectionExtensions
         services.AddSingleton<IInstanceBackupService, InstanceBackupService>();
         services.AddSingleton<IModCatalogService, ModrinthService>();
         services.AddSingleton<IModpackImportService, ModrinthModpackImportService>();
+        services.AddSingleton<IModpackExportService, ModrinthModpackExportService>();
         services.AddSingleton<ExternalAccountService>();
         services.AddSingleton<IExternalAccountService>(provider => provider.GetRequiredService<ExternalAccountService>());
 

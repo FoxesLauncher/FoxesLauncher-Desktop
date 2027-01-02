@@ -28,6 +28,7 @@ public sealed class VersionsPageViewModelTests
             settings,
             new NavigationService(),
             new FakeInstanceBackupService(),
+            new FakeModpackExportService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         await viewModel.OnNavigatedToAsync();
@@ -62,6 +63,7 @@ public sealed class VersionsPageViewModelTests
             settings,
             new NavigationService(),
             new FakeInstanceBackupService(),
+            new FakeModpackExportService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         await viewModel.OnNavigatedToAsync();
@@ -84,6 +86,7 @@ public sealed class VersionsPageViewModelTests
             settings,
             new NavigationService(),
             new FakeInstanceBackupService(),
+            new FakeModpackExportService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         await viewModel.OnNavigatedToAsync();
@@ -105,6 +108,7 @@ public sealed class VersionsPageViewModelTests
             settings,
             new NavigationService(),
             new FakeInstanceBackupService(),
+            new FakeModpackExportService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         await viewModel.OnNavigatedToAsync();
@@ -129,6 +133,7 @@ public sealed class VersionsPageViewModelTests
             settings,
             navigation,
             new FakeInstanceBackupService(),
+            new FakeModpackExportService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         viewModel.OpenInstallCommand.Execute(null);
@@ -149,6 +154,7 @@ public sealed class VersionsPageViewModelTests
             settings,
             navigation,
             new FakeInstanceBackupService(),
+            new FakeModpackExportService(),
             NullLogger<VersionsPageViewModel>.Instance);
 
         viewModel.OpenSettingsCommand.Execute(null);
@@ -166,23 +172,26 @@ public sealed class VersionsPageViewModelTests
         CreatedAt = createdAt ?? new DateTimeOffset(2027, 1, 2, 12, 0, 0, TimeSpan.Zero)
     };
 
-    private static (VersionsPageViewModel ViewModel, FakeGameLauncher Launcher, FakeInstanceBackupService Backups) CreateContext(
+    private static (VersionsPageViewModel ViewModel, FakeGameLauncher Launcher, FakeInstanceBackupService Backups, FakeModpackExportService Exports) CreateContext(
         TempDirectory temp,
         FakeGameLauncher? launcher = null,
         FakeInstanceBackupService? backups = null,
-        string? gameDirectory = null)
+        string? gameDirectory = null,
+        FakeModpackExportService? exports = null)
     {
         var game = gameDirectory ?? Path.Combine(temp.Path, "game");
         var settings = new FakeSettingsService(LauncherSettings.CreateDefault(game));
         var actualLauncher = launcher ?? new FakeGameLauncher();
         var actualBackups = backups ?? new FakeInstanceBackupService();
+        var actualExports = exports ?? new FakeModpackExportService();
         var viewModel = new VersionsPageViewModel(
             actualLauncher,
             settings,
             new NavigationService(),
             actualBackups,
+            actualExports,
             NullLogger<VersionsPageViewModel>.Instance);
-        return (viewModel, actualLauncher, actualBackups);
+        return (viewModel, actualLauncher, actualBackups, actualExports);
     }
 
     [Fact]
@@ -207,7 +216,7 @@ public sealed class VersionsPageViewModelTests
                 TestData.Version("1.20.1")
             ]
         };
-        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game);
 
         await viewModel.OnNavigatedToAsync();
 
@@ -235,7 +244,7 @@ public sealed class VersionsPageViewModelTests
     {
         using var temp = new TempDirectory();
         var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
-        var (viewModel, _, _) = CreateContext(temp, launcher);
+        var (viewModel, _, _, _) = CreateContext(temp, launcher);
 
         await viewModel.OnNavigatedToAsync();
 
@@ -256,7 +265,7 @@ public sealed class VersionsPageViewModelTests
         {
             Versions = [TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)]
         };
-        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game);
         await viewModel.OnNavigatedToAsync();
         Assert.Empty(viewModel.Backups);
         var backupPath = Path.Combine(game, "backups", "1.21.8-fabric-0.20.1-20270102-120000.zip");
@@ -287,7 +296,7 @@ public sealed class VersionsPageViewModelTests
     {
         using var temp = new TempDirectory();
         var launcher = new FakeGameLauncher();
-        var (viewModel, _, _) = CreateContext(temp, launcher);
+        var (viewModel, _, _, _) = CreateContext(temp, launcher);
         await viewModel.OnNavigatedToAsync();
         Assert.False(viewModel.BackupSelectedVersionCommand.CanExecute(null));
 
@@ -309,7 +318,7 @@ public sealed class VersionsPageViewModelTests
             BackupHandler = _ => Task.FromResult(InstanceBackupResult.Failure("备份实例失败：磁盘已满。"))
         };
         var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
-        var (viewModel, _, _) = CreateContext(temp, launcher, backups);
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups);
         await viewModel.OnNavigatedToAsync();
 
         await viewModel.BackupSelectedVersionCommand.ExecuteAsync(null);
@@ -331,7 +340,7 @@ public sealed class VersionsPageViewModelTests
             BackupHandler = _ => throw new IOException("磁盘不可用")
         };
         var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
-        var (viewModel, _, _) = CreateContext(temp, launcher, backups);
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups);
         await viewModel.OnNavigatedToAsync();
 
         await viewModel.BackupSelectedVersionCommand.ExecuteAsync(null);
@@ -357,7 +366,7 @@ public sealed class VersionsPageViewModelTests
         {
             Versions = [TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)]
         };
-        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game);
         await viewModel.OnNavigatedToAsync();
         var entry = Assert.Single(viewModel.Backups);
         var gate = new TaskCompletionSource<InstanceBackupResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -390,7 +399,7 @@ public sealed class VersionsPageViewModelTests
         {
             Versions = [TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)]
         };
-        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game);
         await viewModel.OnNavigatedToAsync();
         var entry = Assert.Single(viewModel.Backups);
         viewModel.RestoreTargetName = "   ";
@@ -431,7 +440,7 @@ public sealed class VersionsPageViewModelTests
             Backups = [BackupInfo(Path.Combine(game, "backups", "pack.zip"))]
         };
         var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
-        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game);
         await viewModel.OnNavigatedToAsync();
         var entry = Assert.Single(viewModel.Backups);
         viewModel.RestoreTargetName = "  my-fabric  ";
@@ -460,7 +469,7 @@ public sealed class VersionsPageViewModelTests
             Backups = [BackupInfo(Path.Combine(game, "backups", "pack.zip"))]
         };
         var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
-        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game);
         await viewModel.OnNavigatedToAsync();
         var entry = Assert.Single(viewModel.Backups);
         var gate = new TaskCompletionSource<InstanceRestoreResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -496,7 +505,7 @@ public sealed class VersionsPageViewModelTests
             Backups = [BackupInfo(Path.Combine(game, "backups", "pack.zip"))]
         };
         var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
-        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game);
         await viewModel.OnNavigatedToAsync();
         var entry = Assert.Single(viewModel.Backups);
         backups.RestoreHandler = _ => Task.FromResult(
@@ -533,7 +542,7 @@ public sealed class VersionsPageViewModelTests
             Backups = [BackupInfo(Path.Combine(game, "backups", "pack.zip"))]
         };
         var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
-        var (viewModel, _, _) = CreateContext(temp, launcher, backups, game);
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game);
         await viewModel.OnNavigatedToAsync();
         var entry = Assert.Single(viewModel.Backups);
         backups.RestoreHandler = _ => throw new IOException("磁盘错误");
@@ -558,7 +567,7 @@ public sealed class VersionsPageViewModelTests
         {
             ListBackupsHandler = _ => throw new IOException("备份目录不可读")
         };
-        var (viewModel, _, _) = CreateContext(temp, launcher, backups);
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups);
 
         await viewModel.OnNavigatedToAsync();
 
@@ -571,6 +580,293 @@ public sealed class VersionsPageViewModelTests
         Assert.True(viewModel.BackupMessageIsError);
         Assert.Contains("读取备份列表失败", viewModel.BackupMessage, StringComparison.Ordinal);
         Assert.Contains("备份目录不可读", viewModel.BackupMessage, StringComparison.Ordinal);
+    }
+
+    // ── 导出 Modrinth 整合包（.mrpack） ──
+
+    private static ModpackExportResult ExportSuccess(string outputPath) => ModpackExportResult.Success(
+        outputPath: outputPath,
+        modrinthFileCount: 2,
+        bundledModCount: 1,
+        configFileCount: 2,
+        archiveBytes: 4_194_304,
+        name: "Foxes Export",
+        version: "1.0.0",
+        minecraftVersion: "1.21.8",
+        loader: GameLoaderKind.Fabric,
+        loaderVersion: "0.20.1");
+
+    [Fact]
+    public async Task ExportModpackCommand_ExportsSelectedInstanceAndShowsSuccessMessage()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var exports = new FakeModpackExportService();
+        var launcher = new FakeGameLauncher
+        {
+            Versions =
+            [
+                TestData.Version("broken", broken: true),
+                TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+            ]
+        };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: game, exports: exports);
+        await viewModel.OnNavigatedToAsync();
+        var outputPath = Path.Combine(temp.Path, "packs", "Foxes Export.mrpack");
+        viewModel.ExportPackName = "  Foxes Export  ";
+        viewModel.ExportPackVersion = " 1.0.0 ";
+        viewModel.ExportPackPath = "  " + outputPath + "  ";
+        exports.ExportHandler = request => Task.FromResult(ExportSuccess(request.OutputPath));
+
+        await viewModel.ExportModpackCommand.ExecuteAsync(null);
+
+        var request = Assert.Single(exports.ExportRequests);
+        Assert.Equal(game, request.GameDirectory);
+        Assert.Equal("1.21.8-fabric-0.20.1", request.VersionId);
+        Assert.Equal("Foxes Export", request.Name);
+        Assert.Equal("1.0.0", request.Version);
+        Assert.Equal(outputPath, request.OutputPath);
+        Assert.True(viewModel.HasExportMessage);
+        Assert.False(viewModel.ExportMessageIsError);
+        Assert.Equal($"已导出整合包「Foxes Export 1.0.0」到 {outputPath}：2 个 Modrinth 文件，1 个随包 mod，3 个覆盖文件（压缩包 4.0 MB）。", viewModel.ExportMessage);
+        Assert.False(viewModel.IsExportingModpack);
+        Assert.Equal("导出整合包", viewModel.ExportModpackButtonText);
+        Assert.True(viewModel.ExportModpackCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ExportModpackCommand_WithBlankNameOrInvalidPath_ShowsErrorWithoutCallingService()
+    {
+        using var temp = new TempDirectory();
+        var exports = new FakeModpackExportService();
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, exports: exports, gameDirectory: Path.Combine(temp.Path, "game"));
+        await viewModel.OnNavigatedToAsync();
+        viewModel.ExportPackPath = Path.Combine(temp.Path, "packs", "Pack.mrpack");
+
+        await viewModel.ExportModpackCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.ExportMessageIsError);
+        Assert.Equal("请填写整合包名称。", viewModel.ExportMessage);
+
+        viewModel.ExportPackName = "Foxes Pack";
+        viewModel.ExportPackPath = "relative\\Pack.mrpack";
+        await viewModel.ExportModpackCommand.ExecuteAsync(null);
+        Assert.True(viewModel.ExportMessageIsError);
+        Assert.Equal("输出路径必须是绝对路径的 .mrpack 文件。", viewModel.ExportMessage);
+
+        viewModel.ExportPackPath = Path.Combine(temp.Path, "packs", "Pack.zip");
+        await viewModel.ExportModpackCommand.ExecuteAsync(null);
+        Assert.True(viewModel.ExportMessageIsError);
+        Assert.Equal("输出路径必须是绝对路径的 .mrpack 文件。", viewModel.ExportMessage);
+        Assert.Empty(exports.ExportRequests);
+        Assert.False(viewModel.IsExportingModpack);
+    }
+
+    [Fact]
+    public async Task ExportModpackCommand_WithBlankVersion_PassesEmptyVersionAndUsesReturnedDefault()
+    {
+        using var temp = new TempDirectory();
+        var exports = new FakeModpackExportService();
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, exports: exports, gameDirectory: Path.Combine(temp.Path, "game"));
+        await viewModel.OnNavigatedToAsync();
+        var outputPath = Path.Combine(temp.Path, "packs", "Pack.mrpack");
+        viewModel.ExportPackName = "Pack";
+        viewModel.ExportPackVersion = "   ";
+        viewModel.ExportPackPath = outputPath;
+        exports.ExportHandler = request => Task.FromResult(ExportSuccess(request.OutputPath));
+
+        await viewModel.ExportModpackCommand.ExecuteAsync(null);
+
+        Assert.Equal(string.Empty, Assert.Single(exports.ExportRequests).Version);
+        Assert.Contains("「Foxes Export 1.0.0」", viewModel.ExportMessage, StringComparison.Ordinal);
+        Assert.False(viewModel.ExportMessageIsError);
+    }
+
+    [Fact]
+    public async Task ExportModpackCommand_WhenServiceFails_ShowsErrorAndAllowsRetry()
+    {
+        using var temp = new TempDirectory();
+        var exports = new FakeModpackExportService
+        {
+            ExportHandler = _ => Task.FromResult(ModpackExportResult.Failure("输出文件已存在，请更换文件名或先删除旧文件。"))
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, exports: exports, gameDirectory: Path.Combine(temp.Path, "game"));
+        await viewModel.OnNavigatedToAsync();
+        var outputPath = Path.Combine(temp.Path, "packs", "Pack.mrpack");
+        viewModel.ExportPackName = "Pack";
+        viewModel.ExportPackPath = outputPath;
+
+        await viewModel.ExportModpackCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasExportMessage);
+        Assert.True(viewModel.ExportMessageIsError);
+        Assert.Equal("输出文件已存在，请更换文件名或先删除旧文件。", viewModel.ExportMessage);
+        Assert.False(viewModel.IsExportingModpack);
+        Assert.True(viewModel.ExportModpackCommand.CanExecute(null));
+
+        exports.ExportHandler = request => Task.FromResult(ExportSuccess(request.OutputPath));
+        await viewModel.ExportModpackCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, exports.ExportRequests.Count);
+        Assert.False(viewModel.ExportMessageIsError);
+        Assert.Contains("已导出整合包「Foxes Export 1.0.0」", viewModel.ExportMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ExportModpackCommand_WhenServiceThrows_ShowsError()
+    {
+        using var temp = new TempDirectory();
+        var exports = new FakeModpackExportService
+        {
+            ExportHandler = _ => throw new IOException("磁盘不可写")
+        };
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, exports: exports, gameDirectory: Path.Combine(temp.Path, "game"));
+        await viewModel.OnNavigatedToAsync();
+        viewModel.ExportPackName = "Pack";
+        viewModel.ExportPackPath = Path.Combine(temp.Path, "packs", "Pack.mrpack");
+
+        await viewModel.ExportModpackCommand.ExecuteAsync(null);
+
+        Assert.True(viewModel.HasExportMessage);
+        Assert.True(viewModel.ExportMessageIsError);
+        Assert.Contains("导出整合包失败", viewModel.ExportMessage, StringComparison.Ordinal);
+        Assert.Contains("磁盘不可写", viewModel.ExportMessage, StringComparison.Ordinal);
+        Assert.False(viewModel.IsExportingModpack);
+        Assert.True(viewModel.ExportModpackCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_SelectsFirstLaunchableExportVersionAndDisablesExportWhenNone()
+    {
+        using var temp = new TempDirectory();
+        var launcher = new FakeGameLauncher();
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, gameDirectory: Path.Combine(temp.Path, "game"));
+        await viewModel.OnNavigatedToAsync();
+        Assert.Null(viewModel.SelectedExportVersion);
+        Assert.False(viewModel.ExportModpackCommand.CanExecute(null));
+
+        launcher.Versions = [TestData.Version("broken", broken: true)];
+        await viewModel.OnNavigatedToAsync();
+        Assert.Equal("broken", viewModel.SelectedExportVersion?.Id);
+        Assert.False(viewModel.ExportModpackCommand.CanExecute(null));
+
+        launcher.Versions =
+        [
+            TestData.Version("broken", broken: true),
+            TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+        ];
+        await viewModel.OnNavigatedToAsync();
+        Assert.Equal("1.21.8-fabric-0.20.1", viewModel.SelectedExportVersion?.Id);
+        Assert.True(viewModel.ExportModpackCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ExportModpackCommand_WhileExporting_DisablesBackupAndRestoreAndIgnoresRestore()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backups = new FakeInstanceBackupService
+        {
+            Backups = [BackupInfo(Path.Combine(game, "backups", "existing.zip"))]
+        };
+        var exports = new FakeModpackExportService();
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game, exports);
+        await viewModel.OnNavigatedToAsync();
+        var entry = Assert.Single(viewModel.Backups);
+        viewModel.ExportPackName = "Pack";
+        viewModel.ExportPackPath = Path.Combine(temp.Path, "packs", "Pack.mrpack");
+        var gate = new TaskCompletionSource<ModpackExportResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        exports.ExportHandler = _ => gate.Task;
+
+        var exportTask = viewModel.ExportModpackCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => viewModel.IsExportingModpack, "进入导出状态");
+
+        Assert.Equal("正在导出…", viewModel.ExportModpackButtonText);
+        Assert.False(viewModel.ExportModpackCommand.CanExecute(null));
+        Assert.False(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+        await entry.RestoreCommand.ExecuteAsync(null);
+        Assert.Empty(backups.RestoreRequests);
+
+        gate.SetResult(ExportSuccess(Path.Combine(temp.Path, "packs", "Pack.mrpack")));
+        await exportTask;
+
+        Assert.False(viewModel.IsExportingModpack);
+        Assert.Equal("导出整合包", viewModel.ExportModpackButtonText);
+        Assert.True(viewModel.ExportModpackCommand.CanExecute(null));
+        Assert.True(viewModel.BackupSelectedVersionCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ExportModpackCommand_WhileBackingUpOrRestoring_IsDisabledAndIgnored()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, "game");
+        var backups = new FakeInstanceBackupService
+        {
+            Backups = [BackupInfo(Path.Combine(game, "backups", "existing.zip"))]
+        };
+        var exports = new FakeModpackExportService();
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, backups, game, exports);
+        await viewModel.OnNavigatedToAsync();
+        var entry = Assert.Single(viewModel.Backups);
+        viewModel.ExportPackName = "Pack";
+        viewModel.ExportPackPath = Path.Combine(temp.Path, "packs", "Pack.mrpack");
+        var backupGate = new TaskCompletionSource<InstanceBackupResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backups.BackupHandler = _ => backupGate.Task;
+
+        var backupTask = viewModel.BackupSelectedVersionCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => viewModel.IsBackingUp, "进入备份状态");
+
+        Assert.False(viewModel.ExportModpackCommand.CanExecute(null));
+        await viewModel.ExportModpackCommand.ExecuteAsync(null);
+        Assert.Empty(exports.ExportRequests);
+
+        backupGate.SetResult(InstanceBackupResult.Success(Path.Combine(game, "backups", "new.zip"), 1, 10, 5));
+        await backupTask;
+        Assert.True(viewModel.ExportModpackCommand.CanExecute(null));
+
+        var restoreGate = new TaskCompletionSource<InstanceRestoreResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        backups.RestoreHandler = _ => restoreGate.Task;
+        var restoreTask = entry.RestoreCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => viewModel.IsRestoring, "进入恢复状态");
+
+        Assert.False(viewModel.ExportModpackCommand.CanExecute(null));
+        await viewModel.ExportModpackCommand.ExecuteAsync(null);
+        Assert.Empty(exports.ExportRequests);
+
+        restoreGate.SetResult(InstanceRestoreResult.Success("1.20.1-restored", 1, 1));
+        await restoreTask;
+        Assert.True(viewModel.ExportModpackCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task RefreshCommand_ClearsExportMessageAndResetsSelection()
+    {
+        using var temp = new TempDirectory();
+        var exports = new FakeModpackExportService();
+        var launcher = new FakeGameLauncher { Versions = [TestData.Version("1.20.1")] };
+        var (viewModel, _, _, _) = CreateContext(temp, launcher, exports: exports, gameDirectory: Path.Combine(temp.Path, "game"));
+        await viewModel.OnNavigatedToAsync();
+        viewModel.ExportPackName = "Pack";
+        var outputPath = Path.Combine(temp.Path, "packs", "Pack.mrpack");
+        viewModel.ExportPackPath = outputPath;
+        exports.ExportHandler = request => Task.FromResult(ExportSuccess(request.OutputPath));
+        await viewModel.ExportModpackCommand.ExecuteAsync(null);
+        Assert.True(viewModel.HasExportMessage);
+
+        launcher.Versions = [TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)];
+        await viewModel.RefreshCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.HasExportMessage);
+        Assert.Equal(string.Empty, viewModel.ExportMessage);
+        Assert.Equal("1.21.8-fabric-0.20.1", viewModel.SelectedExportVersion?.Id);
+        Assert.True(viewModel.ExportModpackCommand.CanExecute(null));
     }
 
 }

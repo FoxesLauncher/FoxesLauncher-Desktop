@@ -241,6 +241,59 @@
           </ItemsControl>
         </StackPanel>
       </Border>
+
+      <!-- 导出 Modrinth 整合包（.mrpack） -->
+      <Border Classes="card" Padding="20" Margin="0,4,0,0">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="3">
+            <TextBlock Classes="section-title" Text="导出 Modrinth 整合包（.mrpack）" />
+            <TextBlock Classes="helper" TextWrapping="Wrap" MaxWidth="940"
+                       Text="把所选实例导出为 Modrinth 整合包：能在 Modrinth 识别的已启用 mod 会写入 modrinth.index.json（只记录下载地址、SHA1/SHA512 与大小，不打包进压缩包）；无法识别的 mod 与 config/ 目录会放入 overrides。导出只读实例，不会修改实例文件，也不会覆盖已存在的输出文件。" />
+          </StackPanel>
+
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <ComboBox ItemsSource="{Binding Versions}" SelectedItem="{Binding SelectedExportVersion, Mode=TwoWay}"
+                      HorizontalAlignment="Stretch" IsEnabled="{Binding HasVersions}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:VersionOptionViewModel">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="{Binding Name}" FontSize="12" />
+                    <TextBlock Text="{Binding MinecraftLabel}" FontSize="11"
+                               Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+            <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
+                    Command="{Binding ExportModpackCommand}" Padding="14,8"
+                    ToolTip.Tip="把所选实例导出为 .mrpack（只读实例；输出已存在时拒绝覆盖）">
+              <TextBlock Text="{Binding ExportModpackButtonText}" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFFFFF" />
+            </Button>
+          </Grid>
+
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+            <StackPanel Spacing="4">
+              <TextBlock Classes="helper" Text="整合包名称（必填）" />
+              <TextBox Text="{Binding ExportPackName, Mode=TwoWay}" MaxLength="100"
+                       PlaceholderText="例如 My Pack" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="4">
+              <TextBlock Classes="helper" Text="整合包版本（可留空，默认 1.0.0）" />
+              <TextBox Text="{Binding ExportPackVersion, Mode=TwoWay}" MaxLength="40"
+                       PlaceholderText="例如 1.0.0" />
+            </StackPanel>
+          </Grid>
+
+          <StackPanel Spacing="4">
+            <TextBlock Classes="helper" Text="输出路径（绝对路径，必须 .mrpack 结尾）" />
+            <TextBox Text="{Binding ExportPackPath, Mode=TwoWay}" MaxLength="400"
+                     PlaceholderText="例如 D:\Packs\MyPack.mrpack" />
+          </StackPanel>
+
+          <TextBlock Classes="status" Classes.error="{Binding ExportMessageIsError}"
+                     Text="{Binding ExportMessage}" IsVisible="{Binding HasExportMessage}" />
+        </StackPanel>
+      </Border>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

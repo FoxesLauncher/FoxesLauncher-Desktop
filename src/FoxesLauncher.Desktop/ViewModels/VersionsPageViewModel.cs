@@ -19,6 +19,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     private readonly ISettingsService _settingsService;
     private readonly INavigationService _navigation;
     private readonly IInstanceBackupService _backupService;
+    private readonly IModpackExportService _modpackExportService;
     private readonly ILogger<VersionsPageViewModel> _logger;
 
     public VersionsPageViewModel(
@@ -26,6 +27,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         ISettingsService settingsService,
         INavigationService navigation,
         IInstanceBackupService backupService,
+        IModpackExportService modpackExportService,
         ILogger<VersionsPageViewModel> logger)
         : base(PageKeys.Versions)
     {
@@ -33,6 +35,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         _settingsService = settingsService;
         _navigation = navigation;
         _backupService = backupService;
+        _modpackExportService = modpackExportService;
         _logger = logger;
     }
 
@@ -42,10 +45,12 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
     public partial bool IsLoading { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
     public partial bool HasVersions { get; set; }
 
     [ObservableProperty]
@@ -74,11 +79,13 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
     [NotifyPropertyChangedFor(nameof(BackupButtonText))]
     public partial bool IsBackingUp { get; set; }
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(BackupSelectedVersionCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
     public partial bool IsRestoring { get; set; }
 
     [ObservableProperty]
@@ -94,6 +101,37 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     public partial bool BackupMessageIsError { get; set; }
 
     public string BackupButtonText => IsBackingUp ? "正在备份…" : "备份所选版本";
+
+    // ── 导出 Modrinth 整合包（.mrpack） ──
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
+    public partial VersionOptionViewModel? SelectedExportVersion { get; set; }
+
+    [ObservableProperty]
+    public partial string ExportPackName { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial string ExportPackVersion { get; set; } = "1.0.0";
+
+    [ObservableProperty]
+    public partial string ExportPackPath { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ExportModpackCommand))]
+    [NotifyPropertyChangedFor(nameof(ExportModpackButtonText))]
+    public partial bool IsExportingModpack { get; set; }
+
+    [ObservableProperty]
+    public partial bool HasExportMessage { get; set; }
+
+    [ObservableProperty]
+    public partial string ExportMessage { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    public partial bool ExportMessageIsError { get; set; }
+
+    public string ExportModpackButtonText => IsExportingModpack ? "正在导出…" : "导出整合包";
 
     public override Task OnNavigatedToAsync() => LoadAsync();
 
@@ -119,6 +157,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         !IsLoading &&
         !IsBackingUp &&
         !IsRestoring &&
+        !IsExportingModpack &&
         HasVersions &&
         SelectedBackupVersion is { IsBroken: false } selected &&
         InstallRequestValidator.IsSafeVersionId(selected.Id);
@@ -127,7 +166,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
     private async Task BackupSelectedVersionAsync()
     {
         var selected = SelectedBackupVersion;
-        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring)
+        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack)
             return;
 
         var gameDirectory = GameDirectory;
@@ -172,9 +211,83 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         }
     }
 
+    private bool CanExportModpack() =>
+        !IsLoading &&
+        !IsBackingUp &&
+        !IsRestoring &&
+        !IsExportingModpack &&
+        HasVersions &&
+        SelectedExportVersion is { IsBroken: false } selected &&
+        InstallRequestValidator.IsSafeVersionId(selected.Id);
+
+    [RelayCommand(CanExecute = nameof(CanExportModpack))]
+    private async Task ExportModpackAsync()
+    {
+        var selected = SelectedExportVersion;
+        if (selected is null || selected.IsBroken || IsLoading || IsBackingUp || IsRestoring || IsExportingModpack)
+            return;
+
+        var gameDirectory = GameDirectory;
+        if (!IsValidGameDirectory(gameDirectory))
+        {
+            SetExportMessage("游戏目录尚未设置为有效的绝对路径，无法导出整合包。", isError: true);
+            return;
+        }
+
+        var name = (ExportPackName ?? string.Empty).Trim();
+        var version = (ExportPackVersion ?? string.Empty).Trim();
+        var outputPath = (ExportPackPath ?? string.Empty).Trim();
+        if (name.Length == 0)
+        {
+            SetExportMessage("请填写整合包名称。", isError: true);
+            return;
+        }
+        if (outputPath.Length == 0 || !Path.IsPathFullyQualified(outputPath) ||
+            !outputPath.EndsWith(".mrpack", StringComparison.OrdinalIgnoreCase))
+        {
+            SetExportMessage("输出路径必须是绝对路径的 .mrpack 文件。", isError: true);
+            return;
+        }
+
+        IsExportingModpack = true;
+        ClearExportMessage();
+        try
+        {
+            var result = await _modpackExportService.ExportAsync(new ModpackExportRequest
+            {
+                GameDirectory = gameDirectory,
+                VersionId = selected.Id,
+                OutputPath = outputPath,
+                Name = name,
+                Version = version
+            });
+            if (!result.Succeeded)
+            {
+                SetExportMessage(result.ErrorMessage ?? "导出整合包失败。", isError: true);
+                _logger.LogWarning("导出整合包失败：{VersionId}：{Message}", selected.Id, result.ErrorMessage);
+                return;
+            }
+
+            SetExportMessage(
+                $"已导出整合包「{result.Name} {result.Version}」到 {result.OutputPath}：{result.ModrinthFileCount} 个 Modrinth 文件，{result.BundledModCount} 个随包 mod，{result.OverrideFileCount} 个覆盖文件（压缩包 {FormatSize(result.ArchiveBytes)}）。",
+                isError: false);
+            _logger.LogInformation("已导出整合包：{VersionId} → {OutputPath}", selected.Id, result.OutputPath);
+        }
+        catch (Exception exception)
+        {
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+            _logger.LogError(exception, "导出整合包时出现未处理的异常：{VersionId}", selected.Id);
+            SetExportMessage("导出整合包失败：" + safeError, isError: true);
+        }
+        finally
+        {
+            IsExportingModpack = false;
+        }
+    }
+
     private async Task RestoreBackupAsync(BackupEntryViewModel item)
     {
-        if (IsLoading || IsBackingUp || IsRestoring || item.IsRestoring)
+        if (IsLoading || IsBackingUp || IsRestoring || IsExportingModpack || item.IsRestoring)
             return;
 
         var gameDirectory = GameDirectory;
@@ -236,6 +349,8 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         HasVersions = false;
         CountLabel = string.Empty;
         SelectedBackupVersion = null;
+        SelectedExportVersion = null;
+        ClearExportMessage();
         Backups.Clear();
         HasBackups = false;
 
@@ -265,6 +380,7 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
             ShowEmptyState = mapped.Count == 0;
             CountLabel = mapped.Count == 0 ? "暂无版本" : $"共 {mapped.Count} 个版本";
             SelectedBackupVersion = mapped.FirstOrDefault(version => !version.IsBroken) ?? mapped.FirstOrDefault();
+            SelectedExportVersion = mapped.FirstOrDefault(version => !version.IsBroken) ?? mapped.FirstOrDefault();
             await LoadBackupsAsync(GameDirectory);
         }
         catch (Exception exception)
@@ -316,6 +432,20 @@ public sealed partial class VersionsPageViewModel : PageViewModelBase
         BackupMessage = string.Empty;
         BackupMessageIsError = false;
         HasBackupMessage = false;
+    }
+
+    private void SetExportMessage(string message, bool isError)
+    {
+        ExportMessage = SensitiveDataRedactor.RedactAndTruncate(message, 400);
+        ExportMessageIsError = isError;
+        HasExportMessage = true;
+    }
+
+    private void ClearExportMessage()
+    {
+        ExportMessage = string.Empty;
+        ExportMessageIsError = false;
+        HasExportMessage = false;
     }
 
     private static bool IsValidGameDirectory(string? gameDirectory) =>

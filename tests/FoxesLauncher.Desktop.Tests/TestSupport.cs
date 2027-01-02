@@ -365,6 +365,21 @@ internal sealed class FakeInstanceBackupService : IInstanceBackupService
     }
 }
 
+internal sealed class FakeModpackExportService : IModpackExportService
+{
+    public Func<ModpackExportRequest, Task<ModpackExportResult>>? ExportHandler { get; set; }
+
+    public List<ModpackExportRequest> ExportRequests { get; } = [];
+
+    public Task<ModpackExportResult> ExportAsync(ModpackExportRequest request, CancellationToken cancellationToken = default)
+    {
+        ExportRequests.Add(request);
+        return ExportHandler is null
+            ? Task.FromResult(ModpackExportResult.Failure("测试未配置 ExportHandler。"))
+            : ExportHandler(request);
+    }
+}
+
 internal sealed class FakeExternalAccountService : IExternalAccountService
 {
     public ExternalAccountSessionInfo? CurrentSession { get; set; }
