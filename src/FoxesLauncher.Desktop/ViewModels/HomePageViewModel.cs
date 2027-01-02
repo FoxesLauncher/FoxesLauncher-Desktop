@@ -43,6 +43,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private int _modsRequestId;
     private readonly Dictionary<string, VersionLaunchOptions> _versionLaunchOptions = new(StringComparer.OrdinalIgnoreCase);
     private int _modrinthSearchRequestId;
+    private int _modrinthVersionsRequestId;
     private int _modrinthUpdateRequestId;
     private readonly object _javaDownloadProgressGate = new();
     private int _javaDownloadSession;
@@ -966,10 +967,12 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             query = query[..80];
 
         var generation = ++_modrinthSearchRequestId;
+        _modrinthVersionsRequestId++;
         IsSearchingModrinth = true;
         HasModrinthSearchError = false;
         ModrinthSearchError = string.Empty;
         HasSearchedModrinth = false;
+        ResetModrinthVersionItems();
         ModrinthResults.Clear();
         HasModrinthResults = false;
         ClearModrinthMessage();
@@ -985,7 +988,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
                 return;
 
             foreach (var project in projects)
-                ModrinthResults.Add(new ModrinthProjectViewModel(project, InstallModrinthProjectAsync));
+                ModrinthResults.Add(new ModrinthProjectViewModel(project, InstallModrinthProjectAsync, ToggleModrinthVersionsAsync));
 
             HasModrinthResults = ModrinthResults.Count > 0;
             HasSearchedModrinth = true;
@@ -1052,70 +1055,216 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
             if (!result.Succeeded)
             {
-                var message = result.ErrorMessage ?? "安装 mod 失败。";
-                var installedDependencies = result.Dependencies.Where(dependency => dependency.Succeeded).ToList();
-                var dependencyNote = installedDependencies.Count == 0
-                    ? string.Empty
-                    : " 已安装的必需依赖：" + string.Join("、", installedDependencies.Select(dependency => dependency.AlreadyInstalled
-                        ? $"{dependency.Title}（已存在）"
-                        : $"{dependency.Title} {dependency.VersionNumber}")) + "。";
-                SetModrinthMessage($"安装 {item.Title} 失败：{message}{dependencyNote}", isError: true);
-                AddLog($"安装 Modrinth mod 失败：{item.Title}：{message}", isError: true);
-                SetStatus("安装 mod 失败：" + message, HomeStatusTone.Error);
-                if (installedDependencies.Count > 0)
-                {
-                    // 根 mod 失败或某个依赖失败时，之前已成功安装的依赖仍保留；刷新列表与数量以反映磁盘状态。
-                    ResetModrinthUpdateState();
-                    await ReloadModsAsync();
-                    await RefreshModsCountAsync(version.Id);
-                }
+                await ApplyModrinthInstallFailureAsync(version, item.Title, result);
                 return;
             }
 
             item.IsInstalled = true;
-            ResetModrinthUpdateState();
-            var dependencySummary = BuildModrinthDependencySummary(result.Dependencies);
-            var summary = result.AlreadyInstalled
-                ? $"mods 目录中已存在相同文件 {result.FileName}，未重复下载。"
-                : $"已安装 {item.Title} {result.VersionNumber}（{result.FileName}，{FormatModByteSize(result.BytesDownloaded)}）。";
-            SetModrinthMessage(summary + dependencySummary, isError: false);
-            if (result.AlreadyInstalled)
-                AddLog($"Modrinth：{item.Title} 已存在相同文件 {result.FileName}，跳过下载。");
-            else
-                AddLog($"已从 Modrinth 安装 mod：{item.Title} {result.VersionNumber}（{result.FileName}，{result.BytesDownloaded} 字节）。");
-            foreach (var dependency in result.Dependencies)
-            {
-                AddLog(dependency.AlreadyInstalled
-                    ? $"Modrinth 必需依赖 {dependency.Title} 已存在，跳过下载：{dependency.FileName}。"
-                    : $"已从 Modrinth 安装必需依赖：{dependency.Title} {dependency.VersionNumber}（{dependency.FileName}）。");
-            }
-
-            var dependencyCount = result.Dependencies.Count;
-            SetStatus(
-                result.AlreadyInstalled
-                    ? (dependencyCount > 0
-                        ? $"mod {item.Title} 已存在；必需依赖 {dependencyCount} 个已就绪。"
-                        : $"mod {item.Title} 已存在，未重复下载。")
-                    : (dependencyCount > 0
-                        ? $"已安装 mod：{item.Title} {result.VersionNumber}（含 {dependencyCount} 个必需依赖）。"
-                        : $"已安装 mod：{item.Title} {result.VersionNumber}。"),
-                HomeStatusTone.Success);
-            await ReloadModsAsync();
-            await RefreshModsCountAsync(version.Id);
+            await ApplyModrinthInstallSuccessAsync(version, item.Title, result);
         }
         catch (Exception exception)
         {
-            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
-            _logger.LogError(exception, "安装 Modrinth mod 时出现未处理的异常：{ProjectId}", item.ProjectId);
-            SetModrinthMessage($"安装 {item.Title} 失败：{safeError}", isError: true);
-            AddLog("安装 Modrinth mod 失败：" + safeError, isError: true);
-            SetStatus("安装 mod 失败：" + safeError, HomeStatusTone.Error);
+            ApplyModrinthInstallException(item.Title, item.ProjectId, exception);
         }
         finally
         {
             item.IsInstalling = false;
             IsInstallingModrinthMod = false;
         }
+    }
+
+    private async Task InstallModrinthVersionAsync(ModrinthProjectViewModel project, ModrinthVersionViewModel versionItem)
+    {
+        var version = SelectedVersion;
+        if (version is null || version.IsBroken || !IsModrinthSupported || !IsModsPanelOpen)
+            return;
+
+        if (IsGameRunning || IsLaunching || IsRepairing || IsDeletingVersion || IsInstallingModrinthMod || IsCheckingModrinthUpdates)
+        {
+            SetStatus("游戏运行中或正在处理其它操作，暂不能安装 mod。", HomeStatusTone.Warning);
+            return;
+        }
+
+        if (versionItem.IsInstalling || versionItem.IsInstalled)
+            return;
+
+        versionItem.IsInstalling = true;
+        IsInstallingModrinthMod = true;
+        ClearModrinthMessage();
+        try
+        {
+            var result = await _modCatalogService.InstallSpecificVersionAsync(new ModVersionInstallRequest
+            {
+                GameDirectory = _settings.GameDirectory,
+                VersionId = version.Id,
+                MinecraftVersion = version.Version.MinecraftVersion,
+                Loader = version.Version.Loader,
+                ProjectId = project.ProjectId,
+                ProjectTitle = project.Title,
+                ModVersionId = versionItem.VersionId
+            });
+
+            if (SelectedVersion?.Id != version.Id || !IsModsPanelOpen)
+                return;
+
+            if (!result.Succeeded)
+            {
+                await ApplyModrinthInstallFailureAsync(version, project.Title, result);
+                return;
+            }
+
+            versionItem.IsInstalled = true;
+            await ApplyModrinthInstallSuccessAsync(version, project.Title, result);
+        }
+        catch (Exception exception)
+        {
+            ApplyModrinthInstallException(project.Title, project.ProjectId, exception);
+        }
+        finally
+        {
+            versionItem.IsInstalling = false;
+            IsInstallingModrinthMod = false;
+        }
+    }
+
+    /// <summary>展开/收起某个搜索结果的兼容历史版本列表；切换项目、关闭面板或重新搜索会丢弃过期结果。</summary>
+    private async Task ToggleModrinthVersionsAsync(ModrinthProjectViewModel item)
+    {
+        if (item.IsVersionListOpen)
+        {
+            item.IsVersionListOpen = false;
+            item.IsLoadingVersions = false;
+            _modrinthVersionsRequestId++;
+            return;
+        }
+
+        var version = SelectedVersion;
+        if (version is null || version.IsBroken || !IsModrinthSupported || !IsModsPanelOpen)
+            return;
+
+        foreach (var other in ModrinthResults)
+        {
+            if (!ReferenceEquals(other, item))
+            {
+                other.IsVersionListOpen = false;
+                other.IsLoadingVersions = false;
+            }
+        }
+
+        var generation = ++_modrinthVersionsRequestId;
+        item.IsVersionListOpen = true;
+        item.IsLoadingVersions = true;
+        item.HasVersionError = false;
+        item.VersionError = string.Empty;
+        item.Versions.Clear();
+        item.HasVersions = false;
+
+        try
+        {
+            var versions = await _modCatalogService.GetVersionsAsync(
+                item.ProjectId,
+                version.Version.MinecraftVersion,
+                version.Version.Loader,
+                limit: 10);
+            if (generation != _modrinthVersionsRequestId || !IsModsPanelOpen || SelectedVersion?.Id != version.Id || !ModrinthResults.Contains(item))
+                return;
+
+            foreach (var summary in versions)
+                item.Versions.Add(new ModrinthVersionViewModel(summary, vm => InstallModrinthVersionAsync(item, vm)));
+            item.HasVersions = item.Versions.Count > 0;
+            _logger.LogInformation(
+                "Modrinth 版本列表：{Project}，加载器 {Loader}，Minecraft {MinecraftVersion}，共 {Count} 项",
+                item.Title,
+                version.Version.Loader,
+                version.Version.MinecraftVersion,
+                item.Versions.Count);
+        }
+        catch (Exception exception)
+        {
+            if (generation != _modrinthVersionsRequestId || !IsModsPanelOpen || SelectedVersion?.Id != version.Id || !ModrinthResults.Contains(item))
+                return;
+
+            var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message, 300);
+            _logger.LogWarning(
+                "获取 Modrinth 版本列表失败：{ProjectId}：{ExceptionType}: {ExceptionMessage}",
+                item.ProjectId,
+                exception.GetType().Name,
+                safeError);
+            item.VersionError = safeError.StartsWith("获取 Modrinth 版本列表", StringComparison.Ordinal) ||
+                                safeError.StartsWith("Modrinth", StringComparison.Ordinal)
+                ? safeError
+                : "获取 Modrinth 版本列表失败：" + safeError;
+            item.HasVersionError = true;
+            item.HasVersions = false;
+        }
+        finally
+        {
+            if (generation == _modrinthVersionsRequestId)
+                item.IsLoadingVersions = false;
+        }
+    }
+
+    private async Task ApplyModrinthInstallFailureAsync(VersionOptionViewModel version, string title, ModInstallResult result)
+    {
+        var message = result.ErrorMessage ?? "安装 mod 失败。";
+        var installedDependencies = result.Dependencies.Where(dependency => dependency.Succeeded).ToList();
+        var dependencyNote = installedDependencies.Count == 0
+            ? string.Empty
+            : " 已安装的必需依赖：" + string.Join("、", installedDependencies.Select(dependency => dependency.AlreadyInstalled
+                ? $"{dependency.Title}（已存在）"
+                : $"{dependency.Title} {dependency.VersionNumber}")) + "。";
+        SetModrinthMessage($"安装 {title} 失败：{message}{dependencyNote}", isError: true);
+        AddLog($"安装 Modrinth mod 失败：{title}：{message}", isError: true);
+        SetStatus("安装 mod 失败：" + message, HomeStatusTone.Error);
+        if (installedDependencies.Count > 0)
+        {
+            // 根 mod 失败或某个依赖失败时，之前已成功安装的依赖仍保留；刷新列表与数量以反映磁盘状态。
+            ResetModrinthUpdateState();
+            await ReloadModsAsync();
+            await RefreshModsCountAsync(version.Id);
+        }
+    }
+
+    private async Task ApplyModrinthInstallSuccessAsync(VersionOptionViewModel version, string title, ModInstallResult result)
+    {
+        ResetModrinthUpdateState();
+        var dependencySummary = BuildModrinthDependencySummary(result.Dependencies);
+        var summary = result.AlreadyInstalled
+            ? $"mods 目录中已存在相同文件 {result.FileName}，未重复下载。"
+            : $"已安装 {title} {result.VersionNumber}（{result.FileName}，{FormatModByteSize(result.BytesDownloaded)}）。";
+        SetModrinthMessage(summary + dependencySummary, isError: false);
+        if (result.AlreadyInstalled)
+            AddLog($"Modrinth：{title} 已存在相同文件 {result.FileName}，跳过下载。");
+        else
+            AddLog($"已从 Modrinth 安装 mod：{title} {result.VersionNumber}（{result.FileName}，{result.BytesDownloaded} 字节）。");
+        foreach (var dependency in result.Dependencies)
+        {
+            AddLog(dependency.AlreadyInstalled
+                ? $"Modrinth 必需依赖 {dependency.Title} 已存在，跳过下载：{dependency.FileName}。"
+                : $"已从 Modrinth 安装必需依赖：{dependency.Title} {dependency.VersionNumber}（{dependency.FileName}）。");
+        }
+
+        var dependencyCount = result.Dependencies.Count;
+        SetStatus(
+            result.AlreadyInstalled
+                ? (dependencyCount > 0
+                    ? $"mod {title} 已存在；必需依赖 {dependencyCount} 个已就绪。"
+                    : $"mod {title} 已存在，未重复下载。")
+                : (dependencyCount > 0
+                    ? $"已安装 mod：{title} {result.VersionNumber}（含 {dependencyCount} 个必需依赖）。"
+                    : $"已安装 mod：{title} {result.VersionNumber}。"),
+            HomeStatusTone.Success);
+        await ReloadModsAsync();
+        await RefreshModsCountAsync(version.Id);
+    }
+
+    private void ApplyModrinthInstallException(string title, string projectId, Exception exception)
+    {
+        var safeError = SensitiveDataRedactor.RedactAndTruncate(exception.Message);
+        _logger.LogError(exception, "安装 Modrinth mod 时出现未处理的异常：{ProjectId}", projectId);
+        SetModrinthMessage($"安装 {title} 失败：{safeError}", isError: true);
+        AddLog("安装 Modrinth mod 失败：" + safeError, isError: true);
+        SetStatus("安装 mod 失败：" + safeError, HomeStatusTone.Error);
     }
 
     private static string BuildModrinthDependencySummary(IReadOnlyList<ModDependencyInstallResult> dependencies)
@@ -1146,6 +1295,8 @@ public sealed partial class HomePageViewModel : PageViewModelBase
     private void ResetModrinthSearchState()
     {
         _modrinthSearchRequestId++;
+        _modrinthVersionsRequestId++;
+        ResetModrinthVersionItems();
         ModrinthResults.Clear();
         HasModrinthResults = false;
         HasSearchedModrinth = false;
@@ -1154,6 +1305,16 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         IsSearchingModrinth = false;
         ModrinthSearchText = string.Empty;
         ClearModrinthMessage();
+    }
+
+    /// <summary>收起并停止所有搜索结果的历史版本加载；配合请求编号丢弃在途结果。</summary>
+    private void ResetModrinthVersionItems()
+    {
+        foreach (var item in ModrinthResults)
+        {
+            item.IsVersionListOpen = false;
+            item.IsLoadingVersions = false;
+        }
     }
 
     private bool CanCheckModrinthUpdates() =>

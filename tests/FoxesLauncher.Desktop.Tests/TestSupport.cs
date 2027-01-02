@@ -224,6 +224,43 @@ internal sealed class FakeModCatalogService : IModCatalogService
             ? Task.FromResult(ModUpdateResult.Failure("测试未配置 UpdateHandler。"))
             : UpdateHandler(request);
     }
+
+    public Func<string, string, GameLoaderKind, int, Task<IReadOnlyList<ModVersionSummary>>>? GetVersionsHandler { get; set; }
+
+    public List<(string ProjectId, string MinecraftVersion, GameLoaderKind Loader, int Limit)> VersionListRequests { get; } = [];
+
+    public Func<ModVersionInstallRequest, Task<ModInstallResult>>? SpecificInstallHandler { get; set; }
+
+    public List<ModVersionInstallRequest> SpecificInstallRequests { get; } = [];
+
+    public int VersionListCount { get; private set; }
+
+    public int SpecificInstallCount { get; private set; }
+
+    public Task<IReadOnlyList<ModVersionSummary>> GetVersionsAsync(
+        string projectId,
+        string minecraftVersion,
+        GameLoaderKind loader,
+        int limit = 10,
+        CancellationToken cancellationToken = default)
+    {
+        VersionListCount++;
+        VersionListRequests.Add((projectId, minecraftVersion, loader, limit));
+        return GetVersionsHandler is null
+            ? Task.FromResult<IReadOnlyList<ModVersionSummary>>([])
+            : GetVersionsHandler(projectId, minecraftVersion, loader, limit);
+    }
+
+    public Task<ModInstallResult> InstallSpecificVersionAsync(
+        ModVersionInstallRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        SpecificInstallCount++;
+        SpecificInstallRequests.Add(request);
+        return SpecificInstallHandler is null
+            ? Task.FromResult(ModInstallResult.Failure("测试未配置 SpecificInstallHandler。"))
+            : SpecificInstallHandler(request);
+    }
 }
 
 internal sealed class FakeModpackImportService : IModpackImportService

@@ -366,22 +366,64 @@
                 <DataTemplate x:DataType="vm:ModrinthProjectViewModel">
                   <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
                           BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,6">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                      <StackPanel Spacing="2" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="{Binding Description}" FontSize="10.5" LineHeight="15"
-                                   Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
-                        <TextBlock Text="{Binding MetaLabel}" FontSize="10"
-                                   Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis" />
+                    <StackPanel Spacing="8">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                          <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+                          <TextBlock Text="{Binding Description}" FontSize="10.5" LineHeight="15"
+                                     Foreground="{DynamicResource InkSecondaryBrush}" TextWrapping="Wrap" />
+                          <TextBlock Text="{Binding MetaLabel}" FontSize="10"
+                                     Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                          <Button Theme="{StaticResource GhostButtonTheme}"
+                                  Command="{Binding ToggleVersionsCommand}" Padding="10,5"
+                                  ToolTip.Tip="查看并安装该 mod 的其它兼容历史版本">
+                            <TextBlock Text="{Binding ToggleVersionsButtonText}" FontSize="11.5" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource InkSecondaryBrush}" />
+                          </Button>
+                          <Button Theme="{StaticResource GhostButtonTheme}"
+                                  Command="{Binding InstallCommand}" Padding="10,5"
+                                  ToolTip.Tip="下载并安装该 mod 的最新兼容版本到当前实例的 mods 目录（校验 SHA1/大小；不覆盖同名文件）">
+                            <TextBlock Text="{Binding InstallButtonText}" FontSize="11.5" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource AccentTextBrush}" />
+                          </Button>
+                        </StackPanel>
+                      </Grid>
+                      <StackPanel Spacing="6" IsVisible="{Binding IsVersionListOpen}">
+                        <TextBlock Classes="helper" IsVisible="{Binding IsLoadingVersions}" Text="正在读取兼容版本…" />
+                        <TextBlock Classes="status" Classes.error="{Binding HasVersionError}"
+                                   Text="{Binding VersionError}" IsVisible="{Binding HasVersionError}" />
+                        <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding ShowVersionsEmptyHint}"
+                                   Text="Modrinth 上没有找到与当前加载器、Minecraft 版本兼容的历史版本。" />
+                        <ItemsControl ItemsSource="{Binding Versions}" IsVisible="{Binding HasVersions}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:ModrinthVersionViewModel">
+                              <Border Background="{DynamicResource SurfaceStrongBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                                      BorderThickness="1" CornerRadius="8" Padding="8,6" Margin="0,0,0,4">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                  <StackPanel Spacing="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding VersionNumber}" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding FileName}" />
+                                    <TextBlock Text="{Binding DetailLabel}" FontSize="10"
+                                               Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis"
+                                               ToolTip.Tip="{Binding DetailLabel}" />
+                                  </StackPanel>
+                                  <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
+                                          Command="{Binding InstallCommand}" Padding="8,4" VerticalAlignment="Center"
+                                          ToolTip.Tip="安装该特定版本（取该版本主文件并校验 SHA1/大小，同时安装其必需依赖；不覆盖同名不同内容的文件）">
+                                    <TextBlock Text="{Binding InstallButtonText}" FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource AccentTextBrush}" />
+                                  </Button>
+                                </Grid>
+                              </Border>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                       </StackPanel>
-                      <Button Grid.Column="1" Theme="{StaticResource GhostButtonTheme}"
-                              Command="{Binding InstallCommand}" Padding="10,5" VerticalAlignment="Center"
-                              ToolTip.Tip="下载并安装该 mod 的最新兼容版本到当前实例的 mods 目录（校验 SHA1/大小；不覆盖同名文件）">
-                        <TextBlock Text="{Binding InstallButtonText}" FontSize="11.5" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource AccentTextBrush}" />
-                      </Button>
-                    </Grid>
+                    </StackPanel>
                   </Border>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>

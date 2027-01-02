@@ -85,7 +85,8 @@ public sealed class ModrinthServiceTests
         string[]? gameVersions = null,
         string? versionId = null,
         string? projectId = null,
-        object[]? dependencies = null)
+        object[]? dependencies = null,
+        string? datePublished = null)
     {
         var version = new Dictionary<string, object?>
         {
@@ -112,6 +113,8 @@ public sealed class ModrinthServiceTests
         };
         if (dependencies is not null)
             version["dependencies"] = dependencies;
+        if (datePublished is not null)
+            version["date_published"] = datePublished;
         return version;
     }
 
@@ -177,6 +180,23 @@ public sealed class ModrinthServiceTests
 
     private static string UpdateMapJson(params (string Hash, Dictionary<string, object?> Version)[] entries) =>
         JsonSerializer.Serialize(entries.ToDictionary(entry => entry.Hash, entry => (object?)entry.Version));
+
+    private static ModVersionInstallRequest CreateSpecificVersionRequest(
+        string game,
+        string modVersionId,
+        string projectId = ProjectId,
+        string projectTitle = "Sodium",
+        GameLoaderKind loader = GameLoaderKind.Fabric,
+        string minecraftVersion = McVersion) => new()
+    {
+        GameDirectory = game,
+        VersionId = VersionId,
+        MinecraftVersion = minecraftVersion,
+        Loader = loader,
+        ProjectId = projectId,
+        ProjectTitle = projectTitle,
+        ModVersionId = modVersionId
+    };
 
     private static int RequestIndex(StubHttpMessageHandler handler, string url) =>
         handler.Requests.ToList().IndexOf(url);
@@ -1719,6 +1739,405 @@ public sealed class ModrinthServiceTests
         Assert.False(result.Succeeded);
         Assert.Contains("仅 Fabric、Quilt、Forge 与 NeoForge", result.ErrorMessage, StringComparison.Ordinal);
         Assert.Empty(handler.Requests);
+    }
+
+
+    [Fact]
+    public async Task GetVersionsAsync_ReturnsCompatibleVersionsInApiOrderWithMetadata()
+    {
+        var (service, handler) = CreateServices();
+        var newBytes = Encoding.UTF8.GetBytes("new-sodium");
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium");
+        const string oldFileName = "sodium-fabric-0.7.2+mc1.21.8.jar";
+        const string oldUrl = "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2+mc1.21.8.jar";
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(
+                Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes, versionId: "ver-new", datePublished: "2025-11-10T18:49:39Z"),
+                Version("mc1.21.8-0.7.2-fabric", "beta", oldFileName, oldUrl, oldBytes, versionId: "ver-old", datePublished: "2025-10-01T12:00:00Z"),
+                Version("mc1.21.8-0.7.1-fabric", "release", "sodium-quilt.jar", oldUrl, oldBytes, versionId: "ver-quilt", loaders: ["quilt"]),
+                Version("other-project", "release", "other.jar", oldUrl, oldBytes, versionId: "ver-other", projectId: "OTHERPROJ"),
+                Version("invalid-file", "release", "evil.txt", oldUrl, oldBytes, versionId: "ver-invalid")));
+
+        var versions = await service.GetVersionsAsync(ProjectId, McVersion, GameLoaderKind.Fabric);
+
+        Assert.Equal(2, versions.Count);
+        Assert.Equal("ver-new", versions[0].VersionId);
+        Assert.Equal(ReleaseVersionNumber, versions[0].VersionNumber);
+        Assert.Equal("release", versions[0].VersionType);
+        Assert.Equal(FileName, versions[0].FileName);
+        Assert.Equal(InstallFixture.Sha1(newBytes), versions[0].FileSha1);
+        Assert.Equal(newBytes.LongLength, versions[0].FileSizeBytes);
+        var newestPublished = versions[0].PublishedAt;
+        Assert.NotNull(newestPublished);
+        Assert.Equal(new DateTimeOffset(2025, 11, 10, 18, 49, 39, TimeSpan.Zero), newestPublished.Value);
+        Assert.Equal("ver-old", versions[1].VersionId);
+        Assert.Equal("mc1.21.8-0.7.2-fabric", versions[1].VersionNumber);
+        Assert.Equal("beta", versions[1].VersionType);
+        Assert.Equal(oldFileName, versions[1].FileName);
+        Assert.Equal(InstallFixture.Sha1(oldBytes), versions[1].FileSha1);
+        Assert.Equal(oldBytes.LongLength, versions[1].FileSizeBytes);
+        var olderPublished = versions[1].PublishedAt;
+        Assert.NotNull(olderPublished);
+        Assert.Equal(new DateTimeOffset(2025, 10, 1, 12, 0, 0, TimeSpan.Zero), olderPublished.Value);
+        Assert.Single(handler.Requests);
+        Assert.Equal(Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)), handler.Requests[0]);
+    }
+
+    [Fact]
+    public async Task GetVersionsAsync_RespectsLimit()
+    {
+        var (service, handler) = CreateServices();
+        var bytes = Encoding.UTF8.GetBytes("mod");
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(
+                Version("1.0.0", "release", "a.jar", FileUrl, bytes, versionId: "ver-a"),
+                Version("0.9.0", "release", "b.jar", FileUrl, bytes, versionId: "ver-b"),
+                Version("0.8.0", "beta", "c.jar", FileUrl, bytes, versionId: "ver-c")));
+
+        var versions = await service.GetVersionsAsync(ProjectId, McVersion, GameLoaderKind.Fabric, limit: 2);
+
+        Assert.Equal(["ver-a", "ver-b"], versions.Select(version => version.VersionId));
+    }
+
+    [Fact]
+    public async Task GetVersionsAsync_WhenNoVersions_ReturnsEmpty()
+    {
+        var (service, handler) = CreateServices();
+        handler.AddText(Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)), "[]");
+
+        var versions = await service.GetVersionsAsync(ProjectId, McVersion, GameLoaderKind.Fabric);
+
+        Assert.Empty(versions);
+    }
+
+    [Fact]
+    public async Task GetVersionsAsync_WhenHttpFails_Throws()
+    {
+        var (service, handler) = CreateServices();
+        handler.AddText(Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)), "err", System.Net.HttpStatusCode.InternalServerError);
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetVersionsAsync(ProjectId, McVersion, GameLoaderKind.Fabric));
+
+        Assert.Contains("获取 Modrinth 版本列表失败（HTTP 500）", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetVersionsAsync_WhenProjectNotFound_Throws()
+    {
+        var (service, _) = CreateServices();
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetVersionsAsync(ProjectId, McVersion, GameLoaderKind.Fabric));
+
+        Assert.Contains("不存在该项目", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task GetVersionsAsync_WhenMalformedJson_Throws()
+    {
+        var (service, handler) = CreateServices();
+        handler.AddText(Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)), "not-json");
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetVersionsAsync(ProjectId, McVersion, GameLoaderKind.Fabric));
+
+        Assert.Contains("无法解析的版本列表", exception.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(GameLoaderKind.Vanilla)]
+    [InlineData(GameLoaderKind.OptiFine)]
+    [InlineData(GameLoaderKind.Unknown)]
+    public async Task GetVersionsAsync_WithUnsupportedLoader_ThrowsArgumentException(GameLoaderKind loader)
+    {
+        var (service, handler) = CreateServices();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => service.GetVersionsAsync(ProjectId, McVersion, loader));
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task GetVersionsAsync_WithInvalidProjectOrMinecraftVersion_ThrowsArgumentException()
+    {
+        var (service, _) = CreateServices();
+
+        await Assert.ThrowsAsync<ArgumentException>(() => service.GetVersionsAsync("../bad", McVersion, GameLoaderKind.Fabric));
+        await Assert.ThrowsAsync<ArgumentException>(() => service.GetVersionsAsync(ProjectId, "../1.21.8", GameLoaderKind.Fabric));
+    }
+
+    [Fact]
+    public async Task InstallSpecificVersionAsync_InstallsRequestedVersionNotLatest()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-bytes");
+        const string oldVersionId = "pJRT8Zxt";
+        const string oldVersionNumber = "mc1.21.8-0.7.2-fabric";
+        const string oldUrl = "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2+mc1.21.8.jar";
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            ModVersionUrl(oldVersionId),
+            JsonSerializer.Serialize(Version(oldVersionNumber, "release", OldFileName, oldUrl, oldBytes, versionId: oldVersionId)));
+        handler.Add(oldUrl, oldBytes);
+
+        var result = await service.InstallSpecificVersionAsync(CreateSpecificVersionRequest(game, oldVersionId));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(OldFileName, result.FileName);
+        Assert.Equal(oldVersionNumber, result.VersionNumber);
+        Assert.Equal("release", result.VersionType);
+        Assert.Equal(oldBytes.LongLength, result.BytesDownloaded);
+        Assert.False(result.AlreadyInstalled);
+        Assert.Empty(result.Dependencies);
+        var modsDirectory = ModsDirectory(game);
+        Assert.Equal([OldFileName], Directory.GetFiles(modsDirectory).Select(Path.GetFileName));
+        Assert.Equal(oldBytes, await File.ReadAllBytesAsync(Path.Combine(modsDirectory, OldFileName)));
+        Assert.Equal([ModVersionUrl(oldVersionId), oldUrl], handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallSpecificVersionAsync_InstallsPinnedDependenciesOfSelectedVersion()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-bytes");
+        var depBytes = Encoding.UTF8.GetBytes("fabric-api-bytes");
+        const string oldVersionId = "pJRT8Zxt";
+        const string depProjectId = "P7dR8mSH";
+        const string depVersionId = "dep-ver";
+        const string depFileName = "fabric-api-0.136.1+1.21.8.jar";
+        const string depUrl = "https://cdn.modrinth.com/data/P7dR8mSH/versions/dep/fabric-api.jar";
+        const string oldUrl = "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2+mc1.21.8.jar";
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            ModVersionUrl(oldVersionId),
+            JsonSerializer.Serialize(Version(
+                "mc1.21.8-0.7.2-fabric",
+                "release",
+                OldFileName,
+                oldUrl,
+                oldBytes,
+                versionId: oldVersionId,
+                dependencies: [Dependency(depProjectId, "required", depVersionId)])));
+        handler.AddText(ProjectUrl(depProjectId), ProjectTitleJson("Fabric API"));
+        handler.AddText(
+            ModVersionUrl(depVersionId),
+            JsonSerializer.Serialize(Version("0.136.1+1.21.8", "release", depFileName, depUrl, depBytes, versionId: depVersionId, projectId: depProjectId)));
+        handler.Add(oldUrl, oldBytes);
+        handler.Add(depUrl, depBytes);
+
+        var result = await service.InstallSpecificVersionAsync(CreateSpecificVersionRequest(game, oldVersionId));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        var dependency = Assert.Single(result.Dependencies);
+        Assert.Equal(depProjectId, dependency.ProjectId);
+        Assert.Equal("Fabric API", dependency.Title);
+        Assert.Equal(depFileName, dependency.FileName);
+        Assert.Equal("0.136.1+1.21.8", dependency.VersionNumber);
+        Assert.True(dependency.Succeeded);
+        Assert.False(dependency.AlreadyInstalled);
+        var modsDirectory = ModsDirectory(game);
+        Assert.True(File.Exists(Path.Combine(modsDirectory, OldFileName)));
+        Assert.True(File.Exists(Path.Combine(modsDirectory, depFileName)));
+        Assert.Equal(ModVersionUrl(oldVersionId), handler.Requests[0]);
+        var depUrlIndex = handler.Requests.ToList().IndexOf(depUrl);
+        var rootDownloadIndex = handler.Requests.ToList().IndexOf(oldUrl);
+        Assert.True(depUrlIndex >= 0 && rootDownloadIndex > depUrlIndex);
+        Assert.Contains(ModVersionUrl(depVersionId), handler.Requests);
+        Assert.DoesNotContain(Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)), handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallSpecificVersionAsync_WhenVersionIncompatible_ReturnsFailure()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var bytes = Encoding.UTF8.GetBytes("x");
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            ModVersionUrl("ver-quilt"),
+            JsonSerializer.Serialize(Version("1.0", "release", OldFileName, FileUrl, bytes, versionId: "ver-quilt", loaders: ["quilt"])));
+
+        var result = await service.InstallSpecificVersionAsync(CreateSpecificVersionRequest(game, "ver-quilt"));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("所选版本与当前加载器或 Minecraft 版本不兼容", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal([ModVersionUrl("ver-quilt")], handler.Requests);
+        Assert.False(Directory.Exists(ModsDirectory(game)));
+    }
+
+    [Fact]
+    public async Task InstallSpecificVersionAsync_WhenVersionBelongsToOtherProject_ReturnsFailure()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var bytes = Encoding.UTF8.GetBytes("x");
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            ModVersionUrl("ver-other"),
+            JsonSerializer.Serialize(Version("1.0", "release", OldFileName, FileUrl, bytes, versionId: "ver-other", projectId: "OTHERPROJ")));
+
+        var result = await service.InstallSpecificVersionAsync(CreateSpecificVersionRequest(game, "ver-other"));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("所选版本不属于该项目", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal([ModVersionUrl("ver-other")], handler.Requests);
+        Assert.False(Directory.Exists(ModsDirectory(game)));
+    }
+
+    [Fact]
+    public async Task InstallSpecificVersionAsync_WhenVersionNotFound_ReturnsFailure()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+
+        var result = await service.InstallSpecificVersionAsync(CreateSpecificVersionRequest(game, "missing-version"));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("所选 mod 版本不存在或已被移除", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal([ModVersionUrl("missing-version")], handler.Requests);
+        Assert.False(Directory.Exists(ModsDirectory(game)));
+    }
+
+    [Fact]
+    public async Task InstallSpecificVersionAsync_WithInvalidVersionId_ReturnsFailure()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+
+        var result = await service.InstallSpecificVersionAsync(CreateSpecificVersionRequest(game, "../bad"));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("Modrinth 版本 ID 无效", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallSpecificVersionAsync_WhenSameFileExists_SkipsDownload()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-bytes");
+        const string oldVersionId = "pJRT8Zxt";
+        const string oldUrl = "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2+mc1.21.8.jar";
+        await WriteModAsync(game, OldFileName, oldBytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            ModVersionUrl(oldVersionId),
+            JsonSerializer.Serialize(Version("mc1.21.8-0.7.2-fabric", "release", OldFileName, oldUrl, oldBytes, versionId: oldVersionId)));
+
+        var result = await service.InstallSpecificVersionAsync(CreateSpecificVersionRequest(game, oldVersionId));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.True(result.AlreadyInstalled);
+        Assert.Equal(0, result.BytesDownloaded);
+        Assert.Equal([ModVersionUrl(oldVersionId)], handler.Requests);
+        Assert.Equal(oldBytes, await File.ReadAllBytesAsync(Path.Combine(ModsDirectory(game), OldFileName)));
+    }
+
+    [Fact]
+    public async Task InstallSpecificVersionAsync_WhenDifferentFileExists_ReturnsFailureAndKeepsExisting()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-bytes");
+        var existingBytes = Encoding.UTF8.GetBytes("existing-different");
+        const string oldVersionId = "pJRT8Zxt";
+        const string oldUrl = "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2+mc1.21.8.jar";
+        await WriteModAsync(game, OldFileName, existingBytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            ModVersionUrl(oldVersionId),
+            JsonSerializer.Serialize(Version("mc1.21.8-0.7.2-fabric", "release", OldFileName, oldUrl, oldBytes, versionId: oldVersionId)));
+
+        var result = await service.InstallSpecificVersionAsync(CreateSpecificVersionRequest(game, oldVersionId));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("已存在同名文件", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("为避免覆盖", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal([ModVersionUrl(oldVersionId)], handler.Requests);
+        Assert.Equal(existingBytes, await File.ReadAllBytesAsync(Path.Combine(ModsDirectory(game), OldFileName)));
+    }
+
+    [Fact]
+    public async Task InstallSpecificVersionAsync_WhenHttpFails_ReturnsFailure()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        handler.AddText(ModVersionUrl("ver-old"), "err", System.Net.HttpStatusCode.InternalServerError);
+
+        var result = await service.InstallSpecificVersionAsync(CreateSpecificVersionRequest(game, "ver-old"));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("获取所选 Modrinth 版本失败（HTTP 500）", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal([ModVersionUrl("ver-old")], handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallSpecificVersionAsync_WhenMalformedJson_ReturnsFailure()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        handler.AddText(ModVersionUrl("ver-old"), "not-json");
+
+        var result = await service.InstallSpecificVersionAsync(CreateSpecificVersionRequest(game, "ver-old"));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("无法解析的版本信息", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal([ModVersionUrl("ver-old")], handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallSpecificVersionAsync_WithUnsupportedLoader_ReturnsFailure()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+
+        var result = await service.InstallSpecificVersionAsync(
+            CreateSpecificVersionRequest(game, "ver-old", loader: GameLoaderKind.Vanilla));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("仅 Fabric、Quilt、Forge 与 NeoForge", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallSpecificVersionAsync_WhenDependencyFails_ReturnsFailureWithDependencyResult()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("old-sodium-bytes");
+        var depBytes = Encoding.UTF8.GetBytes("fabric-api-bytes");
+        const string oldVersionId = "pJRT8Zxt";
+        const string depProjectId = "P7dR8mSH";
+        const string depFileName = "fabric-api-0.136.1+1.21.8.jar";
+        const string depUrl = "https://cdn.modrinth.com/data/P7dR8mSH/versions/dep/fabric-api.jar";
+        const string oldUrl = "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2+mc1.21.8.jar";
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            ModVersionUrl(oldVersionId),
+            JsonSerializer.Serialize(Version("mc1.21.8-0.7.2-fabric", "release", OldFileName, oldUrl, oldBytes, versionId: oldVersionId, dependencies: [Dependency(depProjectId)])));
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(depProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version("0.136.1+1.21.8", "release", depFileName, depUrl, depBytes, projectId: depProjectId)));
+
+        var result = await service.InstallSpecificVersionAsync(CreateSpecificVersionRequest(game, oldVersionId));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("安装必需依赖", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("下载 mod 失败（HTTP 404）", result.ErrorMessage, StringComparison.Ordinal);
+        var dependency = Assert.Single(result.Dependencies);
+        Assert.False(dependency.Succeeded);
+        Assert.Equal(depProjectId, dependency.ProjectId);
+        var modsDirectory = ModsDirectory(game);
+        Assert.False(File.Exists(Path.Combine(modsDirectory, OldFileName)));
+        Assert.False(File.Exists(Path.Combine(modsDirectory, depFileName)));
+        Assert.DoesNotContain(oldUrl, handler.Requests);
     }
 
 }

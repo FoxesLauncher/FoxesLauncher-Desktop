@@ -2410,6 +2410,317 @@ public sealed class HomePageViewModelTests
         Assert.False(context.ViewModel.ModrinthUpdateMessageIsError);
     }
 
+    [Fact]
+    public async Task ToggleVersionsCommand_LoadsHistoryVersionsAndShowsDetails()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        var item = Assert.Single(context.ViewModel.ModrinthResults);
+        var published = new DateTimeOffset(2025, 11, 10, 18, 49, 39, TimeSpan.Zero);
+        context.ModCatalog.GetVersionsHandler = (_, _, _, _) => Task.FromResult<IReadOnlyList<ModVersionSummary>>(
+        [
+            ModVersion("7pwil2dy", "mc1.21.8-0.7.3-fabric", "release", "sodium-fabric-0.7.3+mc1.21.8.jar", "c9ed2b00385ea191e81ea4da51c008755fe90a26", 1621285, published),
+            ModVersion("pJRT8Zxt", "mc1.21.8-0.7.2-fabric", "beta")
+        ]);
+        Assert.Equal("历史版本", item.ToggleVersionsButtonText);
+
+        await item.ToggleVersionsCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.VersionListCount);
+        Assert.Equal(("AANobbMI", "1.21.8", GameLoaderKind.Fabric, 10), Assert.Single(context.ModCatalog.VersionListRequests));
+        Assert.True(item.IsVersionListOpen);
+        Assert.False(item.IsLoadingVersions);
+        Assert.True(item.HasVersions);
+        Assert.False(item.HasVersionError);
+        Assert.False(item.ShowVersionsEmptyHint);
+        Assert.Equal("收起版本", item.ToggleVersionsButtonText);
+        Assert.Equal(2, item.Versions.Count);
+        var newest = item.Versions[0];
+        Assert.Equal("7pwil2dy", newest.VersionId);
+        Assert.Equal("mc1.21.8-0.7.3-fabric", newest.VersionNumber);
+        Assert.Equal("sodium-fabric-0.7.3+mc1.21.8.jar", newest.FileName);
+        Assert.Equal("正式版", newest.TypeLabel);
+        Assert.Contains("正式版", newest.DetailLabel, StringComparison.Ordinal);
+        Assert.Contains("1.5 MB", newest.DetailLabel, StringComparison.Ordinal);
+        Assert.Contains(published.ToLocalTime().ToString("yyyy-MM-dd"), newest.DetailLabel, StringComparison.Ordinal);
+        Assert.Contains("sodium-fabric-0.7.3+mc1.21.8.jar", newest.DetailLabel, StringComparison.Ordinal);
+        Assert.Equal("安装", newest.InstallButtonText);
+        Assert.True(newest.InstallCommand.CanExecute(null));
+        var older = item.Versions[1];
+        Assert.Equal("pJRT8Zxt", older.VersionId);
+        Assert.Equal("测试版", older.TypeLabel);
+        Assert.Contains("sodium-fabric-0.7.2+mc1.21.8.jar", older.DetailLabel, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ToggleVersionsCommand_WhenNoVersions_ShowsEmptyHintAndCollapsesOnSecondToggle()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        var item = Assert.Single(context.ViewModel.ModrinthResults);
+        context.ModCatalog.GetVersionsHandler = (_, _, _, _) => Task.FromResult<IReadOnlyList<ModVersionSummary>>([]);
+
+        await item.ToggleVersionsCommand.ExecuteAsync(null);
+
+        Assert.True(item.IsVersionListOpen);
+        Assert.False(item.HasVersions);
+        Assert.True(item.ShowVersionsEmptyHint);
+        Assert.False(item.HasVersionError);
+        Assert.False(context.ViewModel.IsInstallingModrinthMod);
+        Assert.Equal("收起版本", item.ToggleVersionsButtonText);
+
+        await item.ToggleVersionsCommand.ExecuteAsync(null);
+
+        Assert.False(item.IsVersionListOpen);
+        Assert.False(item.HasVersions);
+        Assert.Equal("历史版本", item.ToggleVersionsButtonText);
+        Assert.Equal(1, context.ModCatalog.VersionListCount);
+    }
+
+    [Fact]
+    public async Task ToggleVersionsCommand_WhenServiceThrows_ShowsError()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        var item = Assert.Single(context.ViewModel.ModrinthResults);
+        context.ModCatalog.GetVersionsHandler = (_, _, _, _) =>
+            throw new InvalidOperationException("获取 Modrinth 版本列表失败（HTTP 500）。请稍后重试。");
+
+        await item.ToggleVersionsCommand.ExecuteAsync(null);
+
+        Assert.True(item.IsVersionListOpen);
+        Assert.True(item.HasVersionError);
+        Assert.Contains("HTTP 500", item.VersionError, StringComparison.Ordinal);
+        Assert.False(item.HasVersions);
+        Assert.False(item.IsLoadingVersions);
+        Assert.False(item.ShowVersionsEmptyHint);
+        Assert.Equal("收起版本", item.ToggleVersionsButtonText);
+        Assert.True(item.ToggleVersionsCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task ToggleVersionsCommand_WhenPanelClosedDuringLoad_DiscardsResult()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        var item = Assert.Single(context.ViewModel.ModrinthResults);
+        var gate = new TaskCompletionSource<IReadOnlyList<ModVersionSummary>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.ModCatalog.GetVersionsHandler = (_, _, _, _) => gate.Task;
+
+        var loadTask = item.ToggleVersionsCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => item.IsLoadingVersions, "开始读取历史版本");
+        Assert.Equal("读取中…", item.ToggleVersionsButtonText);
+
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+        Assert.False(context.ViewModel.IsModsPanelOpen);
+        gate.SetResult([ModVersion()]);
+        await loadTask;
+
+        Assert.Empty(item.Versions);
+        Assert.False(item.HasVersions);
+        Assert.False(item.HasVersionError);
+        Assert.Empty(context.ViewModel.ModrinthResults);
+    }
+
+    [Fact]
+    public async Task InstallModrinthVersionCommand_InstallsSelectedVersionAndRefreshes()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        var project = Assert.Single(context.ViewModel.ModrinthResults);
+        context.ModCatalog.GetVersionsHandler = (_, _, _, _) => Task.FromResult<IReadOnlyList<ModVersionSummary>>(
+        [
+            ModVersion("7pwil2dy", "mc1.21.8-0.7.3-fabric", "release", "sodium-fabric-0.7.3+mc1.21.8.jar", "c9ed2b00385ea191e81ea4da51c008755fe90a26", 1621285),
+            ModVersion()
+        ]);
+        await project.ToggleVersionsCommand.ExecuteAsync(null);
+        var older = project.Versions[1];
+        const string oldFileName = "sodium-fabric-0.7.2+mc1.21.8.jar";
+        context.ModCatalog.SpecificInstallHandler = _ =>
+        {
+            context.InstanceService.Mods =
+            [
+                new ModFileInfo { FileName = oldFileName, DisplayName = "sodium-fabric-0.7.2+mc1.21.8", IsEnabled = true, SizeBytes = 1620053 }
+            ];
+            context.InstanceService.ModCount = 1;
+            return Task.FromResult(ModInstallResult.Success(oldFileName, "mc1.21.8-0.7.2-fabric", "release", 1620053));
+        };
+
+        await older.InstallCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.SpecificInstallCount);
+        var request = Assert.Single(context.ModCatalog.SpecificInstallRequests);
+        Assert.Equal(context.Settings.Settings.GameDirectory, request.GameDirectory);
+        Assert.Equal("1.21.8-fabric-0.20.1", request.VersionId);
+        Assert.Equal("1.21.8", request.MinecraftVersion);
+        Assert.Equal(GameLoaderKind.Fabric, request.Loader);
+        Assert.Equal("AANobbMI", request.ProjectId);
+        Assert.Equal("Sodium", request.ProjectTitle);
+        Assert.Equal("pJRT8Zxt", request.ModVersionId);
+        Assert.True(older.IsInstalled);
+        Assert.False(older.IsInstalling);
+        Assert.Equal("已安装", older.InstallButtonText);
+        Assert.False(older.InstallCommand.CanExecute(null));
+        Assert.False(project.IsInstalled);
+        Assert.Equal("安装最新版", project.InstallButtonText);
+        Assert.False(context.ViewModel.IsInstallingModrinthMod);
+        Assert.True(context.ViewModel.HasModrinthMessage);
+        Assert.False(context.ViewModel.ModrinthMessageIsError);
+        Assert.Contains("已安装 Sodium mc1.21.8-0.7.2-fabric", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains(oldFileName, context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains("1.5 MB", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.HasMods);
+        Assert.Equal("共 1 个 mod：1 个已启用，0 个已禁用。", context.ViewModel.ModsPanelSummary);
+        Assert.Equal("mods：1 个", context.ViewModel.SelectedVersionModsLabel);
+        Assert.Equal(oldFileName, Assert.Single(context.ViewModel.Mods).FileName);
+        Assert.Equal(2, context.InstanceService.ListModsCount);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("已安装 mod：Sodium mc1.21.8-0.7.2-fabric", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已从 Modrinth 安装 mod：Sodium mc1.21.8-0.7.2-fabric", StringComparison.Ordinal));
+        Assert.True(project.HasVersions);
+        Assert.True(project.IsVersionListOpen);
+    }
+
+    [Fact]
+    public async Task InstallModrinthVersionCommand_WithDependencies_ReportsAndRefreshesAllMods()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        var project = Assert.Single(context.ViewModel.ModrinthResults);
+        context.ModCatalog.GetVersionsHandler = (_, _, _, _) => Task.FromResult<IReadOnlyList<ModVersionSummary>>([ModVersion()]);
+        await project.ToggleVersionsCommand.ExecuteAsync(null);
+        var older = Assert.Single(project.Versions);
+        const string oldFileName = "sodium-fabric-0.7.2+mc1.21.8.jar";
+        const string dependencyFileName = "fabric-api-0.136.1+1.21.8.jar";
+        context.ModCatalog.SpecificInstallHandler = _ => Task.FromResult(ModInstallResult.Success(
+            oldFileName,
+            "mc1.21.8-0.7.2-fabric",
+            "release",
+            1620053,
+            dependencies:
+            [
+                ModDependencyInstallResult.Success("P7dR8mSH", "Fabric API", dependencyFileName, "0.136.1+1.21.8", false)
+            ]));
+
+        await older.InstallCommand.ExecuteAsync(null);
+
+        Assert.True(older.IsInstalled);
+        Assert.Contains("必需依赖：Fabric API 0.136.1+1.21.8", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains("可选/嵌入依赖不会自动安装", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Contains("已安装 mod：Sodium mc1.21.8-0.7.2-fabric（含 1 个必需依赖）", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已从 Modrinth 安装必需依赖：Fabric API 0.136.1+1.21.8", StringComparison.Ordinal));
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已从 Modrinth 安装 mod：Sodium mc1.21.8-0.7.2-fabric", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task InstallModrinthVersionCommand_WhenFails_ShowsErrorAndAllowsRetry()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        var project = Assert.Single(context.ViewModel.ModrinthResults);
+        context.ModCatalog.GetVersionsHandler = (_, _, _, _) => Task.FromResult<IReadOnlyList<ModVersionSummary>>([ModVersion()]);
+        await project.ToggleVersionsCommand.ExecuteAsync(null);
+        var older = Assert.Single(project.Versions);
+        context.ModCatalog.SpecificInstallHandler = _ => Task.FromResult(
+            ModInstallResult.Failure("下载 mod 失败（HTTP 404）。请稍后重试。"));
+
+        await older.InstallCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.SpecificInstallCount);
+        Assert.False(older.IsInstalled);
+        Assert.False(older.IsInstalling);
+        Assert.True(older.InstallCommand.CanExecute(null));
+        Assert.Equal("安装", older.InstallButtonText);
+        Assert.False(context.ViewModel.IsInstallingModrinthMod);
+        Assert.True(context.ViewModel.HasModrinthMessage);
+        Assert.True(context.ViewModel.ModrinthMessageIsError);
+        Assert.Contains("安装 Sodium 失败", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains("HTTP 404", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains("安装 mod 失败", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.IsError && line.Message.Contains("安装 Modrinth mod 失败：Sodium", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task InstallModrinthVersionCommand_WhenGameRunning_IsRefused()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        var project = Assert.Single(context.ViewModel.ModrinthResults);
+        context.ModCatalog.GetVersionsHandler = (_, _, _, _) => Task.FromResult<IReadOnlyList<ModVersionSummary>>([ModVersion()]);
+        await project.ToggleVersionsCommand.ExecuteAsync(null);
+        var older = Assert.Single(project.Versions);
+        context.ViewModel.IsGameRunning = true;
+
+        await older.InstallCommand.ExecuteAsync(null);
+
+        Assert.Equal(0, context.ModCatalog.SpecificInstallCount);
+        Assert.False(older.IsInstalled);
+        Assert.False(older.IsInstalling);
+        Assert.False(context.ViewModel.IsInstallingModrinthMod);
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("暂不能安装 mod", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task SearchModrinthCommand_WhenNewSearch_ClosesAndResetsVersionLists()
+    {
+        using var context = await OpenFabricModsPanelAsync();
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        var oldItem = Assert.Single(context.ViewModel.ModrinthResults);
+        context.ModCatalog.GetVersionsHandler = (_, _, _, _) => Task.FromResult<IReadOnlyList<ModVersionSummary>>([ModVersion()]);
+        await oldItem.ToggleVersionsCommand.ExecuteAsync(null);
+        Assert.True(oldItem.IsVersionListOpen);
+        context.ModCatalog.SearchResults = [ModrinthProject(id: "gvQqBUqZ", title: "Lithium")];
+
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+
+        var newItem = Assert.Single(context.ViewModel.ModrinthResults);
+        Assert.Equal("Lithium", newItem.Title);
+        Assert.False(newItem.IsVersionListOpen);
+        Assert.Empty(newItem.Versions);
+        Assert.False(oldItem.IsVersionListOpen);
+        Assert.False(oldItem.IsLoadingVersions);
+    }
+
+    [Fact]
+    public async Task ToggleVersionsCommand_WhenAnotherProjectOpened_ClosesPreviousList()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.SearchResults =
+        [
+            ModrinthProject(),
+            ModrinthProject(id: "gvQqBUqZ", title: "Lithium")
+        ];
+        context.ViewModel.ModrinthSearchText = "sodium";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        Assert.Equal(2, context.ViewModel.ModrinthResults.Count);
+        context.ModCatalog.GetVersionsHandler = (projectId, _, _, _) => Task.FromResult<IReadOnlyList<ModVersionSummary>>(
+            [ModVersion(versionId: "ver-" + projectId)]);
+        var sodium = context.ViewModel.ModrinthResults[0];
+        var lithium = context.ViewModel.ModrinthResults[1];
+
+        await sodium.ToggleVersionsCommand.ExecuteAsync(null);
+        await lithium.ToggleVersionsCommand.ExecuteAsync(null);
+
+        Assert.False(sodium.IsVersionListOpen);
+        Assert.False(sodium.IsLoadingVersions);
+        Assert.True(lithium.IsVersionListOpen);
+        Assert.Single(lithium.Versions);
+        Assert.Equal("ver-gvQqBUqZ", Assert.Single(lithium.Versions).VersionId);
+        Assert.Equal(("gvQqBUqZ", "1.21.8", GameLoaderKind.Fabric, 10), context.ModCatalog.VersionListRequests[^1]);
+    }
+
     private static ModProjectSummary ModrinthProject(
         string id = "AANobbMI",
         string title = "Sodium",
@@ -2422,6 +2733,24 @@ public sealed class HomePageViewModelTests
         Description = "Modern rendering engine for Minecraft",
         Author = author,
         Downloads = downloads
+    };
+
+    private static ModVersionSummary ModVersion(
+        string versionId = "pJRT8Zxt",
+        string versionNumber = "mc1.21.8-0.7.2-fabric",
+        string versionType = "release",
+        string fileName = "sodium-fabric-0.7.2+mc1.21.8.jar",
+        string sha1 = "ee58562bc918993d62ca457e46b2782fbdde3aaf",
+        long size = 1620053,
+        DateTimeOffset? publishedAt = null) => new()
+    {
+        VersionId = versionId,
+        VersionNumber = versionNumber,
+        VersionType = versionType,
+        FileName = fileName,
+        FileSha1 = sha1,
+        FileSizeBytes = size,
+        PublishedAt = publishedAt
     };
 
     private static async Task<HomeContext> OpenFabricModsPanelAsync(bool populateSearch = true)

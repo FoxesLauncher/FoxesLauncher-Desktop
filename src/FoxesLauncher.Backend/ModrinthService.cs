@@ -29,6 +29,7 @@ public sealed class ModrinthService : IModCatalogService
     private const int MaxDependencyDepth = 8;
     private const int MaxUpdateHashBatch = 64;
     private const int MaxSearchLimit = 20;
+    private const int MaxVersionListLimit = 20;
     private const int MaxDescriptionLength = 240;
     private const int MaxQueryLength = 64;
     private const long MaxModFileBytes = 256L * 1024 * 1024;
@@ -211,7 +212,16 @@ public sealed class ModrinthService : IModCatalogService
         if (rootSelection.Version is null)
             return ModInstallResult.Failure(rootSelection.ErrorMessage ?? "没有找到兼容的 mod 版本。");
 
-        var root = rootSelection.Version;
+        return await InstallResolvedAsync(rootSelection.Version, request, modsDirectory, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>安装已选定的根版本：先检查根目标与同名冲突，再解析并安装必需依赖（传递依赖在前），最后安装根 mod。</summary>
+    private async Task<ModInstallResult> InstallResolvedAsync(
+        ModVersionFile root,
+        ModInstallRequest request,
+        string modsDirectory,
+        CancellationToken cancellationToken)
+    {
         var rootTargetPath = ResolveTargetPath(modsDirectory, root.FileName);
         if (rootTargetPath is null)
             return ModInstallResult.Failure("mod 文件名无效，已取消安装。");
@@ -307,6 +317,147 @@ public sealed class ModrinthService : IModCatalogService
             rootInstall.BytesDownloaded,
             alreadyInstalled: rootInstall.AlreadyInstalled,
             dependencies: dependencyResults);
+
+    }
+
+    public async Task<IReadOnlyList<ModVersionSummary>> GetVersionsAsync(
+        string projectId,
+        string minecraftVersion,
+        GameLoaderKind loader,
+        int limit = 10,
+        CancellationToken cancellationToken = default)
+    {
+        if (!IsSupportedLoader(loader))
+            throw new ArgumentException("仅 Fabric、Quilt、Forge 与 NeoForge 实例支持 Modrinth。", nameof(loader));
+        if (!InstallRequestValidator.IsSafeVersionId(minecraftVersion))
+            throw new ArgumentException("Minecraft 版本 ID 无效。", nameof(minecraftVersion));
+
+        var normalizedProjectId = (projectId ?? string.Empty).Trim();
+        if (!ProjectIdRegex.IsMatch(normalizedProjectId))
+            throw new ArgumentException("Modrinth 项目 ID 无效。", nameof(projectId));
+
+        var effectiveLimit = Math.Clamp(limit, 1, MaxVersionListLimit);
+        var url = BuildVersionsUrl(normalizedProjectId, minecraftVersion, loader);
+        var client = _httpClientFactory.CreateClient(GameInstallService.HttpClientName);
+
+        string json;
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(VersionsTimeoutSeconds));
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Get, url);
+            httpRequest.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            httpRequest.Headers.TryAddWithoutValidation("Accept", "application/json");
+            using var response = await client
+                .SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+                .ConfigureAwait(false);
+            if (response.StatusCode == HttpStatusCode.NotFound)
+                throw new InvalidOperationException("Modrinth 上不存在该项目，或项目已被移除。");
+            if (!response.IsSuccessStatusCode)
+            {
+                throw new InvalidOperationException(
+                    $"获取 Modrinth 版本列表失败（HTTP {(int)response.StatusCode}）。请稍后重试。");
+            }
+
+            json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new InvalidOperationException("获取 Modrinth 版本列表超时，请检查网络后重试。");
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new InvalidOperationException(
+                "获取 Modrinth 版本列表失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+                throw new InvalidOperationException("Modrinth 返回了无法解析的版本列表。");
+
+            var results = new List<ModVersionSummary>();
+            foreach (var version in document.RootElement.EnumerateArray())
+            {
+                var selected = SelectVersion(version, loader, minecraftVersion, normalizedProjectId, string.Empty);
+                if (selected is null)
+                    continue;
+                if (string.IsNullOrWhiteSpace(selected.VersionId) || !VersionIdRegex.IsMatch(selected.VersionId))
+                    continue;
+                if (!selected.ProjectId.Equals(normalizedProjectId, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                DateTimeOffset? publishedAt = null;
+                var publishedRaw = GetString(version, "date_published");
+                if (!string.IsNullOrWhiteSpace(publishedRaw) && DateTimeOffset.TryParse(publishedRaw, out var parsed))
+                    publishedAt = parsed;
+
+                results.Add(new ModVersionSummary
+                {
+                    VersionId = selected.VersionId,
+                    VersionNumber = selected.VersionNumber,
+                    VersionType = selected.VersionType,
+                    FileName = selected.FileName,
+                    FileSha1 = selected.Sha1,
+                    FileSizeBytes = selected.SizeBytes,
+                    PublishedAt = publishedAt
+                });
+
+                if (results.Count >= effectiveLimit)
+                    break;
+            }
+
+            return results;
+        }
+        catch (JsonException)
+        {
+            throw new InvalidOperationException("Modrinth 返回了无法解析的版本列表。");
+        }
+    }
+
+    public async Task<ModInstallResult> InstallSpecificVersionAsync(
+        ModVersionInstallRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (!IsSupportedLoader(request.Loader))
+            return ModInstallResult.Failure("仅 Fabric、Quilt、Forge 与 NeoForge 实例支持从 Modrinth 安装 mod。");
+        if (!InstallRequestValidator.IsSafeVersionId(request.MinecraftVersion))
+            return ModInstallResult.Failure("Minecraft 版本 ID 无效，无法筛选 mod 版本。");
+
+        var projectId = (request.ProjectId ?? string.Empty).Trim();
+        if (!ProjectIdRegex.IsMatch(projectId))
+            return ModInstallResult.Failure("Modrinth 项目 ID 无效。");
+        var modVersionId = (request.ModVersionId ?? string.Empty).Trim();
+        if (!VersionIdRegex.IsMatch(modVersionId))
+            return ModInstallResult.Failure("Modrinth 版本 ID 无效。");
+        if (!TryResolveInstance(request.GameDirectory, request.VersionId, out _, out var modsDirectory, out var pathError))
+            return ModInstallResult.Failure(pathError);
+
+        var rootTitle = string.IsNullOrWhiteSpace(request.ProjectTitle) ? projectId : request.ProjectTitle.Trim();
+        var rootSelection = await FetchVersionByIdAsync(
+            projectId,
+            modVersionId,
+            request.MinecraftVersion,
+            request.Loader,
+            rootTitle,
+            selected: true,
+            cancellationToken).ConfigureAwait(false);
+        if (rootSelection.Version is null)
+            return ModInstallResult.Failure(rootSelection.ErrorMessage ?? "没有找到所选的 mod 版本。");
+
+        var baseRequest = new ModInstallRequest
+        {
+            GameDirectory = request.GameDirectory,
+            VersionId = request.VersionId,
+            MinecraftVersion = request.MinecraftVersion,
+            Loader = request.Loader,
+            ProjectId = projectId,
+            ProjectTitle = rootTitle
+        };
+        return await InstallResolvedAsync(rootSelection.Version, baseRequest, modsDirectory, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ModUpdateCheckResult> CheckUpdatesAsync(
@@ -784,6 +935,7 @@ public sealed class ModrinthService : IModCatalogService
         string minecraftVersion,
         GameLoaderKind loader,
         string title,
+        bool selected,
         CancellationToken cancellationToken)
     {
         var client = _httpClientFactory.CreateClient(GameInstallService.HttpClientName);
@@ -801,38 +953,47 @@ public sealed class ModrinthService : IModCatalogService
             if (!response.IsSuccessStatusCode)
             {
                 return VersionSelection.Failure(
-                    $"获取 Modrinth 依赖版本失败（HTTP {(int)response.StatusCode}）。");
+                    selected
+                        ? response.StatusCode == HttpStatusCode.NotFound
+                            ? "所选 mod 版本不存在或已被移除。"
+                            : $"获取所选 Modrinth 版本失败（HTTP {(int)response.StatusCode}）。请稍后重试。"
+                        : $"获取 Modrinth 依赖版本失败（HTTP {(int)response.StatusCode}）。");
             }
 
             json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return VersionSelection.Failure("获取 Modrinth 依赖版本超时。");
+            return VersionSelection.Failure(selected
+                ? "获取所选 Modrinth 版本超时，请检查网络后重试。"
+                : "获取 Modrinth 依赖版本超时。");
         }
         catch (HttpRequestException exception)
         {
             return VersionSelection.Failure(
-                "获取 Modrinth 依赖版本失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
+                (selected ? "获取所选 Modrinth 版本失败：" : "获取 Modrinth 依赖版本失败：") +
+                SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
         }
 
         try
         {
             using var document = JsonDocument.Parse(json);
             if (document.RootElement.ValueKind != JsonValueKind.Object)
-                return VersionSelection.Failure("Modrinth 依赖版本格式无效。");
+                return VersionSelection.Failure(selected ? "Modrinth 返回了无法解析的版本信息。" : "Modrinth 依赖版本格式无效。");
 
-            var selected = SelectVersion(document.RootElement, loader, minecraftVersion, projectId, title);
-            if (selected is null)
-                return VersionSelection.Failure("依赖指定的版本与当前加载器或 Minecraft 版本不兼容。");
-            if (!selected.ProjectId.Equals(projectId, StringComparison.OrdinalIgnoreCase))
-                return VersionSelection.Failure("依赖指定的版本不属于该项目。");
+            var selectedVersion = SelectVersion(document.RootElement, loader, minecraftVersion, projectId, title);
+            if (selectedVersion is null)
+                return VersionSelection.Failure(selected
+                    ? "所选版本与当前加载器或 Minecraft 版本不兼容。"
+                    : "依赖指定的版本与当前加载器或 Minecraft 版本不兼容。");
+            if (!selectedVersion.ProjectId.Equals(projectId, StringComparison.OrdinalIgnoreCase))
+                return VersionSelection.Failure(selected ? "所选版本不属于该项目。" : "依赖指定的版本不属于该项目。");
 
-            return VersionSelection.Success(selected);
+            return VersionSelection.Success(selectedVersion);
         }
         catch (JsonException)
         {
-            return VersionSelection.Failure("Modrinth 依赖版本无法解析。");
+            return VersionSelection.Failure(selected ? "Modrinth 返回了无法解析的版本信息。" : "Modrinth 依赖版本无法解析。");
         }
     }
 
@@ -893,6 +1054,7 @@ public sealed class ModrinthService : IModCatalogService
                 request.MinecraftVersion,
                 request.Loader,
                 title,
+                selected: false,
                 cancellationToken).ConfigureAwait(false);
             if (pinned.Version is not null)
                 return pinned;
