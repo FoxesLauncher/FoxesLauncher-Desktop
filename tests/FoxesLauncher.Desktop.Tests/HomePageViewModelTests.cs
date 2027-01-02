@@ -2721,6 +2721,413 @@ public sealed class HomePageViewModelTests
         Assert.Equal(("gvQqBUqZ", "1.21.8", GameLoaderKind.Fabric, 10), context.ModCatalog.VersionListRequests[^1]);
     }
 
+    private static ModDuplicateFile DupFile(
+        string fileName,
+        string versionNumber,
+        string versionType = "release",
+        string versionId = "ver",
+        DateTimeOffset? publishedAt = null) => new()
+    {
+        FileName = fileName,
+        VersionNumber = versionNumber,
+        VersionType = versionType,
+        VersionId = versionId,
+        PublishedAt = publishedAt
+    };
+
+    private static ModDuplicateGroup DupGroup(
+        string projectId = "AANobbMI",
+        string title = "Sodium",
+        IReadOnlyList<ModDuplicateFile>? files = null) => new()
+    {
+        ProjectId = projectId,
+        ProjectTitle = title,
+        Files = files ??
+        [
+            DupFile("sodium-fabric-0.7.3+mc1.21.8.jar", "mc1.21.8-0.7.3-fabric", "release", "7pwil2dy", new DateTimeOffset(2025, 11, 10, 18, 49, 39, TimeSpan.Zero)),
+            DupFile("sodium-fabric-0.7.2+mc1.21.8.jar", "mc1.21.8-0.7.2-fabric", "beta", "pJRT8Zxt", new DateTimeOffset(2025, 10, 9, 20, 37, 15, TimeSpan.Zero))
+        ]
+    };
+
+    [Fact]
+    public async Task CheckDuplicatesCommand_ListsGroupsWithVersionDetails()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDuplicatesHandler = _ => Task.FromResult(
+            ModDuplicateCheckResult.Success(3, 3, [DupGroup()]));
+        Assert.True(context.ViewModel.CheckModrinthDuplicatesCommand.CanExecute(null));
+        Assert.Equal("检测重复 mod", context.ViewModel.ModrinthDuplicateButtonText);
+
+        await context.ViewModel.CheckModrinthDuplicatesCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.ModCatalog.CheckDuplicatesCount);
+        var request = context.ModCatalog.LastDuplicateCheckRequest;
+        Assert.NotNull(request);
+        Assert.Equal(context.Settings.Settings.GameDirectory, request!.GameDirectory);
+        Assert.Equal("1.21.8-fabric-0.20.1", request.VersionId);
+        Assert.Empty(context.InstanceService.DeleteModRequests);
+        var group = Assert.Single(context.ViewModel.ModrinthDuplicates);
+        Assert.Equal("Sodium", group.Title);
+        Assert.Equal("AANobbMI", group.ProjectId);
+        Assert.Equal("同时启用 2 个版本", group.SummaryLabel);
+        Assert.Equal(2, group.Files.Count);
+        var newest = group.Files[0];
+        Assert.Equal("mc1.21.8-0.7.3-fabric", newest.VersionNumber);
+        Assert.Equal("正式版", newest.TypeLabel);
+        Assert.Equal("sodium-fabric-0.7.3+mc1.21.8.jar", newest.FileName);
+        Assert.Contains("mc1.21.8-0.7.3-fabric", newest.DetailLabel, StringComparison.Ordinal);
+        Assert.Contains("正式版", newest.DetailLabel, StringComparison.Ordinal);
+        Assert.Contains("sodium-fabric-0.7.3+mc1.21.8.jar", newest.DetailLabel, StringComparison.Ordinal);
+        Assert.Contains(
+            new DateTimeOffset(2025, 11, 10, 18, 49, 39, TimeSpan.Zero).ToLocalTime().ToString("yyyy-MM-dd"),
+            newest.DetailLabel,
+            StringComparison.Ordinal);
+        var older = group.Files[1];
+        Assert.Equal("mc1.21.8-0.7.2-fabric", older.VersionNumber);
+        Assert.Equal("测试版", older.TypeLabel);
+        Assert.True(context.ViewModel.HasModrinthDuplicates);
+        Assert.True(context.ViewModel.HasModrinthDuplicateMessage);
+        Assert.False(context.ViewModel.ModrinthDuplicateMessageIsError);
+        Assert.Contains("发现 1 组重复 mod", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+        Assert.Contains("已扫描 3 个已启用 jar", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+        Assert.Contains("识别 3 个 Modrinth mod", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("发现 1 组重复 mod", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("Modrinth 重复 mod 检查完成", StringComparison.Ordinal));
+        Assert.False(context.ViewModel.IsCheckingModrinthDuplicates);
+        Assert.Equal("检测重复 mod", context.ViewModel.ModrinthDuplicateButtonText);
+        Assert.True(context.ViewModel.CheckModrinthDuplicatesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesCommand_WhenNoDuplicates_ReportsScannedCounts()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDuplicatesHandler = _ => Task.FromResult(
+            ModDuplicateCheckResult.Success(2, 2, []));
+
+        await context.ViewModel.CheckModrinthDuplicatesCommand.ExecuteAsync(null);
+
+        Assert.Empty(context.ViewModel.ModrinthDuplicates);
+        Assert.False(context.ViewModel.HasModrinthDuplicates);
+        Assert.True(context.ViewModel.HasModrinthDuplicateMessage);
+        Assert.False(context.ViewModel.ModrinthDuplicateMessageIsError);
+        Assert.Contains("未发现重复 mod", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+        Assert.Contains("已扫描 2 个已启用 jar", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+        Assert.Contains("识别 2 个 Modrinth mod", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Equal("未发现重复 mod。", context.ViewModel.StatusMessage);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("Modrinth 重复 mod 检查完成：未发现重复", StringComparison.Ordinal));
+        Assert.False(context.ViewModel.IsCheckingModrinthDuplicates);
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesCommand_WhenServiceReturnsFailure_ShowsErrorAndAllowsRetry()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDuplicatesHandler = _ => Task.FromResult(
+            ModDuplicateCheckResult.Failure("检查 Modrinth 重复 mod 失败（HTTP 500）。请稍后重试。", 2, 0));
+
+        await context.ViewModel.CheckModrinthDuplicatesCommand.ExecuteAsync(null);
+
+        Assert.Empty(context.ViewModel.ModrinthDuplicates);
+        Assert.False(context.ViewModel.HasModrinthDuplicates);
+        Assert.True(context.ViewModel.HasModrinthDuplicateMessage);
+        Assert.True(context.ViewModel.ModrinthDuplicateMessageIsError);
+        Assert.Contains("HTTP 500", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains(context.ViewModel.Logs, line => line.IsError && line.Message.Contains("检查 Modrinth 重复 mod 失败", StringComparison.Ordinal));
+        Assert.False(context.ViewModel.IsCheckingModrinthDuplicates);
+        Assert.True(context.ViewModel.CheckModrinthDuplicatesCommand.CanExecute(null));
+
+        context.ModCatalog.CheckDuplicatesHandler = _ => Task.FromResult(
+            ModDuplicateCheckResult.Success(2, 2, [DupGroup()]));
+        await context.ViewModel.CheckModrinthDuplicatesCommand.ExecuteAsync(null);
+
+        Assert.Equal(2, context.ModCatalog.CheckDuplicatesCount);
+        Assert.Single(context.ViewModel.ModrinthDuplicates);
+        Assert.True(context.ViewModel.HasModrinthDuplicates);
+        Assert.False(context.ViewModel.ModrinthDuplicateMessageIsError);
+        Assert.Contains("发现 1 组重复 mod", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesCommand_WhenServiceThrows_ShowsError()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDuplicatesHandler = _ =>
+            throw new InvalidOperationException("检查 Modrinth 重复 mod 超时，请检查网络后重试。");
+
+        await context.ViewModel.CheckModrinthDuplicatesCommand.ExecuteAsync(null);
+
+        Assert.True(context.ViewModel.HasModrinthDuplicateMessage);
+        Assert.True(context.ViewModel.ModrinthDuplicateMessageIsError);
+        Assert.Contains("检查 Modrinth 重复 mod 超时", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.False(context.ViewModel.IsCheckingModrinthDuplicates);
+        Assert.True(context.ViewModel.CheckModrinthDuplicatesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesCommand_RequiresOpenPanelAndSupportedLoader()
+    {
+        using (var closed = new HomeContext())
+        {
+            closed.Launcher.Versions =
+            [
+                TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+            ];
+            closed.Java.Runtimes.Add(TestData.Java(21));
+            await closed.ViewModel.OnNavigatedToAsync();
+
+            Assert.False(closed.ViewModel.IsModsPanelOpen);
+            Assert.False(closed.ViewModel.CheckModrinthDuplicatesCommand.CanExecute(null));
+        }
+
+        using var vanilla = new HomeContext();
+        vanilla.Launcher.Versions = [TestData.Version("1.20.1")];
+        vanilla.Java.Runtimes.Add(TestData.Java(17));
+        await vanilla.ViewModel.OnNavigatedToAsync();
+        await vanilla.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+
+        Assert.True(vanilla.ViewModel.IsModsPanelOpen);
+        Assert.False(vanilla.ViewModel.IsModrinthSupported);
+        Assert.False(vanilla.ViewModel.CheckModrinthDuplicatesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesCommand_WhileChecking_DisablesSearchUpdateAndDuplicate()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        var gate = new TaskCompletionSource<ModDuplicateCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.ModCatalog.CheckDuplicatesHandler = _ => gate.Task;
+
+        var checkTask = context.ViewModel.CheckModrinthDuplicatesCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => context.ViewModel.IsCheckingModrinthDuplicates, "进入重复 mod 检测状态");
+
+        Assert.Equal("检测中…", context.ViewModel.ModrinthDuplicateButtonText);
+        Assert.False(context.ViewModel.CheckModrinthDuplicatesCommand.CanExecute(null));
+        Assert.False(context.ViewModel.SearchModrinthCommand.CanExecute(null));
+        Assert.False(context.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+
+        gate.SetResult(ModDuplicateCheckResult.Success(1, 0, []));
+        await checkTask;
+
+        Assert.False(context.ViewModel.IsCheckingModrinthDuplicates);
+        Assert.Equal("检测重复 mod", context.ViewModel.ModrinthDuplicateButtonText);
+        Assert.True(context.ViewModel.CheckModrinthDuplicatesCommand.CanExecute(null));
+        Assert.True(context.ViewModel.SearchModrinthCommand.CanExecute(null));
+        Assert.True(context.ViewModel.CheckModrinthUpdatesCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesCommand_WhenPanelClosedBeforeResult_IsDiscarded()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        var gate = new TaskCompletionSource<ModDuplicateCheckResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        context.ModCatalog.CheckDuplicatesHandler = _ => gate.Task;
+        var checkTask = context.ViewModel.CheckModrinthDuplicatesCommand.ExecuteAsync(null);
+        await AsyncTest.WaitUntilAsync(() => context.ViewModel.IsCheckingModrinthDuplicates, "进入重复 mod 检测状态");
+
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+
+        Assert.False(context.ViewModel.IsModsPanelOpen);
+        Assert.False(context.ViewModel.IsCheckingModrinthDuplicates);
+        gate.SetResult(ModDuplicateCheckResult.Success(2, 2, [DupGroup()]));
+        await checkTask;
+
+        Assert.Empty(context.ViewModel.ModrinthDuplicates);
+        Assert.False(context.ViewModel.HasModrinthDuplicates);
+        Assert.False(context.ViewModel.HasModrinthDuplicateMessage);
+    }
+
+    [Fact]
+    public async Task DeleteDuplicateModFile_ConfirmsThenRemovesFileGroupAndStaleUpdate()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions =
+        [
+            TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+        ];
+        context.Java.Runtimes.Add(TestData.Java(21));
+        context.InstanceService.Mods =
+        [
+            new ModFileInfo { FileName = "sodium-fabric-0.7.3+mc1.21.8.jar", DisplayName = "sodium-fabric-0.7.3+mc1.21.8", IsEnabled = true, SizeBytes = 1621285 },
+            new ModFileInfo { FileName = "sodium-fabric-0.7.2+mc1.21.8.jar", DisplayName = "sodium-fabric-0.7.2+mc1.21.8", IsEnabled = true, SizeBytes = 1620053 }
+        ];
+        context.InstanceService.ModCount = 2;
+        context.InstanceService.DeleteModHandler = (_, _, fileName) =>
+        {
+            context.InstanceService.Mods = context.InstanceService.Mods.Where(mod => mod.FileName != fileName).ToList();
+            context.InstanceService.ModCount = context.InstanceService.Mods.Count;
+            return ModFileOperationResult.Success(fileName);
+        };
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+        context.ModCatalog.CheckDuplicatesHandler = _ => Task.FromResult(
+            ModDuplicateCheckResult.Success(2, 2, [DupGroup()]));
+        await context.ViewModel.CheckModrinthDuplicatesCommand.ExecuteAsync(null);
+        context.ModCatalog.CheckUpdatesHandler = _ => Task.FromResult(
+            ModUpdateCheckResult.Success(2, 2, [ModUpdate()]));
+        await context.ViewModel.CheckModrinthUpdatesCommand.ExecuteAsync(null);
+        Assert.Single(context.ViewModel.ModrinthUpdates);
+        var group = Assert.Single(context.ViewModel.ModrinthDuplicates);
+        var older = group.Files[1];
+        Assert.Equal("sodium-fabric-0.7.2+mc1.21.8.jar", older.FileName);
+
+        await older.RequestDeleteCommand.ExecuteAsync(null);
+        Assert.True(older.IsConfirmingDelete);
+        Assert.False(group.Files[0].IsConfirmingDelete);
+        Assert.Empty(context.InstanceService.DeleteModRequests);
+        older.CancelDeleteCommand.Execute(null);
+        Assert.False(older.IsConfirmingDelete);
+
+        await older.RequestDeleteCommand.ExecuteAsync(null);
+        await older.ConfirmDeleteCommand.ExecuteAsync(null);
+
+        Assert.Equal(
+            [(context.Settings.Settings.GameDirectory, "1.21.8-fabric-0.20.1", "sodium-fabric-0.7.2+mc1.21.8.jar")],
+            context.InstanceService.DeleteModRequests);
+        Assert.Empty(context.ViewModel.ModrinthDuplicates);
+        Assert.False(context.ViewModel.HasModrinthDuplicates);
+        Assert.True(context.ViewModel.HasModrinthDuplicateMessage);
+        Assert.False(context.ViewModel.ModrinthDuplicateMessageIsError);
+        Assert.Contains("已删除重复 mod 文件 sodium-fabric-0.7.2+mc1.21.8.jar", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+        Assert.Contains("Sodium 仅保留 sodium-fabric-0.7.3+mc1.21.8.jar", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+        Assert.Empty(context.ViewModel.ModrinthUpdates);
+        Assert.False(context.ViewModel.HasModrinthUpdates);
+        Assert.False(context.ViewModel.HasModrinthUpdateMessage);
+        var remainingMod = Assert.Single(context.ViewModel.Mods);
+        Assert.Equal("sodium-fabric-0.7.3+mc1.21.8", remainingMod.DisplayName);
+        Assert.Equal("mods：1 个", context.ViewModel.SelectedVersionModsLabel);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.Equal("已删除重复 mod 文件 sodium-fabric-0.7.2+mc1.21.8.jar。", context.ViewModel.StatusMessage);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已删除重复 mod 文件：sodium-fabric-0.7.2+mc1.21.8.jar", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DeleteDuplicateModFile_WithThreeVersions_KeepsGroupAndUpdatesSummary()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        var files = new List<ModDuplicateFile>
+        {
+            DupFile("sodium-fabric-0.7.3+mc1.21.8.jar", "mc1.21.8-0.7.3-fabric", "release", "7pwil2dy", new DateTimeOffset(2025, 11, 10, 18, 49, 39, TimeSpan.Zero)),
+            DupFile("sodium-fabric-0.7.2+mc1.21.8.jar", "mc1.21.8-0.7.2-fabric", "release", "pJRT8Zxt", new DateTimeOffset(2025, 10, 9, 20, 37, 15, TimeSpan.Zero)),
+            DupFile("sodium-fabric-0.7.0+mc1.21.8.jar", "mc1.21.8-0.7.0-fabric", "release", "24jH02Sf", new DateTimeOffset(2025, 9, 30, 15, 7, 1, TimeSpan.Zero))
+        };
+        context.ModCatalog.CheckDuplicatesHandler = _ => Task.FromResult(
+            ModDuplicateCheckResult.Success(3, 3, [DupGroup(files: files)]));
+        await context.ViewModel.CheckModrinthDuplicatesCommand.ExecuteAsync(null);
+        var group = Assert.Single(context.ViewModel.ModrinthDuplicates);
+        Assert.Equal("同时启用 3 个版本", group.SummaryLabel);
+
+        var middle = group.Files[1];
+        await middle.RequestDeleteCommand.ExecuteAsync(null);
+        await middle.ConfirmDeleteCommand.ExecuteAsync(null);
+
+        Assert.Equal(
+            [(context.Settings.Settings.GameDirectory, "1.21.8-fabric-0.20.1", "sodium-fabric-0.7.2+mc1.21.8.jar")],
+            context.InstanceService.DeleteModRequests);
+        var remainingGroup = Assert.Single(context.ViewModel.ModrinthDuplicates);
+        Assert.Equal(2, remainingGroup.Files.Count);
+        Assert.Equal("同时启用 2 个版本", remainingGroup.SummaryLabel);
+        Assert.True(context.ViewModel.HasModrinthDuplicates);
+        Assert.Contains("Sodium 仍有 2 个版本", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+    }
+
+    [Fact]
+    public async Task DeleteDuplicateModFile_WhenDeleteFails_ShowsErrorAndKeepsFile()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDuplicatesHandler = _ => Task.FromResult(
+            ModDuplicateCheckResult.Success(2, 2, [DupGroup()]));
+        await context.ViewModel.CheckModrinthDuplicatesCommand.ExecuteAsync(null);
+        var group = Assert.Single(context.ViewModel.ModrinthDuplicates);
+        var older = group.Files[1];
+        context.InstanceService.DeleteModHandler = (_, _, _) =>
+            ModFileOperationResult.Failure("无法删除该 mod 文件：测试。");
+
+        await older.RequestDeleteCommand.ExecuteAsync(null);
+        await older.ConfirmDeleteCommand.ExecuteAsync(null);
+
+        Assert.Single(context.InstanceService.DeleteModRequests);
+        Assert.Same(group, Assert.Single(context.ViewModel.ModrinthDuplicates));
+        Assert.Equal(2, group.Files.Count);
+        Assert.False(older.IsConfirmingDelete);
+        Assert.True(context.ViewModel.HasModrinthDuplicates);
+        Assert.True(context.ViewModel.HasModrinthDuplicateMessage);
+        Assert.True(context.ViewModel.ModrinthDuplicateMessageIsError);
+        Assert.Contains("删除重复 mod 文件 sodium-fabric-0.7.2+mc1.21.8.jar 失败", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+        Assert.Contains("测试", context.ViewModel.ModrinthDuplicateMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.Contains(context.ViewModel.Logs, line => line.IsError && line.Message.Contains("删除重复 mod 文件失败", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task DeleteDuplicateModFile_WhenGameRunning_IsRefused()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.CheckDuplicatesHandler = _ => Task.FromResult(
+            ModDuplicateCheckResult.Success(2, 2, [DupGroup()]));
+        await context.ViewModel.CheckModrinthDuplicatesCommand.ExecuteAsync(null);
+        var group = Assert.Single(context.ViewModel.ModrinthDuplicates);
+        var older = group.Files[1];
+        context.ViewModel.IsGameRunning = true;
+
+        await older.RequestDeleteCommand.ExecuteAsync(null);
+        await older.ConfirmDeleteCommand.ExecuteAsync(null);
+
+        Assert.Empty(context.InstanceService.DeleteModRequests);
+        Assert.Same(group, Assert.Single(context.ViewModel.ModrinthDuplicates));
+        Assert.Equal(2, group.Files.Count);
+        Assert.False(older.IsConfirmingDelete);
+        Assert.True(context.ViewModel.StatusIsWarning);
+        Assert.Contains("暂不能删除 mod", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task ToggleMod_AfterDuplicateCheck_ClearsStaleDuplicateEntries()
+    {
+        using var context = new HomeContext();
+        context.Launcher.Versions =
+        [
+            TestData.Version("1.21.8-fabric-0.20.1", minecraftVersion: "1.21.8", loader: GameLoaderKind.Fabric, requiredJavaMajor: 21)
+        ];
+        context.Java.Runtimes.Add(TestData.Java(21));
+        context.InstanceService.Mods =
+        [
+            new ModFileInfo { FileName = "sodium-fabric-0.7.3+mc1.21.8.jar", DisplayName = "sodium-fabric-0.7.3+mc1.21.8", IsEnabled = true, SizeBytes = 1621285 },
+            new ModFileInfo { FileName = "sodium-fabric-0.7.2+mc1.21.8.jar", DisplayName = "sodium-fabric-0.7.2+mc1.21.8", IsEnabled = true, SizeBytes = 1620053 }
+        ];
+        context.InstanceService.ModCount = 2;
+        await context.ViewModel.OnNavigatedToAsync();
+        await context.ViewModel.ToggleModsPanelCommand.ExecuteAsync(null);
+        context.ModCatalog.CheckDuplicatesHandler = _ => Task.FromResult(
+            ModDuplicateCheckResult.Success(2, 2, [DupGroup()]));
+        await context.ViewModel.CheckModrinthDuplicatesCommand.ExecuteAsync(null);
+        Assert.Single(context.ViewModel.ModrinthDuplicates);
+        Assert.True(context.ViewModel.HasModrinthDuplicates);
+        Assert.True(context.ViewModel.HasModrinthDuplicateMessage);
+        context.InstanceService.SetModHandler = (_, _, fileName, enabled) =>
+        {
+            var newName = enabled ? fileName : fileName + ".disabled";
+            context.InstanceService.Mods =
+            [
+                new ModFileInfo { FileName = newName, DisplayName = "sodium", IsEnabled = enabled, SizeBytes = 1620053 }
+            ];
+            context.InstanceService.ModCount = enabled ? 1 : 0;
+            return ModFileOperationResult.Success(newName);
+        };
+
+        await context.ViewModel.Mods[0].ToggleCommand.ExecuteAsync(null);
+
+        Assert.Empty(context.ViewModel.ModrinthDuplicates);
+        Assert.False(context.ViewModel.HasModrinthDuplicates);
+        Assert.False(context.ViewModel.HasModrinthDuplicateMessage);
+        Assert.False(context.ViewModel.ModrinthDuplicateMessageIsError);
+    }
+
     private static ModProjectSummary ModrinthProject(
         string id = "AANobbMI",
         string title = "Sodium",

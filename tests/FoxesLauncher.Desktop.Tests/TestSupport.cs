@@ -216,6 +216,21 @@ internal sealed class FakeModCatalogService : IModCatalogService
             : CheckUpdatesHandler(request);
     }
 
+    public Func<ModDuplicateCheckRequest, Task<ModDuplicateCheckResult>>? CheckDuplicatesHandler { get; set; }
+
+    public int CheckDuplicatesCount { get; private set; }
+
+    public ModDuplicateCheckRequest? LastDuplicateCheckRequest { get; private set; }
+
+    public Task<ModDuplicateCheckResult> CheckDuplicatesAsync(ModDuplicateCheckRequest request, CancellationToken cancellationToken = default)
+    {
+        CheckDuplicatesCount++;
+        LastDuplicateCheckRequest = request;
+        return CheckDuplicatesHandler is null
+            ? Task.FromResult(ModDuplicateCheckResult.Failure("测试未配置 CheckDuplicatesHandler。"))
+            : CheckDuplicatesHandler(request);
+    }
+
     public Task<ModUpdateResult> UpdateInstalledAsync(ModUpdateRequest request, CancellationToken cancellationToken = default)
     {
         UpdateCount++;

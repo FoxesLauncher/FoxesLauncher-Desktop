@@ -138,6 +138,7 @@ public sealed class ModrinthServiceTests
     private static string ModsDirectory(string game) => Path.Combine(game, "versions", VersionId, "mods");
 
     private const string UpdateUrl = "https://api.modrinth.com/v2/version_files/update";
+    private const string DuplicateUrl = "https://api.modrinth.com/v2/version_files";
     private const string OldFileName = "sodium-fabric-0.7.2+mc1.21.8.jar";
 
     private static async Task<string> WriteModAsync(string game, string fileName, byte[] bytes)
@@ -155,6 +156,12 @@ public sealed class ModrinthServiceTests
         VersionId = VersionId,
         MinecraftVersion = McVersion,
         Loader = loader
+    };
+
+    private static ModDuplicateCheckRequest CreateDuplicateRequest(string game) => new()
+    {
+        GameDirectory = game,
+        VersionId = VersionId
     };
 
     private static ModUpdateRequest CreateUpdateRequest(
@@ -2138,6 +2145,354 @@ public sealed class ModrinthServiceTests
         Assert.False(File.Exists(Path.Combine(modsDirectory, OldFileName)));
         Assert.False(File.Exists(Path.Combine(modsDirectory, depFileName)));
         Assert.DoesNotContain(oldUrl, handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesAsync_GroupsSameProjectVersionsAndSortsNewestFirst()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("sodium-0.7.3");
+        var oldestBytes = Encoding.UTF8.GetBytes("sodium-0.7.0");
+        var lithiumBytes = Encoding.UTF8.GetBytes("lithium-0.6.13");
+        var unknownBytes = Encoding.UTF8.GetBytes("custom-mod");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var newSha = await WriteModAsync(game, FileName, newBytes);
+        var oldestSha = await WriteModAsync(game, "sodium-fabric-0.7.0+mc1.21.8.jar", oldestBytes);
+        var lithiumSha = await WriteModAsync(game, "lithium-fabric-0.6.13+mc1.21.8.jar", lithiumBytes);
+        await WriteModAsync(game, "custom-mod.jar", unknownBytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(DuplicateUrl),
+            UpdateMapJson(
+                (oldSha, Version(
+                    "mc1.21.8-0.7.2-fabric",
+                    "release",
+                    OldFileName,
+                    "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2+mc1.21.8.jar",
+                    oldBytes,
+                    versionId: "pJRT8Zxt",
+                    datePublished: "2025-10-09T20:37:15.691991Z")),
+                (newSha, Version(
+                    ReleaseVersionNumber,
+                    "release",
+                    FileName,
+                    FileUrl,
+                    newBytes,
+                    versionId: "7pwil2dy",
+                    datePublished: "2025-11-10T18:49:39.796580Z")),
+                (oldestSha, Version(
+                    "mc1.21.8-0.7.0-fabric",
+                    "release",
+                    "sodium-fabric-0.7.0+mc1.21.8.jar",
+                    "https://cdn.modrinth.com/data/AANobbMI/versions/24jH02Sf/sodium-fabric-0.7.0+mc1.21.8.jar",
+                    oldestBytes,
+                    versionId: "24jH02Sf")),
+                (lithiumSha, Version(
+                    "mc1.21.8-0.6.13-fabric",
+                    "release",
+                    "lithium-fabric-0.6.13+mc1.21.8.jar",
+                    "https://cdn.modrinth.com/data/gvQqBUqZ/versions/abc/lithium-fabric-0.6.13+mc1.21.8.jar",
+                    lithiumBytes,
+                    versionId: "abc",
+                    projectId: "gvQqBUqZ",
+                    datePublished: "2025-11-01T00:00:00Z"))));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+
+        var result = await service.CheckDuplicatesAsync(CreateDuplicateRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(5, result.ScannedCount);
+        Assert.Equal(4, result.IdentifiedCount);
+        var group = Assert.Single(result.Groups);
+        Assert.Equal(ProjectId, group.ProjectId);
+        Assert.Equal("Sodium", group.ProjectTitle);
+        Assert.Equal(3, group.Files.Count);
+        Assert.Equal(FileName, group.Files[0].FileName);
+        Assert.Equal(ReleaseVersionNumber, group.Files[0].VersionNumber);
+        Assert.Equal("release", group.Files[0].VersionType);
+        Assert.Equal("7pwil2dy", group.Files[0].VersionId);
+        var newestPublished = group.Files[0].PublishedAt;
+        Assert.NotNull(newestPublished);
+        Assert.Equal(new DateTimeOffset(2025, 11, 10, 18, 49, 39, TimeSpan.Zero).AddTicks(7_965_800), newestPublished.Value);
+        Assert.Equal(OldFileName, group.Files[1].FileName);
+        Assert.Equal("mc1.21.8-0.7.2-fabric", group.Files[1].VersionNumber);
+        Assert.Equal("pJRT8Zxt", group.Files[1].VersionId);
+        var olderPublished = group.Files[1].PublishedAt;
+        Assert.NotNull(olderPublished);
+        Assert.Equal(new DateTimeOffset(2025, 10, 9, 20, 37, 15, TimeSpan.Zero).AddTicks(6_919_910), olderPublished.Value);
+        // 缺少 date_published 的版本排在最后，但仍保留版本号与文件名。
+        Assert.Equal("sodium-fabric-0.7.0+mc1.21.8.jar", group.Files[2].FileName);
+        Assert.Equal("mc1.21.8-0.7.0-fabric", group.Files[2].VersionNumber);
+        Assert.Null(group.Files[2].PublishedAt);
+        Assert.Equal([Canon(DuplicateUrl), ProjectUrl(ProjectId)], handler.Requests);
+        var body = Assert.Single(handler.RequestBodies);
+        using var document = JsonDocument.Parse(body);
+        Assert.Equal("sha1", document.RootElement.GetProperty("algorithm").GetString());
+        var hashes = document.RootElement.GetProperty("hashes").EnumerateArray().Select(item => item.GetString()).ToList();
+        Assert.Equal(5, hashes.Count);
+        Assert.Contains(newSha, hashes);
+        Assert.Contains(oldSha, hashes);
+        Assert.Contains(oldestSha, hashes);
+        Assert.Contains(lithiumSha, hashes);
+        Assert.False(document.RootElement.TryGetProperty("loaders", out _));
+        Assert.False(document.RootElement.TryGetProperty("game_versions", out _));
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesAsync_WhenNoProjectHasMultipleFiles_ReturnsEmptyAndSkipsTitleLookup()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var sodiumBytes = Encoding.UTF8.GetBytes("sodium-0.7.3");
+        var lithiumBytes = Encoding.UTF8.GetBytes("lithium-0.6.13");
+        var sodiumSha = await WriteModAsync(game, FileName, sodiumBytes);
+        var lithiumSha = await WriteModAsync(game, "lithium-fabric-0.6.13+mc1.21.8.jar", lithiumBytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(DuplicateUrl),
+            UpdateMapJson(
+                (sodiumSha, Version(ReleaseVersionNumber, "release", FileName, FileUrl, sodiumBytes, versionId: "7pwil2dy", datePublished: "2025-11-10T18:49:39Z")),
+                (lithiumSha, Version(
+                    "mc1.21.8-0.6.13-fabric",
+                    "release",
+                    "lithium-fabric-0.6.13+mc1.21.8.jar",
+                    "https://cdn.modrinth.com/data/gvQqBUqZ/versions/abc/lithium.jar",
+                    lithiumBytes,
+                    versionId: "abc",
+                    projectId: "gvQqBUqZ"))));
+
+        var result = await service.CheckDuplicatesAsync(CreateDuplicateRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(2, result.ScannedCount);
+        Assert.Equal(2, result.IdentifiedCount);
+        Assert.Empty(result.Groups);
+        Assert.Equal([Canon(DuplicateUrl)], handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesAsync_IgnoresDisabledJarsUnknownHashesAndNonJars()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var newBytes = Encoding.UTF8.GetBytes("sodium-0.7.3");
+        var disabledBytes = Encoding.UTF8.GetBytes("sodium-0.7.2-disabled");
+        var unknownBytes = Encoding.UTF8.GetBytes("unknown-mod");
+        var newSha = await WriteModAsync(game, FileName, newBytes);
+        var unknownSha = await WriteModAsync(game, "custom-mod.jar", unknownBytes);
+        var modsDirectory = ModsDirectory(game);
+        var disabledSha = InstallFixture.Sha1(disabledBytes);
+        await File.WriteAllBytesAsync(Path.Combine(modsDirectory, OldFileName + ".disabled"), disabledBytes);
+        await File.WriteAllTextAsync(Path.Combine(modsDirectory, "readme.txt"), "not a mod");
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(DuplicateUrl),
+            UpdateMapJson(
+                (newSha, Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes, versionId: "7pwil2dy", datePublished: "2025-11-10T18:49:39Z")),
+                (disabledSha, Version("mc1.21.8-0.7.2-fabric", "release", OldFileName, "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2.jar", disabledBytes, versionId: "pJRT8Zxt"))));
+
+        var result = await service.CheckDuplicatesAsync(CreateDuplicateRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(2, result.ScannedCount);
+        Assert.Equal(1, result.IdentifiedCount);
+        Assert.Empty(result.Groups);
+        Assert.Equal([Canon(DuplicateUrl)], handler.Requests);
+        var body = Assert.Single(handler.RequestBodies);
+        Assert.Contains(newSha, body, StringComparison.Ordinal);
+        Assert.Contains(unknownSha, body, StringComparison.Ordinal);
+        Assert.DoesNotContain(disabledSha, body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesAsync_WhenModsDirectoryMissing_ReturnsEmptySuccessWithoutRequests()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+
+        var result = await service.CheckDuplicatesAsync(CreateDuplicateRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(0, result.ScannedCount);
+        Assert.Equal(0, result.IdentifiedCount);
+        Assert.Empty(result.Groups);
+        Assert.Empty(handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesAsync_WhenHttpFails_ReturnsFailureWithoutTitleLookup()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        await WriteModAsync(game, OldFileName, Encoding.UTF8.GetBytes("old-sodium-0.7.2"));
+        await WriteModAsync(game, FileName, Encoding.UTF8.GetBytes("new-sodium-0.7.3"));
+        var (service, handler) = CreateServices();
+        handler.AddText(Canon(DuplicateUrl), "server error", System.Net.HttpStatusCode.InternalServerError);
+
+        var result = await service.CheckDuplicatesAsync(CreateDuplicateRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("检查 Modrinth 重复 mod 失败（HTTP 500）。请稍后重试。", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(2, result.ScannedCount);
+        Assert.Equal(0, result.IdentifiedCount);
+        Assert.Empty(result.Groups);
+        Assert.Equal([Canon(DuplicateUrl)], handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("not-json")]
+    [InlineData("[]")]
+    public async Task CheckDuplicatesAsync_WhenMalformedJson_ReturnsFailure(string payload)
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        await WriteModAsync(game, FileName, Encoding.UTF8.GetBytes("sodium-0.7.3"));
+        var (service, handler) = CreateServices();
+        handler.AddText(Canon(DuplicateUrl), payload);
+
+        var result = await service.CheckDuplicatesAsync(CreateDuplicateRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Equal("Modrinth 返回了无法解析的重复 mod 数据。", result.ErrorMessage);
+        Assert.Equal(1, result.ScannedCount);
+        Assert.Equal(0, result.IdentifiedCount);
+        Assert.Empty(result.Groups);
+        Assert.Equal([Canon(DuplicateUrl)], handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesAsync_SplitsHashesIntoBatchesOf64AndMergesGroups()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var entries = new List<(string Hash, Dictionary<string, object?> Version)>();
+        for (var i = 0; i < 63; i++)
+        {
+            var bytes = Encoding.UTF8.GetBytes("custom-" + i);
+            var fileName = $"custom-mod-{i:D2}.jar";
+            var sha = await WriteModAsync(game, fileName, bytes);
+            entries.Add((sha, Version(
+                $"1.0.{i}",
+                "release",
+                fileName,
+                $"https://cdn.modrinth.com/data/P{i:D4}/versions/v{i}/custom.jar",
+                bytes,
+                versionId: $"v{i}",
+                projectId: $"P{i:D4}")));
+        }
+
+        var oldBytes = Encoding.UTF8.GetBytes("sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("sodium-0.7.3");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var newSha = await WriteModAsync(game, FileName, newBytes);
+        entries.Add((oldSha, Version(
+            "mc1.21.8-0.7.2-fabric",
+            "release",
+            OldFileName,
+            "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2.jar",
+            oldBytes,
+            versionId: "pJRT8Zxt",
+            datePublished: "2025-10-09T20:37:15Z")));
+        entries.Add((newSha, Version(
+            ReleaseVersionNumber,
+            "release",
+            FileName,
+            FileUrl,
+            newBytes,
+            versionId: "7pwil2dy",
+            datePublished: "2025-11-10T18:49:39Z")));
+        var (service, handler) = CreateServices();
+        handler.AddText(Canon(DuplicateUrl), UpdateMapJson(entries.ToArray()));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+
+        var result = await service.CheckDuplicatesAsync(CreateDuplicateRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(65, result.ScannedCount);
+        Assert.Equal(65, result.IdentifiedCount);
+        var group = Assert.Single(result.Groups);
+        Assert.Equal(ProjectId, group.ProjectId);
+        // 0.7.2 与 0.7.3 分属两批哈希，仍应合并为同一重复组并按发布时间从新到旧排序。
+        Assert.Equal([FileName, OldFileName], group.Files.Select(file => file.FileName).ToList());
+        Assert.Equal(3, handler.Requests.Count);
+        Assert.Equal(2, handler.RequestBodies.Count);
+        using var first = JsonDocument.Parse(handler.RequestBodies[0]);
+        using var second = JsonDocument.Parse(handler.RequestBodies[1]);
+        Assert.Equal(64, first.RootElement.GetProperty("hashes").GetArrayLength());
+        Assert.Equal(1, second.RootElement.GetProperty("hashes").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesAsync_WithIdenticalContentUnderDifferentNames_ListsAllFiles()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var bytes = Encoding.UTF8.GetBytes("same-sodium-content");
+        var sha = await WriteModAsync(game, "sodium-copy-a.jar", bytes);
+        await WriteModAsync(game, "sodium-copy-b.jar", bytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(DuplicateUrl),
+            UpdateMapJson((sha, Version(ReleaseVersionNumber, "release", "sodium-copy-a.jar", FileUrl, bytes, versionId: "7pwil2dy", datePublished: "2025-11-10T18:49:39Z"))));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+
+        var result = await service.CheckDuplicatesAsync(CreateDuplicateRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(2, result.ScannedCount);
+        Assert.Equal(1, result.IdentifiedCount);
+        var group = Assert.Single(result.Groups);
+        Assert.Equal(["sodium-copy-a.jar", "sodium-copy-b.jar"], group.Files.Select(file => file.FileName).ToList());
+        Assert.All(group.Files, file => Assert.Equal(ReleaseVersionNumber, file.VersionNumber));
+        var body = Assert.Single(handler.RequestBodies);
+        Assert.Contains(sha, body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesAsync_WhenTitleLookupFails_FallsBackToProjectId()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var oldBytes = Encoding.UTF8.GetBytes("sodium-0.7.2");
+        var newBytes = Encoding.UTF8.GetBytes("sodium-0.7.3");
+        var oldSha = await WriteModAsync(game, OldFileName, oldBytes);
+        var newSha = await WriteModAsync(game, FileName, newBytes);
+        var (service, handler) = CreateServices();
+        handler.AddText(
+            Canon(DuplicateUrl),
+            UpdateMapJson(
+                (oldSha, Version("mc1.21.8-0.7.2-fabric", "release", OldFileName, "https://cdn.modrinth.com/data/AANobbMI/versions/pJRT8Zxt/sodium-fabric-0.7.2.jar", oldBytes, versionId: "pJRT8Zxt", datePublished: "2025-10-09T20:37:15Z")),
+                (newSha, Version(ReleaseVersionNumber, "release", FileName, FileUrl, newBytes, versionId: "7pwil2dy", datePublished: "2025-11-10T18:49:39Z"))));
+        // 不注册项目标题地址：桩返回 404，标题回退为项目 ID。
+
+        var result = await service.CheckDuplicatesAsync(CreateDuplicateRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        var group = Assert.Single(result.Groups);
+        Assert.Equal(ProjectId, group.ProjectTitle);
+        Assert.Equal(2, group.Files.Count);
+        Assert.Equal([Canon(DuplicateUrl), ProjectUrl(ProjectId)], handler.Requests);
+    }
+
+    [Fact]
+    public async Task CheckDuplicatesAsync_WhenVersionDirectoryMissing_ReturnsFailureWithoutRequests()
+    {
+        using var temp = new TempDirectory();
+        var game = Path.Combine(temp.Path, ".minecraft");
+        Directory.CreateDirectory(Path.Combine(game, "versions"));
+        var (service, handler) = CreateServices();
+
+        var result = await service.CheckDuplicatesAsync(CreateDuplicateRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("未找到该版本的目录", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Equal(0, result.ScannedCount);
+        Assert.Equal(0, result.IdentifiedCount);
+        Assert.Empty(result.Groups);
+        Assert.Empty(handler.Requests);
     }
 
 }

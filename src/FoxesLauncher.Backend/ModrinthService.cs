@@ -567,6 +567,134 @@ public sealed class ModrinthService : IModCatalogService
         return ModUpdateCheckResult.Success(scannedCount, identifiedHashes.Count, updates);
     }
 
+    public async Task<ModDuplicateCheckResult> CheckDuplicatesAsync(
+        ModDuplicateCheckRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (!TryResolveInstance(request.GameDirectory, request.VersionId, out _, out var modsDirectory, out var pathError))
+            return ModDuplicateCheckResult.Failure(pathError);
+
+        List<string> jarFiles;
+        try
+        {
+            jarFiles = Directory.Exists(modsDirectory)
+                ? Directory.EnumerateFiles(modsDirectory, "*", SearchOption.TopDirectoryOnly)
+                    .Where(path => path.EndsWith(".jar", StringComparison.OrdinalIgnoreCase))
+                    .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+                    .ToList()
+                : [];
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return ModDuplicateCheckResult.Failure(
+                "扫描 mods 目录失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
+        }
+
+        var scannedCount = jarFiles.Count;
+        // 同一 SHA1 可能对应多个文件名（内容完全相同的 jar），按哈希收集全部文件名，避免漏掉重复。
+        var hashToFiles = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in jarFiles)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                var hash = await ComputeSha1Async(path, cancellationToken).ConfigureAwait(false);
+                if (!hashToFiles.TryGetValue(hash, out var fileNames))
+                {
+                    fileNames = [];
+                    hashToFiles[hash] = fileNames;
+                }
+
+                fileNames.Add(Path.GetFileName(path));
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(
+                    "计算已安装 mod 的 SHA1 失败：{FileName}：{ExceptionType}",
+                    Path.GetFileName(path),
+                    exception.GetType().Name);
+            }
+        }
+
+        if (hashToFiles.Count == 0)
+        {
+            _logger.LogInformation(
+                "Modrinth 重复 mod 检查完成：扫描 {Scanned} 个已启用 jar，识别 0 个 Modrinth mod，未发现重复",
+                scannedCount);
+            return ModDuplicateCheckResult.Success(scannedCount, 0, []);
+        }
+
+        var identifiedHashes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var entriesByProject = new Dictionary<string, List<DuplicateEntry>>(StringComparer.OrdinalIgnoreCase);
+        var hashes = hashToFiles.Keys.ToList();
+        for (var offset = 0; offset < hashes.Count; offset += MaxUpdateHashBatch)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var batch = hashes.Skip(offset).Take(MaxUpdateHashBatch).ToList();
+            var outcome = await QueryDuplicateVersionsAsync(batch, cancellationToken).ConfigureAwait(false);
+            if (outcome.ErrorMessage is not null)
+                return ModDuplicateCheckResult.Failure(outcome.ErrorMessage, scannedCount, identifiedHashes.Count);
+
+            foreach (var identified in outcome.IdentifiedHashes)
+                identifiedHashes.Add(identified);
+            foreach (var version in outcome.Versions)
+            {
+                if (!hashToFiles.TryGetValue(version.Hash, out var fileNames))
+                    continue;
+                if (!entriesByProject.TryGetValue(version.ProjectId, out var entries))
+                {
+                    entries = [];
+                    entriesByProject[version.ProjectId] = entries;
+                }
+
+                entries.Add(new DuplicateEntry(version, fileNames));
+            }
+        }
+
+        var groups = new List<ModDuplicateGroup>();
+        foreach (var (projectId, entries) in entriesByProject)
+        {
+            if (entries.Sum(entry => entry.FileNames.Count) < 2)
+                continue;
+            cancellationToken.ThrowIfCancellationRequested();
+            var title = await TryGetProjectTitleAsync(projectId, cancellationToken).ConfigureAwait(false) ?? projectId;
+            var files = entries
+                .OrderBy(entry => entry.Version.PublishedAt is null)
+                .ThenByDescending(entry => entry.Version.PublishedAt)
+                .ThenByDescending(entry => entry.Version.VersionNumber, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(entry => entry.FileNames[0], StringComparer.OrdinalIgnoreCase)
+                .SelectMany(entry => entry.FileNames
+                    .OrderBy(fileName => fileName, StringComparer.OrdinalIgnoreCase)
+                    .Select(fileName => new ModDuplicateFile
+                    {
+                        FileName = fileName,
+                        VersionNumber = entry.Version.VersionNumber,
+                        VersionId = entry.Version.VersionId,
+                        VersionType = entry.Version.VersionType,
+                        PublishedAt = entry.Version.PublishedAt
+                    }))
+                .ToList();
+            groups.Add(new ModDuplicateGroup
+            {
+                ProjectId = projectId,
+                ProjectTitle = title,
+                Files = files
+            });
+        }
+
+        var orderedGroups = groups
+            .OrderBy(group => group.ProjectTitle, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(group => group.ProjectId, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        _logger.LogInformation(
+            "Modrinth 重复 mod 检查完成：扫描 {Scanned} 个已启用 jar，识别 {Identified} 个 Modrinth mod，发现 {Groups} 组重复",
+            scannedCount,
+            identifiedHashes.Count,
+            orderedGroups.Count);
+        return ModDuplicateCheckResult.Success(scannedCount, identifiedHashes.Count, orderedGroups);
+    }
+
     public async Task<ModUpdateResult> UpdateInstalledAsync(
         ModUpdateRequest request,
         CancellationToken cancellationToken = default)
@@ -1624,6 +1752,109 @@ public sealed class ModrinthService : IModCatalogService
         public static DownloadOutcome Success(string tempPath) => new(tempPath, null);
 
         public static DownloadOutcome Failure(string errorMessage) => new(null, errorMessage);
+    }
+
+    private async Task<DuplicateQueryOutcome> QueryDuplicateVersionsAsync(
+        IReadOnlyList<string> hashes,
+        CancellationToken cancellationToken)
+    {
+        var body = JsonSerializer.Serialize(new Dictionary<string, object?>
+        {
+            ["hashes"] = hashes,
+            ["algorithm"] = "sha1"
+        });
+
+        var client = _httpClientFactory.CreateClient(GameInstallService.HttpClientName);
+        string json;
+        try
+        {
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(VersionsTimeoutSeconds));
+            using var httpRequest = new HttpRequestMessage(HttpMethod.Post, $"{ApiRoot}/version_files");
+            httpRequest.Headers.TryAddWithoutValidation("User-Agent", UserAgent);
+            httpRequest.Headers.TryAddWithoutValidation("Accept", "application/json");
+            httpRequest.Content = new StringContent(body, Encoding.UTF8, "application/json");
+            using var response = await client
+                .SendAsync(httpRequest, HttpCompletionOption.ResponseHeadersRead, timeoutCts.Token)
+                .ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                return DuplicateQueryOutcome.Failure(
+                    $"检查 Modrinth 重复 mod 失败（HTTP {(int)response.StatusCode}）。请稍后重试。");
+            }
+
+            json = await response.Content.ReadAsStringAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return DuplicateQueryOutcome.Failure("检查 Modrinth 重复 mod 超时，请检查网络后重试。");
+        }
+        catch (HttpRequestException exception)
+        {
+            return DuplicateQueryOutcome.Failure(
+                "检查 Modrinth 重复 mod 失败：" + SensitiveDataRedactor.RedactAndTruncate(exception.Message, 200));
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                return DuplicateQueryOutcome.Failure("Modrinth 返回了无法解析的重复 mod 数据。");
+
+            var requested = new HashSet<string>(hashes, StringComparer.OrdinalIgnoreCase);
+            var identified = new List<string>();
+            var versions = new List<DuplicateVersion>();
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (!requested.Contains(property.Name) || property.Value.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                identified.Add(property.Name);
+                var projectId = GetString(property.Value, "project_id");
+                if (string.IsNullOrWhiteSpace(projectId) || !ProjectIdRegex.IsMatch(projectId))
+                    continue;
+
+                DateTimeOffset? publishedAt = null;
+                var publishedRaw = GetString(property.Value, "date_published");
+                if (!string.IsNullOrWhiteSpace(publishedRaw) && DateTimeOffset.TryParse(publishedRaw, out var parsed))
+                    publishedAt = parsed;
+
+                versions.Add(new DuplicateVersion(
+                    property.Name.ToLowerInvariant(),
+                    projectId,
+                    GetString(property.Value, "id") ?? string.Empty,
+                    GetString(property.Value, "version_number") ?? string.Empty,
+                    GetString(property.Value, "version_type") ?? string.Empty,
+                    publishedAt));
+            }
+
+            return DuplicateQueryOutcome.Success(identified, versions);
+        }
+        catch (JsonException)
+        {
+            return DuplicateQueryOutcome.Failure("Modrinth 返回了无法解析的重复 mod 数据。");
+        }
+    }
+
+    private sealed record DuplicateVersion(
+        string Hash,
+        string ProjectId,
+        string VersionId,
+        string VersionNumber,
+        string VersionType,
+        DateTimeOffset? PublishedAt);
+
+    private sealed record DuplicateEntry(DuplicateVersion Version, IReadOnlyList<string> FileNames);
+
+    private sealed record DuplicateQueryOutcome(
+        IReadOnlyList<string> IdentifiedHashes,
+        IReadOnlyList<DuplicateVersion> Versions,
+        string? ErrorMessage)
+    {
+        public static DuplicateQueryOutcome Success(IReadOnlyList<string> identifiedHashes, IReadOnlyList<DuplicateVersion> versions) =>
+            new(identifiedHashes, versions, null);
+
+        public static DuplicateQueryOutcome Failure(string errorMessage) => new([], [], errorMessage);
     }
 
     private sealed record UpdateCandidate(string CurrentHash, ModVersionFile Latest);

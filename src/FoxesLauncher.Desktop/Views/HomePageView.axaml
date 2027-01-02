@@ -334,6 +334,78 @@
             </ItemsControl>
           </StackPanel>
 
+          <!-- 检测重复 mod（同一 mod 多版本） -->
+          <StackPanel Spacing="8" IsVisible="{Binding IsModrinthSupported}">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+              <StackPanel Spacing="2">
+                <TextBlock Classes="section-title" Text="检测重复 mod（同一 mod 多版本）" />
+                <TextBlock Classes="helper" TextWrapping="Wrap"
+                           Text="按已启用 jar 的 SHA1 在 Modrinth 识别所属项目；同一项目同时启用 2 个及以上文件时会列出（忽略 .jar.disabled 与未识别的 jar）。同一 mod 的多个版本可能让加载器报重复 mod 错误，建议每组只保留一个版本；删除前需确认，只删除所选文件。" />
+              </StackPanel>
+              <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
+                      Command="{Binding CheckModrinthDuplicatesCommand}" Padding="14,8" VerticalAlignment="Top"
+                      ToolTip.Tip="用 mods 目录中已启用 jar 的 SHA1 识别同一 mod 的多个版本（只读检查，不改动任何文件）">
+                <TextBlock Text="{Binding ModrinthDuplicateButtonText}" FontSize="12.5" FontWeight="SemiBold"
+                           Foreground="#FFFFFF" />
+              </Button>
+            </Grid>
+            <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding IsCheckingModrinthDuplicates}"
+                       Text="正在检测重复 mod…" />
+            <TextBlock Classes="status" Classes.error="{Binding ModrinthDuplicateMessageIsError}"
+                       Text="{Binding ModrinthDuplicateMessage}" IsVisible="{Binding HasModrinthDuplicateMessage}" />
+            <ItemsControl ItemsSource="{Binding ModrinthDuplicates}" IsVisible="{Binding HasModrinthDuplicates}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:ModDuplicateGroupViewModel">
+                  <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                          BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,6">
+                    <StackPanel Spacing="6">
+                      <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Text="{Binding Title}" FontSize="12.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Grid.Column="1" Text="{Binding SummaryLabel}" FontSize="10.5"
+                                   Foreground="{DynamicResource InkSecondaryBrush}" />
+                      </Grid>
+                      <ItemsControl ItemsSource="{Binding Files}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:ModDuplicateFileViewModel">
+                            <Border Background="{DynamicResource SurfaceStrongBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                                    BorderThickness="1" CornerRadius="8" Padding="8,6" Margin="0,0,0,4">
+                              <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <StackPanel Spacing="2" VerticalAlignment="Center">
+                                  <TextBlock Text="{Binding VersionNumber}" FontSize="11.5" FontWeight="SemiBold"
+                                             Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+                                  <TextBlock Text="{Binding DetailLabel}" FontSize="10.5"
+                                             Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                  <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding RequestDeleteCommand}" Padding="8,4"
+                                          IsVisible="{Binding !IsConfirmingDelete}">
+                                    <TextBlock Text="删除" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource DangerBrush}" />
+                                  </Button>
+                                  <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding ConfirmDeleteCommand}" Padding="8,4"
+                                          IsVisible="{Binding IsConfirmingDelete}">
+                                    <TextBlock Text="确认删除" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource DangerBrush}" />
+                                  </Button>
+                                  <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding CancelDeleteCommand}" Padding="8,4"
+                                          IsVisible="{Binding IsConfirmingDelete}">
+                                    <TextBlock Text="取消" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource InkSecondaryBrush}" />
+                                  </Button>
+                                </StackPanel>
+                              </Grid>
+                            </Border>
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </StackPanel>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+
           <Border Height="1" Background="{DynamicResource DividerBrush}" Margin="0,2,0,0" />
 
           <!-- Modrinth 搜索与安装 -->

@@ -51,6 +51,13 @@ public interface IModCatalogService
     Task<ModUpdateCheckResult> CheckUpdatesAsync(ModUpdateCheckRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// 扫描指定实例 mods 顶层的已启用 `.jar`，按 SHA1 通过 Modrinth 识别所属项目，找出同一项目对应 2 个及以上文件的
+    /// 重复组（同一 mod 的多版本冲突）。组内按发布时间从新到旧排序；只读，不删除任何文件；忽略 `.jar.disabled` 与
+    /// 未识别的 jar；不读取 jar 元数据，也不判断加载器/Minecraft 版本兼容性。
+    /// </summary>
+    Task<ModDuplicateCheckResult> CheckDuplicatesAsync(ModDuplicateCheckRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// 更新一个已安装的 mod：重新确认当前文件 SHA1 未变且最新版本仍为检查时看到的版本，
     /// 下载并校验新版本后替换同名文件或写入新文件名并移除旧文件；失败时尽量保持原文件不变。
     /// 不自动安装新版本新增的必需依赖。
