@@ -20,6 +20,7 @@ public sealed class JsonSettingsServiceTests
         Assert.Equal(LauncherRules.DefaultMinMemoryMb, settings.MinMemoryMb);
         Assert.Equal(LauncherRules.DefaultMaxMemoryMb, settings.MaxMemoryMb);
         Assert.Null(settings.JavaExecutablePath);
+        Assert.Equal(JavaDownloadSource.Mojang, settings.JavaDownloadSource);
         Assert.Equal(VersionIsolationMode.Auto, settings.VersionIsolationMode);
         Assert.Equal(GameGcMode.G1, settings.GcMode);
         Assert.Equal(0, settings.WindowWidth);
@@ -43,6 +44,7 @@ public sealed class JsonSettingsServiceTests
         {
             GameDirectory = Path.Combine(paths.Root, "custom-game"),
             JavaExecutablePath = javaFile,
+            JavaDownloadSource = JavaDownloadSource.Adoptium,
             PlayerName = "Alex_01",
             MinMemoryMb = 1024,
             MaxMemoryMb = 6144,
@@ -72,6 +74,7 @@ public sealed class JsonSettingsServiceTests
         Assert.Contains("\"additionalJvmArguments\": \"-Dfile.encoding=UTF-8 -Xss4M\"", json);
         Assert.Contains("\"launchFullscreen\": true", json);
         Assert.Contains("\"autoRepairBeforeLaunch\": true", json);
+        Assert.Contains("\"javaDownloadSource\": \"adoptium\"", json);
 
         using var reloadedService = CreateService(paths);
         var reloaded = await reloadedService.LoadAsync();

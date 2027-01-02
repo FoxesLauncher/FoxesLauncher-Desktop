@@ -1,6 +1,6 @@
 namespace FoxesLauncher.Core.Models;
 
-/// <summary>下载安装 Minecraft 官方 Java 运行时的结果。</summary>
+/// <summary>下载安装托管 Java 运行时（Mojang 官方清单或 Adoptium Temurin）的结果。</summary>
 public sealed record JavaInstallResult
 {
     public bool Succeeded { get; init; }

@@ -85,6 +85,9 @@ public static class LauncherSettingsValidator
                 errors.Add($"指定的 Java 可执行文件不存在：{normalized.JavaExecutablePath}");
         }
 
+        if (!Enum.IsDefined(normalized.JavaDownloadSource))
+            errors.Add("Java 下载来源无效。");
+
         var resolutionError = LauncherRules.ValidateResolution(normalized.WindowWidth, normalized.WindowHeight);
         if (resolutionError is not null)
             errors.Add(resolutionError);

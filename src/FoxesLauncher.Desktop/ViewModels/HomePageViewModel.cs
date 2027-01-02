@@ -285,9 +285,12 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
             var required = SelectedVersion is { IsBroken: false } version ? version.Version.RequiredJavaMajor : null;
             var target = JavaDownloadTargetMajor ?? 21;
+            var source = _settings.JavaDownloadSource;
+            var sourceLabel = JavaDownloadSourceLabel(source);
+            var sizeLabel = source == JavaDownloadSource.Adoptium ? "约 50 MB" : "约 100 MB";
             return required is > 0
-                ? $"所选版本需要 Java {required} 或更高版本，本机未找到合适的运行时。将下载 Minecraft 官方 Java {target} 运行时（约 100 MB，写入启动器数据目录，不改动系统 Java），完成后自动选用。"
-                : $"本机未检测到 Java 运行时。将下载 Minecraft 官方 Java {target} 运行时（约 100 MB，写入启动器数据目录，不改动系统 Java），完成后自动选用。";
+                ? $"所选版本需要 Java {required} 或更高版本，本机未找到合适的运行时。将下载 {sourceLabel} Java {target} 运行时（{sizeLabel}，写入启动器数据目录，不改动系统 Java），完成后自动选用。"
+                : $"本机未检测到 Java 运行时。将下载 {sourceLabel} Java {target} 运行时（{sizeLabel}，写入启动器数据目录，不改动系统 Java），完成后自动选用。";
         }
     }
 
@@ -2412,7 +2415,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
                 {
                     SetStatus(
                         NeedsJavaDownload
-                            ? $"未检测到 Java 运行时，可点击「下载 Java {JavaDownloadTargetMajor ?? 21}」安装官方运行时后再启动。"
+                            ? $"未检测到 Java 运行时，可点击「下载 Java {JavaDownloadTargetMajor ?? 21}」安装托管 Java 运行时后再启动。"
                             : "未检测到 Java 运行时，请在设置中指定 Java 路径后再启动。",
                         HomeStatusTone.Warning);
                 }
@@ -2420,7 +2423,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
                 {
                     SetStatus(
                         NeedsJavaDownload
-                            ? $"当前 Java 版本低于所选版本的要求，可点击「下载 Java {JavaDownloadTargetMajor ?? 21}」安装官方运行时，或在设置中指定合适的 Java。"
+                            ? $"当前 Java 版本低于所选版本的要求，可点击「下载 Java {JavaDownloadTargetMajor ?? 21}」安装托管 Java 运行时，或在设置中指定合适的 Java。"
                             : "当前 Java 版本低于所选版本的要求，请在设置中指定合适的 Java。",
                         HomeStatusTone.Warning);
                 }
@@ -2993,7 +2996,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         {
             JavaHeadline = "未检测到 Java";
             JavaDetail = JavaDownloadTargetMajor is not null
-                ? "未找到可用的 Java；可下载官方运行时或前往设置"
+                ? "未找到可用的 Java；可下载托管 Java 运行时或前往设置"
                 : "请在设置中填写 Java 路径";
         }
         else
@@ -3027,6 +3030,9 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         DownloadJavaCommand.NotifyCanExecuteChanged();
     }
 
+    private static string JavaDownloadSourceLabel(JavaDownloadSource source) =>
+        source == JavaDownloadSource.Adoptium ? "Adoptium Temurin" : "Minecraft 官方";
+
     private bool CanDownloadJavaRuntime() =>
         NeedsJavaDownload &&
         !IsDownloadingJava &&
@@ -3044,13 +3050,16 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         if (major is null)
             return;
 
+        var source = _settings.JavaDownloadSource;
+        var sourceLabel = JavaDownloadSourceLabel(source);
+
         IsDownloadingJava = true;
         ShowJavaDownloadProgress = true;
         JavaDownloadProgressPercent = 0;
         JavaDownloadMessageIsError = false;
         JavaDownloadMessageIsSuccess = false;
         HasJavaDownloadMessage = true;
-        JavaDownloadMessage = $"正在准备下载 Java {major} 官方运行时…";
+        JavaDownloadMessage = $"正在准备下载 Java {major}（{sourceLabel}）运行时…";
 
         int session;
         lock (_javaDownloadProgressGate)
@@ -3077,7 +3086,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
         try
         {
-            var result = await _javaInstallService.InstallAsync(major.Value, progress);
+            var result = await _javaInstallService.InstallAsync(major.Value, source, progress);
             EndJavaDownloadProgress(0);
             if (!result.Succeeded)
             {
@@ -3094,10 +3103,11 @@ public sealed partial class HomePageViewModel : PageViewModelBase
 
             EndJavaDownloadProgress(100);
             _logger.LogInformation(
-                "已下载 Minecraft 官方 Java {Major} 运行时：{Path}",
+                "已下载 {Source} Java {Major} 运行时：{Path}",
+                sourceLabel,
                 result.MajorVersion,
                 result.ExecutablePath);
-            AddLog($"已下载 Minecraft 官方 Java {result.MajorVersion} 运行时：{result.ExecutablePath}");
+            AddLog($"已下载 {sourceLabel} Java {result.MajorVersion} 运行时：{result.ExecutablePath}");
 
             // 重新探测（不写设置）：自动模式会按版本要求选择新下载的运行时，启动后端同样通过探测选择它。
             _javaRuntimes = await ProbeConfiguredJavaAsync(await _javaRuntimeProvider.DiscoverAsync());

@@ -80,6 +80,7 @@ public sealed class SettingsPageViewModelTests
         Assert.Equal(8192, context.Settings.LastSaved.MaxMemoryMb);
         Assert.Equal(VersionIsolationMode.Always, context.Settings.LastSaved.VersionIsolationMode);
         Assert.Equal(DownloadSource.Bmclapi, context.Settings.LastSaved.DownloadSource);
+        Assert.Equal(JavaDownloadSource.Mojang, context.Settings.LastSaved.JavaDownloadSource);
         Assert.Equal(960, context.Settings.LastSaved.WindowWidth);
         Assert.Equal(540, context.Settings.LastSaved.WindowHeight);
         Assert.Equal(GameGcMode.Zgc, context.Settings.LastSaved.GcMode);
@@ -224,7 +225,7 @@ public sealed class SettingsPageViewModelTests
             OperatingSystem.IsWindows() ? "java.exe" : "java");
         Directory.CreateDirectory(Path.GetDirectoryName(downloaded)!);
         await File.WriteAllTextAsync(downloaded, "stub");
-        context.JavaInstall.Handler = (major, progress) =>
+        context.JavaInstall.Handler = (major, source, progress) =>
         {
             progress?.Report(new JavaInstallProgress(0.4, "正在下载 Java 21 运行时…"));
             return Task.FromResult(JavaInstallResult.Success(downloaded, 21, "Eclipse Adoptium 21.0.13.1 (x64)", 1024, 3));
@@ -261,7 +262,7 @@ public sealed class SettingsPageViewModelTests
         await context.ViewModel.OnNavigatedToAsync();
         var originalPath = context.ViewModel.JavaExecutablePath;
         context.ViewModel.SelectedJavaDownloadOption = context.ViewModel.JavaDownloadOptions.Single(option => option.Major == 17);
-        context.JavaInstall.Handler = (major, progress) =>
+        context.JavaInstall.Handler = (major, source, progress) =>
         {
             progress?.Report(new JavaInstallProgress(0.2, "正在下载 Java 17 运行时…"));
             return Task.FromResult(JavaInstallResult.Failure("下载 Java 运行时失败：连接超时"));
@@ -292,7 +293,7 @@ public sealed class SettingsPageViewModelTests
         using var context = new SettingsContext();
         await context.ViewModel.OnNavigatedToAsync();
         IProgress<JavaInstallProgress>? captured = null;
-        context.JavaInstall.Handler = (_, progress) =>
+        context.JavaInstall.Handler = (_, _, progress) =>
         {
             captured = progress;
             progress?.Report(new JavaInstallProgress(0.2, "正在下载 Java 17 运行时…"));
@@ -624,6 +625,78 @@ public sealed class SettingsPageViewModelTests
         Assert.True(context.ViewModel.IsExternalLoggedIn);
         Assert.True(context.ViewModel.HasExternalAccountStatus);
         Assert.Contains("已登录：AuthProbe", context.ViewModel.ExternalAccountStatusMessage, StringComparison.Ordinal);
+    }
+
+
+    [Fact]
+    public async Task JavaDownloadSourceOptions_DefaultToMojangAndExposeDescriptions()
+    {
+        using var context = new SettingsContext();
+
+        Assert.Equal(2, context.ViewModel.JavaDownloadSourceOptions.Count);
+        Assert.Equal([JavaDownloadSource.Mojang, JavaDownloadSource.Adoptium], context.ViewModel.JavaDownloadSourceOptions.Select(option => option.Source));
+        Assert.Equal(JavaDownloadSource.Mojang, context.ViewModel.SelectedJavaDownloadSourceOption.Source);
+        Assert.All(context.ViewModel.JavaDownloadSourceOptions, option =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(option.Label));
+            Assert.False(string.IsNullOrWhiteSpace(option.Description));
+            Assert.Equal(option.Label, option.ToString());
+        });
+        Assert.Contains("launchermeta.mojang.com", context.ViewModel.JavaDownloadSourceHint, StringComparison.Ordinal);
+        await context.ViewModel.OnNavigatedToAsync();
+        Assert.Equal(JavaDownloadSource.Mojang, context.ViewModel.SelectedJavaDownloadSourceOption.Source);
+        Assert.Equal(0, context.Settings.SaveCount);
+    }
+
+    [Fact]
+    public async Task JavaDownloadSource_Adoptium_IsSelectedFromSettingsAndPersistedOnSave()
+    {
+        using var context = new SettingsContext();
+        context.Settings.Settings = context.DefaultSettings with { JavaDownloadSource = JavaDownloadSource.Adoptium };
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.Equal(JavaDownloadSource.Adoptium, context.ViewModel.SelectedJavaDownloadSourceOption.Source);
+        Assert.Contains("api.adoptium.net", context.ViewModel.JavaDownloadSourceHint, StringComparison.Ordinal);
+        Assert.Contains("github.com", context.ViewModel.JavaDownloadSourceHint, StringComparison.Ordinal);
+        Assert.Contains("SHA-256", context.ViewModel.SelectedJavaDownloadSourceOption.Description, StringComparison.Ordinal);
+
+        context.ViewModel.SelectedJavaDownloadSourceOption = context.ViewModel.JavaDownloadSourceOptions.Single(option => option.Source == JavaDownloadSource.Mojang);
+        await context.ViewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal(1, context.Settings.SaveCount);
+        Assert.Equal(JavaDownloadSource.Mojang, context.Settings.LastSaved!.JavaDownloadSource);
+        Assert.Contains("launchermeta.mojang.com", context.ViewModel.JavaDownloadSourceHint, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task DownloadJavaCommand_WithAdoptiumSource_PassesSourceAndShowsAdoptiumMessages()
+    {
+        using var context = new SettingsContext();
+        context.Settings.Settings = context.DefaultSettings with { JavaDownloadSource = JavaDownloadSource.Adoptium };
+        await context.ViewModel.OnNavigatedToAsync();
+        var downloaded = Path.Combine(context.Temp.Path, "data", "java", "adoptium-21", "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
+        Directory.CreateDirectory(Path.GetDirectoryName(downloaded)!);
+        await File.WriteAllTextAsync(downloaded, "stub");
+        string? initialMessage = null;
+        context.JavaInstall.Handler = (major, source, progress) =>
+        {
+            initialMessage = context.ViewModel.JavaDownloadStatusMessage;
+            progress?.Report(new JavaInstallProgress(0.5, "正在下载 Adoptium Temurin Java 21 运行时…"));
+            return Task.FromResult(JavaInstallResult.Success(downloaded, 21, "Eclipse Adoptium 21.0.13.1 (x64)", 1024, 3));
+        };
+        context.Java.Runtimes.Insert(0, TestData.Java(21));
+
+        await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+
+        Assert.Contains("正在准备下载 Java 21（Adoptium Temurin）运行时", initialMessage, StringComparison.Ordinal);
+        Assert.Equal([21], context.JavaInstall.RequestedMajors);
+        Assert.Equal([JavaDownloadSource.Adoptium], context.JavaInstall.RequestedSources);
+        Assert.Equal(downloaded, context.ViewModel.JavaExecutablePath);
+        Assert.True(context.ViewModel.JavaDownloadStatusIsSuccess);
+        Assert.Contains("已下载并安装 Java 21", context.ViewModel.JavaDownloadStatusMessage, StringComparison.Ordinal);
+        Assert.Contains("Eclipse Adoptium 21.0.13.1 (x64)", context.ViewModel.JavaDownloadStatusMessage, StringComparison.Ordinal);
+        Assert.Equal("下载并安装 Java", context.ViewModel.JavaDownloadButtonText);
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
     }
 
     private sealed class SettingsContext : IDisposable

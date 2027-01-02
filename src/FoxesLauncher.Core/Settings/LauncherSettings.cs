@@ -13,6 +13,9 @@ public sealed record LauncherSettings
     /// <summary>手动指定的 Java 可执行文件；为 <see langword="null"/> 时自动检测。</summary>
     public string? JavaExecutablePath { get; init; }
 
+    /// <summary>下载托管 Java 运行时使用的来源，默认 Mojang 官方运行时；Adoptium 使用 Eclipse Temurin。</summary>
+    public JavaDownloadSource JavaDownloadSource { get; init; } = JavaDownloadSource.Mojang;
+
     /// <summary>离线模式玩家名。</summary>
     public string PlayerName { get; init; } = LauncherRules.DefaultPlayerName;
 

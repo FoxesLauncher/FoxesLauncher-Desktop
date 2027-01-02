@@ -115,7 +115,7 @@ public sealed class HomePageViewModelTests
         await context.ViewModel.OnNavigatedToAsync();
 
         Assert.Equal("未检测到 Java", context.ViewModel.JavaHeadline);
-        Assert.Contains("可下载官方运行时", context.ViewModel.JavaDetail, StringComparison.Ordinal);
+        Assert.Contains("可下载托管 Java 运行时", context.ViewModel.JavaDetail, StringComparison.Ordinal);
         Assert.True(context.ViewModel.NeedsJavaDownload);
         Assert.True(context.ViewModel.ShowJavaDownloadPanel);
         Assert.Equal("缺少可用的 Java 运行时", context.ViewModel.JavaDownloadHeadline);
@@ -261,7 +261,7 @@ public sealed class HomePageViewModelTests
         var downloaded = Path.Combine(context.Temp.Path, "data", "java", "java-runtime-delta", "bin", "java.exe");
         Directory.CreateDirectory(Path.GetDirectoryName(downloaded)!);
         await File.WriteAllTextAsync(downloaded, "stub");
-        context.JavaInstall.Handler = (major, progress) =>
+        context.JavaInstall.Handler = (major, source, progress) =>
         {
             progress?.Report(new JavaInstallProgress(0.5, "正在下载 Java 21 运行时…"));
             context.Java.Runtimes.Add(TestData.Java(21, downloaded));
@@ -272,6 +272,7 @@ public sealed class HomePageViewModelTests
         await Task.Delay(100);
 
         Assert.Equal([21], context.JavaInstall.RequestedMajors);
+        Assert.Equal([JavaDownloadSource.Mojang], context.JavaInstall.RequestedSources);
         Assert.False(context.ViewModel.IsDownloadingJava);
         Assert.False(context.ViewModel.ShowJavaDownloadProgress);
         Assert.Equal(100, context.ViewModel.JavaDownloadProgressPercent);
@@ -299,7 +300,7 @@ public sealed class HomePageViewModelTests
         using var context = new HomeContext();
         context.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
         await context.ViewModel.OnNavigatedToAsync();
-        context.JavaInstall.Handler = (_, progress) =>
+        context.JavaInstall.Handler = (_, _, progress) =>
         {
             progress?.Report(new JavaInstallProgress(0.2, "正在下载 Java 21 运行时…"));
             return Task.FromResult(JavaInstallResult.Failure("下载 Java 运行时失败：连接超时"));
@@ -326,7 +327,7 @@ public sealed class HomePageViewModelTests
         Assert.Equal("未检测到 Java", context.ViewModel.JavaHeadline);
 
         var downloaded = Path.Combine(context.Temp.Path, "data", "java", "java-runtime-delta", "bin", "java.exe");
-        context.JavaInstall.Handler = (_, _) =>
+        context.JavaInstall.Handler = (_, _, _) =>
         {
             context.Java.Runtimes.Add(TestData.Java(21, downloaded));
             return Task.FromResult(JavaInstallResult.Success(downloaded, 21, "Eclipse Adoptium 21.0.13.1 (x64)", 1048576, 10));
@@ -349,7 +350,7 @@ public sealed class HomePageViewModelTests
         context.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
         await context.ViewModel.OnNavigatedToAsync();
         IProgress<JavaInstallProgress>? captured = null;
-        context.JavaInstall.Handler = (_, progress) =>
+        context.JavaInstall.Handler = (_, _, progress) =>
         {
             captured = progress;
             progress?.Report(new JavaInstallProgress(0.2, "正在下载 Java 21 运行时…"));
@@ -379,7 +380,7 @@ public sealed class HomePageViewModelTests
         await context.ViewModel.OnNavigatedToAsync();
         var gate = new TaskCompletionSource<JavaInstallResult>(TaskCreationOptions.RunContinuationsAsynchronously);
         IProgress<JavaInstallProgress>? captured = null;
-        context.JavaInstall.Handler = (_, progress) =>
+        context.JavaInstall.Handler = (_, _, progress) =>
         {
             captured = progress;
             return gate.Task;
@@ -433,7 +434,7 @@ public sealed class HomePageViewModelTests
         context.Launcher.Versions = [TestData.Version("future", requiredJavaMajor: 25)];
         await context.ViewModel.OnNavigatedToAsync();
         Assert.Equal("下载 Java 25", context.ViewModel.JavaDownloadButtonText);
-        context.JavaInstall.Handler = (_, _) =>
+        context.JavaInstall.Handler = (_, _, _) =>
         {
             context.Java.Runtimes.Add(TestData.Java(21));
             return Task.FromResult(JavaInstallResult.Success("/tmp/java21/bin/java", 21, "Test Runtime 21", 1024, 3));
@@ -464,7 +465,7 @@ public sealed class HomePageViewModelTests
         await context.ViewModel.OnNavigatedToAsync();
         Assert.Equal("1.21.8", context.ViewModel.SelectedVersion?.Id);
         Assert.Equal("下载 Java 21", context.ViewModel.JavaDownloadButtonText);
-        context.JavaInstall.Handler = (_, _) => Task.FromResult(JavaInstallResult.Failure("网络错误"));
+        context.JavaInstall.Handler = (_, _, _) => Task.FromResult(JavaInstallResult.Failure("网络错误"));
         await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
         Assert.True(context.ViewModel.HasJavaDownloadMessage);
         Assert.True(context.ViewModel.JavaDownloadMessageIsError);
@@ -4099,6 +4100,58 @@ public sealed class HomePageViewModelTests
         Assert.Equal(0, context.Launcher.LaunchCount);
         Assert.True(context.ViewModel.StatusIsError);
         Assert.Contains("外置账号尚未登录", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task OnNavigatedToAsync_WithAdoptiumSource_ShowsAdoptiumDownloadDetail()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with { JavaDownloadSource = JavaDownloadSource.Adoptium };
+        context.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
+
+        await context.ViewModel.OnNavigatedToAsync();
+
+        Assert.True(context.ViewModel.NeedsJavaDownload);
+        Assert.Contains("Adoptium Temurin Java 21", context.ViewModel.JavaDownloadDetail, StringComparison.Ordinal);
+        Assert.Contains("约 50 MB", context.ViewModel.JavaDownloadDetail, StringComparison.Ordinal);
+        Assert.DoesNotContain("Minecraft 官方 Java 21", context.ViewModel.JavaDownloadDetail, StringComparison.Ordinal);
+        Assert.Equal("下载 Java 21", context.ViewModel.JavaDownloadButtonText);
+        Assert.True(context.ViewModel.DownloadJavaCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task DownloadJavaCommand_WithAdoptiumSource_PassesSourceAndLogsAdoptium()
+    {
+        using var context = new HomeContext();
+        context.Settings.Settings = context.Settings.Settings with { JavaDownloadSource = JavaDownloadSource.Adoptium };
+        context.Launcher.Versions = [TestData.Version("1.21.8", minecraftVersion: "1.21.8", requiredJavaMajor: 21)];
+        await context.ViewModel.OnNavigatedToAsync();
+        var downloaded = Path.Combine(context.Temp.Path, "data", "java", "adoptium-21", "bin", OperatingSystem.IsWindows() ? "java.exe" : "java");
+        Directory.CreateDirectory(Path.GetDirectoryName(downloaded)!);
+        await File.WriteAllTextAsync(downloaded, "stub");
+        string? initialMessage = null;
+        context.JavaInstall.Handler = (major, source, progress) =>
+        {
+            initialMessage = context.ViewModel.JavaDownloadMessage;
+            progress?.Report(new JavaInstallProgress(0.5, "正在下载 Adoptium Temurin Java 21 运行时…"));
+            context.Java.Runtimes.Add(TestData.Java(21, downloaded));
+            return Task.FromResult(JavaInstallResult.Success(downloaded, 21, "Eclipse Adoptium 21.0.13.1 (x64)", 1048576, 10));
+        };
+
+        await context.ViewModel.DownloadJavaCommand.ExecuteAsync(null);
+        await Task.Delay(100);
+
+        Assert.Contains("正在准备下载 Java 21（Adoptium Temurin）运行时", initialMessage, StringComparison.Ordinal);
+        Assert.Equal([21], context.JavaInstall.RequestedMajors);
+        Assert.Equal([JavaDownloadSource.Adoptium], context.JavaInstall.RequestedSources);
+        Assert.False(context.ViewModel.IsDownloadingJava);
+        Assert.False(context.ViewModel.NeedsJavaDownload);
+        Assert.True(context.ViewModel.JavaDownloadMessageIsSuccess);
+        Assert.Contains("已下载并安装 Java 21", context.ViewModel.JavaDownloadMessage, StringComparison.Ordinal);
+        Assert.Contains("已自动选用", context.ViewModel.JavaDownloadMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已下载 Adoptium Temurin Java 21 运行时", StringComparison.Ordinal));
+        Assert.Equal("Java 21", context.ViewModel.JavaHeadline);
+        Assert.Equal(0, context.Settings.SaveCount);
     }
 
     private sealed class HomeContext : IDisposable

@@ -757,7 +757,7 @@
           <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
                   Command="{Binding DownloadJavaCommand}" Padding="14,8" VerticalAlignment="Center"
                   IsVisible="{Binding NeedsJavaDownload}"
-                  ToolTip.Tip="下载 Minecraft 官方 Java 运行时到启动器数据目录并自动选用（不改动系统 Java）">
+                  ToolTip.Tip="按设置中已保存的来源下载托管 Java 运行时（Mojang 官方或 Adoptium Temurin）到启动器数据目录并自动选用（不改动系统 Java）">
             <TextBlock Text="{Binding JavaDownloadButtonText}" FontSize="12.5" FontWeight="SemiBold"
                        Foreground="#FFFFFF" />
           </Button>

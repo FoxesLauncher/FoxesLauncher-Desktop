@@ -227,6 +227,20 @@ public sealed class LauncherSettingsValidatorTests : IDisposable
         Assert.Contains(longInputErrors, error => error.Contains("过长", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void Validate_JavaDownloadSource_AllowsKnownSourcesAndRejectsUnknownValue()
+    {
+        var settings = LauncherSettings.CreateDefault(Path.Combine(_root, "game"));
+
+        Assert.Empty(LauncherSettingsValidator.Validate(settings));
+        Assert.Empty(LauncherSettingsValidator.Validate(settings with { JavaDownloadSource = JavaDownloadSource.Mojang }));
+        Assert.Empty(LauncherSettingsValidator.Validate(settings with { JavaDownloadSource = JavaDownloadSource.Adoptium }));
+
+        var errors = LauncherSettingsValidator.Validate(settings with { JavaDownloadSource = (JavaDownloadSource)99 });
+
+        Assert.Contains(errors, error => error.Contains("Java 下载来源无效", StringComparison.Ordinal));
+    }
+
     public void Dispose()
     {
         try

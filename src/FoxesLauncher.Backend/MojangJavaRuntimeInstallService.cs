@@ -14,7 +14,7 @@ namespace FoxesLauncher.Backend;
 /// 主版本映射到官方组件：8→jre-legacy、17→java-runtime-gamma、21→java-runtime-delta、25→java-runtime-epsilon。
 /// 逐文件下载并校验 SHA1；只写入 data/java/&lt;component&gt;，不改动系统 Java；最后用本机探测验证安装结果。
 /// </summary>
-public sealed class MojangJavaRuntimeInstallService : IJavaInstallService
+public sealed class MojangJavaRuntimeInstallService
 {
     public const string RuntimeIndexUrl = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
 

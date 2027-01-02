@@ -10,7 +10,7 @@ using Microsoft.Extensions.Logging;
 namespace FoxesLauncher.Desktop.ViewModels;
 
 /// <summary>
-/// “设置”页：管理账号（离线 / 外置 Yggdrasil 登录）、游戏目录、Java、离线玩家名、内存、版本隔离、下载源与启动选项（窗口分辨率、GC、额外 JVM 参数）；可下载 Minecraft 官方 Java 运行时。
+/// “设置”页：管理账号（离线 / 外置 Yggdrasil 登录）、游戏目录、Java、离线玩家名、内存、版本隔离、下载源与启动选项（窗口分辨率、GC、额外 JVM 参数）；可下载托管 Java 运行时（Mojang 官方或 Adoptium Temurin）。
 /// 只有点击“保存设置”才会持久化；切换页面会丢弃未保存的修改。
 /// </summary>
 public sealed partial class SettingsPageViewModel : PageViewModelBase
@@ -94,21 +94,34 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
             new(
                 21,
                 "Java 21（推荐）",
-                "Minecraft 1.21.x 等现代版本需要；使用 Minecraft 官方运行时 java-runtime-delta。"),
+                "Minecraft 1.21.x 等现代版本需要；推荐 Java 21 LTS。"),
             new(
                 17,
                 "Java 17",
-                "适用于 Minecraft 1.18–1.20.x 等版本；使用 Minecraft 官方运行时 java-runtime-gamma。"),
+                "适用于 Minecraft 1.18–1.20.x 等版本；Java 17 LTS。"),
             new(
                 8,
                 "Java 8",
-                "适用于旧版 Minecraft；使用 Minecraft 官方运行时 jre-legacy。"),
+                "适用于旧版 Minecraft；Java 8。"),
             new(
                 25,
                 "Java 25",
-                "适用于要求 Java 25 的更新版本（java-runtime-epsilon）；较旧系统可能无法运行。")
+                "适用于要求 Java 25 的更新版本；较旧系统可能无法运行。")
         ];
         SelectedJavaDownloadOption = JavaDownloadOptions[0];
+
+        JavaDownloadSourceOptions =
+        [
+            new(
+                JavaDownloadSource.Mojang,
+                "Mojang 官方运行时（默认）",
+                "从 Mojang 运行时清单逐文件下载并校验 SHA1（约 100 MB）；需要能访问 launchermeta.mojang.com 与 piston-data.mojang.com。"),
+            new(
+                JavaDownloadSource.Adoptium,
+                "Adoptium Temurin（Eclipse 开源 JRE）",
+                "从 Adoptium API 获取 Temurin JRE 归档并校验 SHA-256（约 40–60 MB）；需要能访问 api.adoptium.net 与 github.com（GitHub Releases）。")
+        ];
+        SelectedJavaDownloadSourceOption = JavaDownloadSourceOptions[0];
     }
 
     [ObservableProperty]
@@ -204,8 +217,14 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
 
     public IReadOnlyList<JavaDownloadOption> JavaDownloadOptions { get; }
 
+    public IReadOnlyList<JavaDownloadSourceOption> JavaDownloadSourceOptions { get; }
+
     [ObservableProperty]
     public partial JavaDownloadOption SelectedJavaDownloadOption { get; set; } = null!;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(JavaDownloadSourceHint))]
+    public partial JavaDownloadSourceOption SelectedJavaDownloadSourceOption { get; set; } = null!;
 
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(DownloadJavaCommand))]
@@ -231,6 +250,10 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
     public partial bool JavaDownloadStatusIsSuccess { get; set; }
 
     public string JavaDownloadButtonText => IsDownloadingJava ? "正在下载…" : "下载并安装 Java";
+
+    public string JavaDownloadSourceHint => SelectedJavaDownloadSourceOption?.Source == JavaDownloadSource.Adoptium
+        ? "下载约 40–60 MB（因平台与版本而异），需要访问 api.adoptium.net 与 github.com（GitHub Releases）；归档写入启动器数据目录的 java/adoptium-<主版本>，不改动系统 Java；安装完成后会自动探测并填入 Java 路径，点击「保存设置」后生效。"
+        : "下载约 100 MB（因平台而异），需要访问 launchermeta.mojang.com 与 piston-data.mojang.com；安装完成后会自动探测并填入 Java 路径，点击「保存设置」后生效。";
 
     public IReadOnlyList<VersionIsolationOption> VersionIsolationOptions { get; }
 
@@ -292,13 +315,15 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
             return;
 
         var option = SelectedJavaDownloadOption;
+        var source = SelectedJavaDownloadSourceOption.Source;
+        var sourceLabel = JavaSourceDisplayName(source);
         IsDownloadingJava = true;
         ShowJavaDownloadProgress = true;
         JavaDownloadProgressPercent = 0;
         HasJavaDownloadStatus = true;
         JavaDownloadStatusIsError = false;
         JavaDownloadStatusIsSuccess = false;
-        JavaDownloadStatusMessage = $"正在准备下载 Java {option.Major} 官方运行时…";
+        JavaDownloadStatusMessage = $"正在准备下载 Java {option.Major}（{sourceLabel}）运行时…";
 
         int session;
         lock (_javaDownloadProgressGate)
@@ -326,7 +351,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
 
         try
         {
-            var result = await _javaInstallService.InstallAsync(option.Major, progress);
+            var result = await _javaInstallService.InstallAsync(option.Major, source, progress);
             EndJavaDownloadProgress(0);
             if (!result.Succeeded)
             {
@@ -345,7 +370,8 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
                 $"已下载并安装 Java {result.MajorVersion}（{result.DisplayName}）：{result.ExecutablePath}。已填入上方 Java 路径，请点击「保存设置」后生效。",
                 isError: false);
             _logger.LogInformation(
-                "已下载 Minecraft 官方 Java {Major} 运行时：{Path}",
+                "已下载 {Source} Java {Major} 运行时：{Path}",
+                sourceLabel,
                 result.MajorVersion,
                 result.ExecutablePath);
         }
@@ -528,6 +554,8 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
                                    ?? VersionIsolationOptions[0];
         SelectedDownloadSource = DownloadSourceOptions.FirstOrDefault(option => option.Mode == settings.DownloadSource)
                                  ?? DownloadSourceOptions[0];
+        SelectedJavaDownloadSourceOption = JavaDownloadSourceOptions.FirstOrDefault(option => option.Source == settings.JavaDownloadSource)
+                                          ?? JavaDownloadSourceOptions[0];
         WindowWidth = settings.WindowWidth;
         WindowHeight = settings.WindowHeight;
         SelectedGcMode = GcModeOptions.FirstOrDefault(option => option.Mode == settings.GcMode) ?? GcModeOptions[0];
@@ -540,6 +568,7 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
     {
         GameDirectory = GameDirectory,
         JavaExecutablePath = string.IsNullOrWhiteSpace(JavaExecutablePath) ? null : JavaExecutablePath,
+        JavaDownloadSource = SelectedJavaDownloadSourceOption.Source,
         PlayerName = PlayerName,
         AccountMode = SelectedAccountMode.Mode,
         ExternalAuthServer = ExternalAuthServer,
@@ -690,6 +719,9 @@ public sealed partial class SettingsPageViewModel : PageViewModelBase
 
         return (int)decimal.Round(value);
     }
+
+    private static string JavaSourceDisplayName(JavaDownloadSource source) =>
+        source == JavaDownloadSource.Adoptium ? "Adoptium Temurin" : "Minecraft 官方";
 
     private void SetJavaDownloadStatus(string message, bool isError)
     {

@@ -655,14 +655,18 @@ internal sealed class FakeJavaInstallService : IJavaInstallService
 {
     public List<int> RequestedMajors { get; } = [];
 
-    public Func<int, IProgress<JavaInstallProgress>?, Task<JavaInstallResult>>? Handler { get; set; }
+    public List<JavaDownloadSource> RequestedSources { get; } = [];
+
+    public Func<int, JavaDownloadSource, IProgress<JavaInstallProgress>?, Task<JavaInstallResult>>? Handler { get; set; }
 
     public Task<JavaInstallResult> InstallAsync(
         int requiredMajorVersion,
+        JavaDownloadSource source,
         IProgress<JavaInstallProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
         RequestedMajors.Add(requiredMajorVersion);
+        RequestedSources.Add(source);
         return Handler is null
             ? Task.FromResult(JavaInstallResult.Success(
                 Path.Combine(Path.GetTempPath(), "foxes-downloaded-java", "bin", OperatingSystem.IsWindows() ? "java.exe" : "java"),
@@ -670,7 +674,7 @@ internal sealed class FakeJavaInstallService : IJavaInstallService
                 "Eclipse Adoptium " + requiredMajorVersion,
                 1024,
                 3))
-            : Handler(requiredMajorVersion, progress);
+            : Handler(requiredMajorVersion, source, progress);
     }
 }
 

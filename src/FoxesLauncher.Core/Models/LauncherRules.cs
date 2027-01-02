@@ -14,7 +14,7 @@ public static partial class LauncherRules
     public const string DefaultPlayerName = "Foxes";
     public const string ManagedJavaDirectoryName = "java";
 
-    /// <summary>可自动下载的 Minecraft 官方 Java 运行时主版本。</summary>
+    /// <summary>可自动下载的托管 Java 运行时主版本（Mojang 官方与 Adoptium 两种来源共用）。</summary>
     public static IReadOnlyList<int> SupportedJavaDownloadMajors { get; } = [8, 17, 21, 25];
 
     public static bool IsSupportedJavaDownloadMajor(int majorVersion) => majorVersion is 8 or 17 or 21 or 25;
