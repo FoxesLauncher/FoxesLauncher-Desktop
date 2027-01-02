@@ -475,7 +475,7 @@ public sealed class GameInstanceService : IGameInstanceService
         return true;
     }
 
-    private static bool IsReparsePoint(string path)
+    internal static bool IsReparsePoint(string path)
     {
         try
         {
@@ -487,7 +487,7 @@ public sealed class GameInstanceService : IGameInstanceService
         }
     }
 
-    private static bool TryResolveVersionDirectory(string gameDirectory, string versionId, out string versionDirectory)
+    internal static bool TryResolveVersionDirectory(string gameDirectory, string versionId, out string versionDirectory)
     {
         versionDirectory = string.Empty;
         if (string.IsNullOrWhiteSpace(gameDirectory) ||

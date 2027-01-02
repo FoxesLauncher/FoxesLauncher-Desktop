@@ -51,15 +51,17 @@ public sealed class MainWindowViewModelTests
         var loaderInstall = new FakeLoaderInstallService();
         var installPage = new InstallPageViewModel(install, loaderInstall, new FakeModpackImportService(), launcher, settings, navigation, NullLogger<InstallPageViewModel>.Instance);
         var settingsPage = new SettingsPageViewModel(settings, externalAccount, java, new FakeJavaInstallService(), paths, NullLogger<SettingsPageViewModel>.Instance);
+        var resourcePacks = new ResourcePacksPageViewModel(launcher, settings, new FakeResourcePackService(), new FakeExternalShell(), NullLogger<ResourcePacksPageViewModel>.Instance);
         using var main = new MainWindowViewModel(
             home,
             versions,
             installPage,
+            resourcePacks,
             settingsPage,
             navigation,
             NullLogger<MainWindowViewModel>.Instance);
 
-        Assert.Equal(["首页", "游戏版本", "安装版本", "设置"], main.NavigationItems.Select(item => item.Label));
+        Assert.Equal(["首页", "游戏版本", "安装版本", "资源包", "设置"], main.NavigationItems.Select(item => item.Label));
         Assert.Same(home, main.CurrentPage);
         Assert.Same(home, main.SelectedNavigationItem?.Page);
 
@@ -85,5 +87,10 @@ public sealed class MainWindowViewModelTests
         await AsyncTest.WaitUntilAsync(() => installPage.HasVersions, "安装页加载");
         Assert.Equal("1.21.8", installPage.SelectedVersion?.Id);
         Assert.Equal(DownloadSource.Official, install.LastAvailableSource);
+
+        main.SelectedNavigationItem = main.NavigationItems.Single(item => item.Page.PageKey == PageKeys.ResourcePacks);
+        Assert.Same(resourcePacks, main.CurrentPage);
+        await AsyncTest.WaitUntilAsync(() => resourcePacks.HasVersions, "资源包页加载");
+        Assert.Equal("1.20.1", resourcePacks.SelectedVersion?.Id);
     }
 }

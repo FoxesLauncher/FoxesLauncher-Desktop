@@ -1,0 +1,195 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:FoxesLauncher.Desktop.ViewModels"
+             x:Class="FoxesLauncher.Desktop.Views.ResourcePacksPageView"
+             x:DataType="vm:ResourcePacksPageViewModel">
+
+  <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="36,26,36,30" Spacing="16">
+
+      <!-- 页头 -->
+      <Grid ColumnDefinitions="*,Auto">
+        <StackPanel Spacing="3">
+          <TextBlock Classes="eyebrow" Text="RESOURCE PACKS" />
+          <StackPanel Orientation="Horizontal" Spacing="12">
+            <TextBlock Classes="page-title" Text="资源包" />
+            <Border Background="{DynamicResource SurfaceStrongBrush}" CornerRadius="99" Padding="10,4"
+                    VerticalAlignment="Center" IsVisible="{Binding HasPacks}">
+              <TextBlock Text="{Binding PackCountLabel}" FontSize="11" FontWeight="SemiBold"
+                         Foreground="{DynamicResource InkSecondaryBrush}" />
+            </Border>
+          </StackPanel>
+          <TextBlock Classes="page-subtitle" MaxWidth="640"
+                     Text="管理所选实例 resourcepacks/ 中的 zip 与文件夹资源包：启用/禁用写入该实例的 options.txt，导入 zip、删除或打开文件夹。" />
+        </StackPanel>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Bottom">
+          <Button Theme="{StaticResource SecondaryButtonTheme}" Command="{Binding OpenFolderCommand}" Padding="14,9"
+                  ToolTip.Tip="打开该实例的 resourcepacks 目录（不存在时创建）">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Path Data="{StaticResource IconFolder}" Width="15" Height="15" Stretch="Uniform"
+                    Stroke="{DynamicResource InkBrush}" StrokeThickness="1.9"
+                    StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+              <TextBlock Text="打开资源包文件夹" FontSize="13" FontWeight="SemiBold"
+                         Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Theme="{StaticResource SecondaryButtonTheme}" Command="{Binding RefreshCommand}" Padding="14,9">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <Path Data="{StaticResource IconRefresh}" Width="15" Height="15" Stretch="Uniform"
+                    Stroke="{DynamicResource InkBrush}" StrokeThickness="1.9"
+                    StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Center" />
+              <TextBlock Text="重新扫描" FontSize="13" FontWeight="SemiBold"
+                         Foreground="{DynamicResource InkBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+        </StackPanel>
+      </Grid>
+
+      <!-- 错误提示 -->
+      <Border IsVisible="{Binding HasError}" Background="{DynamicResource DangerSoftBrush}"
+              BorderBrush="#F2C9C2" BorderThickness="1" CornerRadius="14" Padding="14,12">
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+          <Path Data="{StaticResource IconTriangleAlert}" Width="18" Height="18" Stretch="Uniform"
+                Stroke="{DynamicResource DangerBrush}" StrokeThickness="1.9"
+                StrokeLineCap="Round" StrokeJoin="Round" VerticalAlignment="Top" Margin="0,1,0,0" />
+          <TextBlock Grid.Column="1" Text="{Binding ErrorMessage}" FontSize="13" LineHeight="20"
+                     Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap" />
+        </Grid>
+      </Border>
+
+      <!-- 加载中 -->
+      <Border Classes="card" IsVisible="{Binding IsLoading}" Padding="30,34">
+        <StackPanel HorizontalAlignment="Center" Spacing="12">
+          <ProgressBar IsIndeterminate="True" Width="220" Height="3"
+                       Foreground="{DynamicResource AccentBrush}" />
+          <TextBlock Text="正在扫描游戏版本…" FontSize="13"
+                     Foreground="{DynamicResource InkSecondaryBrush}" HorizontalAlignment="Center" />
+        </StackPanel>
+      </Border>
+
+      <!-- 空状态：没有版本 -->
+      <Border Classes="card" IsVisible="{Binding ShowEmptyState}" Padding="36,42">
+        <StackPanel HorizontalAlignment="Center" Spacing="12" MaxWidth="520">
+          <Border Width="58" Height="58" CornerRadius="18" Background="{DynamicResource AccentSoftBrush}"
+                  HorizontalAlignment="Center">
+            <Path Data="{StaticResource IconPackage}" Width="26" Height="26" Stretch="Uniform"
+                  Stroke="{DynamicResource AccentTextBrush}" StrokeThickness="1.8"
+                  StrokeLineCap="Round" StrokeJoin="Round" />
+          </Border>
+          <TextBlock Text="还没有找到游戏版本" FontSize="20" FontWeight="SemiBold"
+                     Foreground="{DynamicResource InkBrush}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+          <TextBlock Text="请先在「安装版本」页安装版本，或把已有版本放进当前游戏目录，再回来管理资源包。"
+                     FontSize="13" LineHeight="21" Foreground="{DynamicResource InkSecondaryBrush}"
+                     TextWrapping="Wrap" TextAlignment="Center" />
+        </StackPanel>
+      </Border>
+
+      <!-- 实例选择 -->
+      <Border Classes="card" Padding="18" IsVisible="{Binding HasVersions}">
+        <StackPanel Spacing="10">
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <ComboBox ItemsSource="{Binding Versions}" SelectedItem="{Binding SelectedVersion, Mode=TwoWay}"
+                      HorizontalAlignment="Stretch" IsEnabled="{Binding IsVersionSelectionEnabled}">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="vm:VersionOptionViewModel">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="{Binding Name}" FontSize="12" />
+                    <TextBlock Text="{Binding MinecraftLabel}" FontSize="11"
+                               Foreground="{DynamicResource InkMutedBrush}" VerticalAlignment="Center" />
+                  </StackPanel>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+          </Grid>
+          <TextBlock Classes="helper" TextWrapping="Wrap" Text="{Binding InstanceHint}" />
+          <TextBlock Classes="helper" TextWrapping="Wrap"
+                     Text="启用/禁用来自该实例 options.txt 的 resourcePacks，修改后需重启游戏生效；请先关闭游戏再修改，否则游戏退出时可能写回旧设置或占用文件。" />
+        </StackPanel>
+      </Border>
+
+      <TextBlock Classes="status" Classes.error="{Binding MessageIsError}"
+                 Text="{Binding Message}" IsVisible="{Binding HasMessage}" />
+
+      <!-- 已安装资源包 -->
+      <Border Classes="card" Padding="20" IsVisible="{Binding HasVersions}">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="3">
+            <TextBlock Classes="section-title" Text="已安装资源包" />
+            <TextBlock Classes="helper" TextWrapping="Wrap" MaxWidth="940"
+                       Text="zip 与文件夹资源包都可启用/禁用；启用状态只写入当前实例的 options.txt。删除会同时移除 options.txt 条目；文件夹资源包会连同其中所有文件一起删除，无法恢复。" />
+          </StackPanel>
+
+          <TextBlock Classes="helper" IsVisible="{Binding IsLoadingPacks}" Text="正在读取资源包…" />
+          <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding ShowBrokenVersion}"
+                     Text="该版本已损坏，无法管理资源包。" />
+          <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding ShowEmptyPacks}"
+                     Text="resourcepacks/ 中还没有资源包。把 zip 或文件夹资源包放入该目录（可点右上角「打开资源包文件夹」），或在下方填写本地 .zip 路径导入。" />
+
+          <ItemsControl ItemsSource="{Binding Packs}" IsVisible="{Binding HasPacks}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="vm:ResourcePackItemViewModel">
+                <Border Background="{DynamicResource SurfaceMutedBrush}" BorderBrush="{DynamicResource BorderBrush}"
+                        BorderThickness="1" CornerRadius="10" Padding="10,8" Margin="0,0,0,6">
+                  <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                      <StackPanel Spacing="2" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding DisplayName}" FontSize="12.5" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource InkBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding DetailLabel}" FontSize="10.5"
+                                   Foreground="{DynamicResource InkMutedBrush}" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding ToggleCommand}" Padding="9,5"
+                                ToolTip.Tip="启用/禁用会把 file/&lt;资源包名&gt; 写入或移出该实例 options.txt 的 resourcePacks（不修改资源包文件）">
+                          <TextBlock Text="{Binding ToggleButtonText}" FontSize="11.5" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource AccentTextBrush}" />
+                        </Button>
+                        <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding RequestDeleteCommand}" Padding="9,5"
+                                IsVisible="{Binding !IsConfirmingDelete}">
+                          <TextBlock Text="删除" FontSize="11.5" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource DangerBrush}" />
+                        </Button>
+                        <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding ConfirmDeleteCommand}" Padding="9,5"
+                                IsVisible="{Binding IsConfirmingDelete}">
+                          <TextBlock Text="{Binding ConfirmDeleteLabel}" FontSize="11.5" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource DangerBrush}" />
+                        </Button>
+                        <Button Theme="{StaticResource GhostButtonTheme}" Command="{Binding CancelDeleteCommand}" Padding="9,5"
+                                IsVisible="{Binding IsConfirmingDelete}">
+                          <TextBlock Text="取消" FontSize="11.5" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource InkSecondaryBrush}" />
+                        </Button>
+                      </StackPanel>
+                    </Grid>
+                    <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding IsConfirmingDelete}"
+                               Text="{Binding DeleteHint}" />
+                  </StackPanel>
+                </Border>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </StackPanel>
+      </Border>
+
+      <!-- 导入资源包 -->
+      <Border Classes="card" Padding="20" IsVisible="{Binding HasVersions}">
+        <StackPanel Spacing="12">
+          <StackPanel Spacing="3">
+            <TextBlock Classes="section-title" Text="导入资源包（.zip）" />
+            <TextBlock Classes="helper" TextWrapping="Wrap" MaxWidth="940"
+                       Text="填写本地资源包 zip 的绝对路径并导入：复制到所选实例的 resourcepacks/（校验 zip 与根目录 pack.mcmeta，不覆盖同名文件；上限 512 MB）；导入后不会自动启用。" />
+          </StackPanel>
+          <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+            <TextBox Text="{Binding ImportPackPath, Mode=TwoWay}" MaxLength="400"
+                     PlaceholderText="例如 D:\Packs\MyPack.zip" />
+            <Button Grid.Column="1" Theme="{StaticResource PrimaryButtonTheme}"
+                    Command="{Binding ImportResourcePackCommand}" Padding="14,8"
+                    ToolTip.Tip="把本地 zip 资源包复制到当前实例的 resourcepacks（校验 pack.mcmeta；不覆盖同名文件）">
+              <TextBlock Text="{Binding ImportPackButtonText}" FontSize="12.5" FontWeight="SemiBold" Foreground="#FFFFFF" />
+            </Button>
+          </Grid>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

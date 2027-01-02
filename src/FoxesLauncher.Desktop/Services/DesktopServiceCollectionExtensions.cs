@@ -17,6 +17,7 @@ public static class DesktopServiceCollectionExtensions
         services.AddSingleton<HomePageViewModel>();
         services.AddSingleton<VersionsPageViewModel>();
         services.AddSingleton<InstallPageViewModel>();
+        services.AddSingleton<ResourcePacksPageViewModel>();
         services.AddSingleton<SettingsPageViewModel>();
 
         return services;

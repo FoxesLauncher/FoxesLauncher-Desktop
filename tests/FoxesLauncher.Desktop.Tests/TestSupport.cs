@@ -778,6 +778,70 @@ internal sealed class FakeGameInstanceService : IGameInstanceService
     }
 }
 
+internal sealed class FakeResourcePackService : IResourcePackService
+{
+    public Func<string, string, Task<ResourcePackListResult>>? ListHandler { get; set; }
+
+    public ResourcePackListResult ListResult { get; set; } = ResourcePackListResult.Success([]);
+
+    public List<(string GameDirectory, string VersionId)> ListRequests { get; } = [];
+
+    public Func<string, string, string, bool, Task<ResourcePackOperationResult>>? SetEnabledHandler { get; set; }
+
+    public List<(string GameDirectory, string VersionId, string PackName, bool Enabled)> SetEnabledRequests { get; } = [];
+
+    public Func<string, string, string, Task<ResourcePackOperationResult>>? ImportHandler { get; set; }
+
+    public List<(string GameDirectory, string VersionId, string SourcePath)> ImportRequests { get; } = [];
+
+    public Func<string, string, string, Task<ResourcePackOperationResult>>? DeleteHandler { get; set; }
+
+    public List<(string GameDirectory, string VersionId, string PackName)> DeleteRequests { get; } = [];
+
+    public Task<ResourcePackListResult> ListAsync(string gameDirectory, string versionId, CancellationToken cancellationToken = default)
+    {
+        ListRequests.Add((gameDirectory, versionId));
+        return ListHandler is null ? Task.FromResult(ListResult) : ListHandler(gameDirectory, versionId);
+    }
+
+    public Task<ResourcePackOperationResult> SetEnabledAsync(
+        string gameDirectory,
+        string versionId,
+        string packName,
+        bool enabled,
+        CancellationToken cancellationToken = default)
+    {
+        SetEnabledRequests.Add((gameDirectory, versionId, packName, enabled));
+        return SetEnabledHandler is null
+            ? Task.FromResult(ResourcePackOperationResult.Success(packName, isEnabled: enabled))
+            : SetEnabledHandler(gameDirectory, versionId, packName, enabled);
+    }
+
+    public Task<ResourcePackOperationResult> ImportAsync(
+        string gameDirectory,
+        string versionId,
+        string sourceZipPath,
+        CancellationToken cancellationToken = default)
+    {
+        ImportRequests.Add((gameDirectory, versionId, sourceZipPath));
+        return ImportHandler is null
+            ? Task.FromResult(ResourcePackOperationResult.Success(Path.GetFileName(sourceZipPath), sizeBytes: 1024))
+            : ImportHandler(gameDirectory, versionId, sourceZipPath);
+    }
+
+    public Task<ResourcePackOperationResult> DeleteAsync(
+        string gameDirectory,
+        string versionId,
+        string packName,
+        CancellationToken cancellationToken = default)
+    {
+        DeleteRequests.Add((gameDirectory, versionId, packName));
+        return DeleteHandler is null
+            ? Task.FromResult(ResourcePackOperationResult.Success(packName))
+            : DeleteHandler(gameDirectory, versionId, packName);
+    }
+}
+
 internal sealed class FakeExternalShell : IExternalShell
 {
     public List<string> OpenedDirectories { get; } = [];
