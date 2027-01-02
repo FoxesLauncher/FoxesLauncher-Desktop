@@ -295,7 +295,7 @@
             <StackPanel Spacing="2">
               <TextBlock Classes="section-title" Text="从 Modrinth 安装 mod" />
               <TextBlock Classes="helper" TextWrapping="Wrap"
-                         Text="按当前版本的加载器与 Minecraft 版本筛选 Modrinth 上的 mod，安装其最新兼容版本到 versions/&lt;版本名&gt;/mods。下载会校验 SHA1 与大小；不会自动安装依赖 mod，也不会覆盖已有同名文件。" />
+                         Text="按当前版本的加载器与 Minecraft 版本筛选 Modrinth 上的 mod，安装其最新兼容版本到 versions/&lt;版本名&gt;/mods，并自动安装必需依赖（不安装可选/嵌入依赖）。下载会校验 SHA1 与大小；不会覆盖已有同名文件。" />
             </StackPanel>
             <TextBlock Classes="helper" TextWrapping="Wrap" IsVisible="{Binding IsModrinthUnsupported}"
                        Text="{Binding ModrinthLoaderHint}" />

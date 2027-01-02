@@ -1704,6 +1704,7 @@ public sealed class HomePageViewModelTests
         Assert.Contains("Fabric", context.ViewModel.ModrinthFilterHint, StringComparison.Ordinal);
         Assert.Contains("Minecraft 1.21.8", context.ViewModel.ModrinthFilterHint, StringComparison.Ordinal);
         Assert.Contains("versions/1.21.8-fabric-0.20.1/mods", context.ViewModel.ModrinthFilterHint, StringComparison.Ordinal);
+        Assert.Contains("会自动安装必需依赖（不安装可选/嵌入依赖）", context.ViewModel.ModrinthFilterHint, StringComparison.Ordinal);
         Assert.True(context.ViewModel.SearchModrinthCommand.CanExecute(null));
         Assert.Equal("搜索", context.ViewModel.ModrinthSearchButtonText);
     }
@@ -1831,7 +1832,7 @@ public sealed class HomePageViewModelTests
         Assert.False(context.ViewModel.ModrinthMessageIsError);
         Assert.Contains("已安装 Sodium mc1.21.8-0.7.3-fabric", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
         Assert.Contains(fileName, context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
-        Assert.Contains("不会自动安装依赖 mod", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("必需依赖：", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
         Assert.True(context.ViewModel.HasMods);
         Assert.Equal("共 1 个 mod：1 个已启用，0 个已禁用。", context.ViewModel.ModsPanelSummary);
         Assert.Equal("mods：1 个", context.ViewModel.SelectedVersionModsLabel);
@@ -1839,6 +1840,117 @@ public sealed class HomePageViewModelTests
         Assert.Contains("已安装 mod：Sodium", context.ViewModel.StatusMessage, StringComparison.Ordinal);
         Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已从 Modrinth 安装 mod：Sodium", StringComparison.Ordinal));
         Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("1621285 字节", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task InstallModrinthProjectCommand_WithRequiredDependencies_ReportsAndRefreshesAllMods()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.SearchResults = [ModrinthProject(id: "YL57xq9U", title: "Iris Shaders")];
+        context.ViewModel.ModrinthSearchText = "iris";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        const string rootFile = "iris-fabric-1.9.6+mc1.21.8.jar";
+        const string dependencyFile = "sodium-fabric-0.7.2+mc1.21.8.jar";
+        const string existingFile = "fabric-api-0.136.1+1.21.8.jar";
+        context.ModCatalog.InstallHandler = _ =>
+        {
+            context.InstanceService.Mods =
+            [
+                new ModFileInfo { FileName = rootFile, DisplayName = "iris-fabric-1.9.6+mc1.21.8", IsEnabled = true, SizeBytes = 4096 },
+                new ModFileInfo { FileName = dependencyFile, DisplayName = "sodium-fabric-0.7.2+mc1.21.8", IsEnabled = true, SizeBytes = 1621285 },
+                new ModFileInfo { FileName = existingFile, DisplayName = "fabric-api-0.136.1+1.21.8", IsEnabled = true, SizeBytes = 2048 }
+            ];
+            context.InstanceService.ModCount = 3;
+            return Task.FromResult(ModInstallResult.Success(
+                rootFile,
+                "1.9.6+1.21.8-fabric",
+                "release",
+                4096,
+                dependencies:
+                [
+                    ModDependencyInstallResult.Success("AANobbMI", "Sodium", dependencyFile, "mc1.21.8-0.7.2-fabric", alreadyInstalled: false),
+                    ModDependencyInstallResult.Success("P7dR8mSH", "Fabric API", existingFile, "0.136.1+1.21.8", alreadyInstalled: true)
+                ]));
+        };
+        var item = context.ViewModel.ModrinthResults[0];
+
+        await item.InstallCommand.ExecuteAsync(null);
+
+        Assert.True(item.IsInstalled);
+        Assert.False(item.IsInstalling);
+        Assert.Equal("已安装", item.InstallButtonText);
+        Assert.False(context.ViewModel.ModrinthMessageIsError);
+        Assert.Contains("已安装 Iris Shaders 1.9.6+1.21.8-fabric", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains("必需依赖：Sodium mc1.21.8-0.7.2-fabric、Fabric API（已存在）", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains("可选/嵌入依赖不会自动安装", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("已从 Modrinth 安装必需依赖：Sodium mc1.21.8-0.7.2-fabric", StringComparison.Ordinal));
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("Modrinth 必需依赖 Fabric API 已存在，跳过下载", StringComparison.Ordinal));
+        Assert.Contains("含 2 个必需依赖", context.ViewModel.StatusMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsSuccess);
+        Assert.True(context.ViewModel.HasMods);
+        Assert.Equal("共 3 个 mod：3 个已启用，0 个已禁用。", context.ViewModel.ModsPanelSummary);
+        Assert.Equal("mods：3 个", context.ViewModel.SelectedVersionModsLabel);
+    }
+
+    [Fact]
+    public async Task InstallModrinthProjectCommand_WhenRootFailsAfterDependencies_ReportsPartialAndRefreshesMods()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.SearchResults = [ModrinthProject(id: "YL57xq9U", title: "Iris Shaders")];
+        context.ViewModel.ModrinthSearchText = "iris";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        const string dependencyFile = "sodium-fabric-0.7.2+mc1.21.8.jar";
+        context.ModCatalog.InstallHandler = _ =>
+        {
+            context.InstanceService.Mods =
+            [
+                new ModFileInfo { FileName = dependencyFile, DisplayName = "sodium-fabric-0.7.2+mc1.21.8", IsEnabled = true, SizeBytes = 1621285 }
+            ];
+            context.InstanceService.ModCount = 1;
+            return Task.FromResult(ModInstallResult.Failure(
+                "下载的 mod 文件 SHA1 校验失败，已取消安装并删除临时文件。",
+                [ModDependencyInstallResult.Success("AANobbMI", "Sodium", dependencyFile, "mc1.21.8-0.7.2-fabric", alreadyInstalled: false)]));
+        };
+        var item = context.ViewModel.ModrinthResults[0];
+
+        await item.InstallCommand.ExecuteAsync(null);
+
+        Assert.False(item.IsInstalled);
+        Assert.True(item.InstallCommand.CanExecute(null));
+        Assert.True(context.ViewModel.ModrinthMessageIsError);
+        Assert.Contains("安装 Iris Shaders 失败", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains("SHA1 校验失败", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains("已安装的必需依赖：Sodium mc1.21.8-0.7.2-fabric", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.True(context.ViewModel.HasMods);
+        Assert.Equal("mods：1 个", context.ViewModel.SelectedVersionModsLabel);
+        Assert.Equal("共 1 个 mod：1 个已启用，0 个已禁用。", context.ViewModel.ModsPanelSummary);
+        Assert.Contains(context.ViewModel.Logs, line => line.Message.Contains("安装 Modrinth mod 失败：Iris Shaders", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task InstallModrinthProjectCommand_WhenRequiredDependencyFails_ShowsErrorAndAllowsRetry()
+    {
+        using var context = await OpenFabricModsPanelAsync(populateSearch: false);
+        context.ModCatalog.SearchResults = [ModrinthProject(id: "YL57xq9U", title: "Iris Shaders")];
+        context.ViewModel.ModrinthSearchText = "iris";
+        await context.ViewModel.SearchModrinthCommand.ExecuteAsync(null);
+        context.ModCatalog.InstallHandler = _ => Task.FromResult(ModInstallResult.Failure(
+            "安装必需依赖 Sodium 失败：下载的 mod 文件 SHA1 校验失败，已取消安装并删除临时文件。",
+            [ModDependencyInstallResult.Failure("AANobbMI", "Sodium", "sodium-fabric-0.7.2+mc1.21.8.jar", "mc1.21.8-0.7.2-fabric", "下载的 mod 文件 SHA1 校验失败，已取消安装并删除临时文件。")]));
+        var item = context.ViewModel.ModrinthResults[0];
+
+        await item.InstallCommand.ExecuteAsync(null);
+
+        Assert.False(item.IsInstalled);
+        Assert.True(item.InstallCommand.CanExecute(null));
+        Assert.True(context.ViewModel.ModrinthMessageIsError);
+        Assert.Contains("安装 Iris Shaders 失败", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.Contains("安装必需依赖 Sodium 失败", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain("已安装的必需依赖", context.ViewModel.ModrinthMessage, StringComparison.Ordinal);
+        Assert.False(context.ViewModel.HasMods);
+        Assert.True(context.ViewModel.StatusIsError);
+        Assert.False(context.ViewModel.IsInstallingModrinthMod);
     }
 
     [Fact]

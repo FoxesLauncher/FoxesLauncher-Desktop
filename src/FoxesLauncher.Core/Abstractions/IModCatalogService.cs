@@ -18,7 +18,9 @@ public interface IModCatalogService
 
     /// <summary>
     /// 为指定实例安装该 mod 的最新兼容版本（优先 release，否则取接口顺序中的首个兼容版本），
-    /// 下载并校验 SHA1/大小后写入 versions/&lt;VersionId&gt;/mods；不覆盖已有同名文件。
+    /// 并递归安装版本声明的必需依赖（`required`；优先使用依赖指定的版本，否则取该依赖的最新兼容版本；
+    /// 忽略 optional / embedded / incompatible 依赖）。每个文件下载并校验 SHA1/大小后写入
+    /// versions/&lt;VersionId&gt;/mods；不覆盖已有同名文件。
     /// </summary>
     Task<ModInstallResult> InstallLatestAsync(ModInstallRequest request, CancellationToken cancellationToken = default);
 }

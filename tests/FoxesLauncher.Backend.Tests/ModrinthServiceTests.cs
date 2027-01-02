@@ -82,28 +82,60 @@ public sealed class ModrinthServiceTests
         long? sizeOverride = null,
         bool primary = true,
         string[]? loaders = null,
-        string[]? gameVersions = null) => new()
+        string[]? gameVersions = null,
+        string? versionId = null,
+        string? projectId = null,
+        object[]? dependencies = null)
     {
-        ["id"] = "ver-" + versionNumber,
-        ["version_number"] = versionNumber,
-        ["version_type"] = versionType,
-        ["loaders"] = loaders ?? ["fabric"],
-        ["game_versions"] = gameVersions ?? [McVersion],
-        ["files"] = new object[]
+        var version = new Dictionary<string, object?>
         {
-            new Dictionary<string, object?>
+            ["id"] = versionId ?? "ver-" + versionNumber,
+            ["project_id"] = projectId ?? ProjectId,
+            ["version_number"] = versionNumber,
+            ["version_type"] = versionType,
+            ["loaders"] = loaders ?? ["fabric"],
+            ["game_versions"] = gameVersions ?? [McVersion],
+            ["files"] = new object[]
             {
-                ["primary"] = primary,
-                ["filename"] = fileName,
-                ["url"] = url,
-                ["size"] = sizeOverride ?? bytes.LongLength,
-                ["hashes"] = new Dictionary<string, object?>
+                new Dictionary<string, object?>
                 {
-                    ["sha1"] = sha1Override ?? InstallFixture.Sha1(bytes)
+                    ["primary"] = primary,
+                    ["filename"] = fileName,
+                    ["url"] = url,
+                    ["size"] = sizeOverride ?? bytes.LongLength,
+                    ["hashes"] = new Dictionary<string, object?>
+                    {
+                        ["sha1"] = sha1Override ?? InstallFixture.Sha1(bytes)
+                    }
                 }
             }
-        }
+        };
+        if (dependencies is not null)
+            version["dependencies"] = dependencies;
+        return version;
+    }
+
+    private static Dictionary<string, object?> Dependency(
+        string projectId,
+        string type = "required",
+        string? versionId = null) => new()
+    {
+        ["project_id"] = projectId,
+        ["version_id"] = versionId,
+        ["dependency_type"] = type
     };
+
+    private static string ProjectTitleJson(string title) =>
+        JsonSerializer.Serialize(new Dictionary<string, object?> { ["title"] = title, ["slug"] = title.ToLowerInvariant() });
+
+    private static string ProjectUrl(string projectId) => Canon($"{ModrinthService.ApiRoot}/project/{projectId}");
+
+    private static string ModVersionUrl(string versionId) => Canon($"{ModrinthService.ApiRoot}/version/{versionId}");
+
+    private static string ModsDirectory(string game) => Path.Combine(game, "versions", VersionId, "mods");
+
+    private static int RequestIndex(StubHttpMessageHandler handler, string url) =>
+        handler.Requests.ToList().IndexOf(url);
 
     private static string VersionsJson(params object[] versions) => JsonSerializer.Serialize(versions);
 
@@ -556,6 +588,543 @@ public sealed class ModrinthServiceTests
         Assert.False(result.Succeeded);
         Assert.Empty(handler.Requests);
         Assert.False(Directory.Exists(Path.Combine(game, "mods")));
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_InstallsRequiredDependencyBeforeRoot()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        var rootBytes = Encoding.UTF8.GetBytes("root-mod");
+        var dependencyBytes = Encoding.UTF8.GetBytes("required-dependency");
+        const string dependencyProjectId = "P7dR8mSH";
+        const string dependencyFileName = "fabric-api-0.136.1+1.21.8.jar";
+        const string dependencyUrl = "https://cdn.modrinth.com/data/P7dR8mSH/versions/dep/fabric-api.jar";
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(
+                ReleaseVersionNumber,
+                "release",
+                FileName,
+                FileUrl,
+                rootBytes,
+                dependencies: [Dependency(dependencyProjectId)])));
+        handler.AddText(ProjectUrl(dependencyProjectId), ProjectTitleJson("Fabric API"));
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(dependencyProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version("0.136.1+1.21.8", "release", dependencyFileName, dependencyUrl, dependencyBytes, projectId: dependencyProjectId)));
+        handler.Add(FileUrl, rootBytes);
+        handler.Add(dependencyUrl, dependencyBytes);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        var dependency = Assert.Single(result.Dependencies);
+        Assert.Equal(dependencyProjectId, dependency.ProjectId);
+        Assert.Equal("Fabric API", dependency.Title);
+        Assert.Equal(dependencyFileName, dependency.FileName);
+        Assert.Equal("0.136.1+1.21.8", dependency.VersionNumber);
+        Assert.True(dependency.Succeeded);
+        Assert.False(dependency.AlreadyInstalled);
+        var modsDirectory = ModsDirectory(game);
+        Assert.True(File.Exists(Path.Combine(modsDirectory, FileName)));
+        Assert.True(File.Exists(Path.Combine(modsDirectory, dependencyFileName)));
+        Assert.True(RequestIndex(handler, dependencyUrl) < RequestIndex(handler, FileUrl));
+        Assert.Contains(ProjectUrl(dependencyProjectId), handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_RespectsPinnedDependencyVersion()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        const string rootProjectId = "YL57xq9U";
+        const string pinnedVersionId = "pJRT8Zxt";
+        const string rootFileName = "iris-fabric-1.9.6+mc1.21.8.jar";
+        const string rootUrl = "https://cdn.modrinth.com/data/YL57xq9U/versions/iris/iris.jar";
+        const string pinnedFileName = "sodium-fabric-0.7.2+mc1.21.8.jar";
+        const string pinnedUrl = "https://cdn.modrinth.com/data/AANobbMI/versions/pinned/sodium.jar";
+        var rootBytes = Encoding.UTF8.GetBytes("iris-root");
+        var pinnedBytes = Encoding.UTF8.GetBytes("sodium-pinned");
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(rootProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(
+                "1.9.6+1.21.8-fabric",
+                "release",
+                rootFileName,
+                rootUrl,
+                rootBytes,
+                projectId: rootProjectId,
+                dependencies: [Dependency(ProjectId, versionId: pinnedVersionId)])));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+        handler.AddText(
+            ModVersionUrl(pinnedVersionId),
+            JsonSerializer.Serialize(Version(
+                "mc1.21.8-0.7.2-fabric",
+                "release",
+                pinnedFileName,
+                pinnedUrl,
+                pinnedBytes,
+                versionId: pinnedVersionId,
+                projectId: ProjectId)));
+        handler.Add(rootUrl, rootBytes);
+        handler.Add(pinnedUrl, pinnedBytes);
+
+        var request = CreateInstallRequest(game, projectId: rootProjectId) with { ProjectTitle = "Iris Shaders" };
+        var result = await service.InstallLatestAsync(request);
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        var dependency = Assert.Single(result.Dependencies);
+        Assert.Equal("Sodium", dependency.Title);
+        Assert.Equal(pinnedFileName, dependency.FileName);
+        Assert.Equal("mc1.21.8-0.7.2-fabric", dependency.VersionNumber);
+        Assert.Contains(ModVersionUrl(pinnedVersionId), handler.Requests);
+        Assert.DoesNotContain(Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)), handler.Requests);
+        Assert.True(File.Exists(Path.Combine(ModsDirectory(game), pinnedFileName)));
+        Assert.True(File.Exists(Path.Combine(ModsDirectory(game), rootFileName)));
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_WhenPinnedDependencyVersionIsUnavailable_FallsBackToLatestCompatible()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        const string rootProjectId = "YL57xq9U";
+        const string pinnedVersionId = "missing1";
+        const string rootFileName = "iris-fabric-1.9.6+mc1.21.8.jar";
+        const string rootUrl = "https://cdn.modrinth.com/data/YL57xq9U/versions/iris/iris.jar";
+        const string dependencyFileName = "sodium-fabric-0.7.3+mc1.21.8.jar";
+        const string dependencyUrl = "https://cdn.modrinth.com/data/AANobbMI/versions/latest/sodium.jar";
+        var rootBytes = Encoding.UTF8.GetBytes("iris-root");
+        var dependencyBytes = Encoding.UTF8.GetBytes("sodium-latest");
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(rootProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(
+                "1.9.6+1.21.8-fabric",
+                "release",
+                rootFileName,
+                rootUrl,
+                rootBytes,
+                projectId: rootProjectId,
+                dependencies: [Dependency(ProjectId, versionId: pinnedVersionId)])));
+        handler.AddText(ProjectUrl(ProjectId), ProjectTitleJson("Sodium"));
+        handler.AddText(ModVersionUrl(pinnedVersionId), "not found", System.Net.HttpStatusCode.NotFound);
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(ReleaseVersionNumber, "release", dependencyFileName, dependencyUrl, dependencyBytes)));
+        handler.Add(rootUrl, rootBytes);
+        handler.Add(dependencyUrl, dependencyBytes);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game, projectId: rootProjectId));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        var dependency = Assert.Single(result.Dependencies);
+        Assert.Equal(dependencyFileName, dependency.FileName);
+        Assert.Equal(rootFileName, result.FileName);
+        Assert.Contains(ModVersionUrl(pinnedVersionId), handler.Requests);
+        Assert.Contains(Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)), handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_IgnoresOptionalEmbeddedAndIncompatibleDependencies()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        var bytes = Encoding.UTF8.GetBytes("root-only");
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(
+                ReleaseVersionNumber,
+                "release",
+                FileName,
+                FileUrl,
+                bytes,
+                dependencies:
+                [
+                    Dependency("OptProj1", "optional"),
+                    Dependency("EmbProj2", "embedded"),
+                    Dependency("IncProj3", "incompatible")
+                ])));
+        handler.Add(FileUrl, bytes);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Empty(result.Dependencies);
+        Assert.Equal(2, handler.Requests.Count);
+        Assert.DoesNotContain(handler.Requests, request => request.Contains("OptProj1", StringComparison.Ordinal));
+        Assert.DoesNotContain(handler.Requests, request => request.Contains("EmbProj2", StringComparison.Ordinal));
+        Assert.DoesNotContain(handler.Requests, request => request.Contains("IncProj3", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_InstallsTransitiveDependenciesInPostOrder()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        const string dependencyA = "DepAAAA1";
+        const string dependencyB = "DepBBBB2";
+        const string fileA = "lib-a.jar";
+        const string fileB = "lib-b.jar";
+        const string urlA = "https://cdn.modrinth.com/data/DepAAAA1/versions/a/lib-a.jar";
+        const string urlB = "https://cdn.modrinth.com/data/DepBBBB2/versions/b/lib-b.jar";
+        var rootBytes = Encoding.UTF8.GetBytes("root");
+        var bytesA = Encoding.UTF8.GetBytes("lib-a");
+        var bytesB = Encoding.UTF8.GetBytes("lib-b");
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, rootBytes, dependencies: [Dependency(dependencyA)])));
+        handler.AddText(ProjectUrl(dependencyA), ProjectTitleJson("Library A"));
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(dependencyA, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version("1.0.0", "release", fileA, urlA, bytesA, projectId: dependencyA, dependencies: [Dependency(dependencyB)])));
+        handler.AddText(ProjectUrl(dependencyB), ProjectTitleJson("Library B"));
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(dependencyB, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version("2.0.0", "release", fileB, urlB, bytesB, projectId: dependencyB)));
+        handler.Add(FileUrl, rootBytes);
+        handler.Add(urlA, bytesA);
+        handler.Add(urlB, bytesB);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(["Library B", "Library A"], result.Dependencies.Select(dependency => dependency.Title));
+        Assert.Equal(["lib-b.jar", "lib-a.jar"], result.Dependencies.Select(dependency => dependency.FileName));
+        Assert.True(RequestIndex(handler, urlB) < RequestIndex(handler, urlA));
+        Assert.True(RequestIndex(handler, urlA) < RequestIndex(handler, FileUrl));
+        Assert.True(File.Exists(Path.Combine(ModsDirectory(game), fileA)));
+        Assert.True(File.Exists(Path.Combine(ModsDirectory(game), fileB)));
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_WithDependencyCycle_ResolvesEachDependencyOnce()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        const string dependencyA = "DepAAAA1";
+        const string dependencyB = "DepBBBB2";
+        const string fileA = "lib-a.jar";
+        const string fileB = "lib-b.jar";
+        const string urlA = "https://cdn.modrinth.com/data/DepAAAA1/versions/a/lib-a.jar";
+        const string urlB = "https://cdn.modrinth.com/data/DepBBBB2/versions/b/lib-b.jar";
+        var rootBytes = Encoding.UTF8.GetBytes("root");
+        var bytesA = Encoding.UTF8.GetBytes("lib-a");
+        var bytesB = Encoding.UTF8.GetBytes("lib-b");
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, rootBytes, dependencies: [Dependency(dependencyA)])));
+        handler.AddText(ProjectUrl(dependencyA), ProjectTitleJson("Library A"));
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(dependencyA, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(
+                "1.0.0",
+                "release",
+                fileA,
+                urlA,
+                bytesA,
+                projectId: dependencyA,
+                dependencies: [Dependency(ProjectId), Dependency(dependencyB)])));
+        handler.AddText(ProjectUrl(dependencyB), ProjectTitleJson("Library B"));
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(dependencyB, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version("2.0.0", "release", fileB, urlB, bytesB, projectId: dependencyB, dependencies: [Dependency(dependencyA)])));
+        handler.Add(FileUrl, rootBytes);
+        handler.Add(urlA, bytesA);
+        handler.Add(urlB, bytesB);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.Equal(["Library B", "Library A"], result.Dependencies.Select(dependency => dependency.Title));
+        Assert.Single(handler.Requests, request => request.Contains("/project/DepAAAA1/version?", StringComparison.Ordinal));
+        Assert.Single(handler.Requests, request => request.Contains("/project/DepBBBB2/version?", StringComparison.Ordinal));
+        Assert.True(File.Exists(Path.Combine(ModsDirectory(game), fileA)));
+        Assert.True(File.Exists(Path.Combine(ModsDirectory(game), fileB)));
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_WhenRequiredDependencyHasNoCompatibleVersion_FailsBeforeInstallingRoot()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        const string dependencyProjectId = "P7dR8mSH";
+        var rootBytes = Encoding.UTF8.GetBytes("root");
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, rootBytes, dependencies: [Dependency(dependencyProjectId)])));
+        handler.AddText(ProjectUrl(dependencyProjectId), ProjectTitleJson("Fabric API"));
+        handler.AddText(Canon(ModrinthService.BuildVersionsUrl(dependencyProjectId, McVersion, GameLoaderKind.Fabric)), "[]");
+        handler.Add(FileUrl, rootBytes);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("必需依赖 Fabric API", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("没有找到与 Fabric · Minecraft 1.21.8 兼容", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Empty(result.Dependencies);
+        Assert.False(File.Exists(Path.Combine(ModsDirectory(game), FileName)));
+        Assert.DoesNotContain(FileUrl, handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_WhenDependencyFileConflicts_FailsAndLeavesRootUninstalled()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        const string dependencyProjectId = "P7dR8mSH";
+        const string dependencyFileName = "fabric-api.jar";
+        const string dependencyUrl = "https://cdn.modrinth.com/data/P7dR8mSH/versions/dep/fabric-api.jar";
+        var rootBytes = Encoding.UTF8.GetBytes("root");
+        var dependencyBytes = Encoding.UTF8.GetBytes("new-dependency");
+        var modsDirectory = ModsDirectory(game);
+        Directory.CreateDirectory(modsDirectory);
+        await File.WriteAllBytesAsync(Path.Combine(modsDirectory, dependencyFileName), Encoding.UTF8.GetBytes("existing-dependency"));
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, rootBytes, dependencies: [Dependency(dependencyProjectId)])));
+        handler.AddText(ProjectUrl(dependencyProjectId), ProjectTitleJson("Fabric API"));
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(dependencyProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version("1.0.0", "release", dependencyFileName, dependencyUrl, dependencyBytes, projectId: dependencyProjectId)));
+        handler.Add(FileUrl, rootBytes);
+        handler.Add(dependencyUrl, dependencyBytes);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("安装必需依赖 Fabric API 失败", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("已存在同名文件", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Single(result.Dependencies);
+        Assert.False(result.Dependencies[0].Succeeded);
+        Assert.Equal(Encoding.UTF8.GetBytes("existing-dependency"), await File.ReadAllBytesAsync(Path.Combine(modsDirectory, dependencyFileName)));
+        Assert.False(File.Exists(Path.Combine(modsDirectory, FileName)));
+        Assert.DoesNotContain(FileUrl, handler.Requests);
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_WhenDependencyAlreadyInstalled_SkipsItsDownloadAndStillInstallsRoot()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        const string dependencyProjectId = "P7dR8mSH";
+        const string dependencyFileName = "fabric-api.jar";
+        const string dependencyUrl = "https://cdn.modrinth.com/data/P7dR8mSH/versions/dep/fabric-api.jar";
+        var rootBytes = Encoding.UTF8.GetBytes("root");
+        var dependencyBytes = Encoding.UTF8.GetBytes("existing-dependency");
+        var modsDirectory = ModsDirectory(game);
+        Directory.CreateDirectory(modsDirectory);
+        await File.WriteAllBytesAsync(Path.Combine(modsDirectory, dependencyFileName), dependencyBytes);
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, rootBytes, dependencies: [Dependency(dependencyProjectId)])));
+        handler.AddText(ProjectUrl(dependencyProjectId), ProjectTitleJson("Fabric API"));
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(dependencyProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version("1.0.0", "release", dependencyFileName, dependencyUrl, dependencyBytes, projectId: dependencyProjectId)));
+        handler.Add(FileUrl, rootBytes);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        var dependency = Assert.Single(result.Dependencies);
+        Assert.True(dependency.AlreadyInstalled);
+        Assert.DoesNotContain(dependencyUrl, handler.Requests);
+        Assert.Contains(FileUrl, handler.Requests);
+        Assert.True(File.Exists(Path.Combine(modsDirectory, FileName)));
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_WhenRootAlreadyInstalledButDependencyMissing_InstallsDependency()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        const string dependencyProjectId = "P7dR8mSH";
+        const string dependencyFileName = "fabric-api.jar";
+        const string dependencyUrl = "https://cdn.modrinth.com/data/P7dR8mSH/versions/dep/fabric-api.jar";
+        var rootBytes = Encoding.UTF8.GetBytes("root");
+        var dependencyBytes = Encoding.UTF8.GetBytes("missing-dependency");
+        var modsDirectory = ModsDirectory(game);
+        Directory.CreateDirectory(modsDirectory);
+        await File.WriteAllBytesAsync(Path.Combine(modsDirectory, FileName), rootBytes);
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, rootBytes, dependencies: [Dependency(dependencyProjectId)])));
+        handler.AddText(ProjectUrl(dependencyProjectId), ProjectTitleJson("Fabric API"));
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(dependencyProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version("1.0.0", "release", dependencyFileName, dependencyUrl, dependencyBytes, projectId: dependencyProjectId)));
+        handler.Add(dependencyUrl, dependencyBytes);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        Assert.True(result.AlreadyInstalled);
+        var dependency = Assert.Single(result.Dependencies);
+        Assert.False(dependency.AlreadyInstalled);
+        Assert.DoesNotContain(FileUrl, handler.Requests);
+        Assert.Contains(dependencyUrl, handler.Requests);
+        Assert.True(File.Exists(Path.Combine(modsDirectory, dependencyFileName)));
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_WhenDependencySha1Mismatch_FailsAndLeavesNoRootOrDependency()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        const string dependencyProjectId = "P7dR8mSH";
+        const string dependencyFileName = "fabric-api.jar";
+        const string dependencyUrl = "https://cdn.modrinth.com/data/P7dR8mSH/versions/dep/fabric-api.jar";
+        var rootBytes = Encoding.UTF8.GetBytes("root");
+        var dependencyBytes = Encoding.UTF8.GetBytes("tampered-dependency");
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, rootBytes, dependencies: [Dependency(dependencyProjectId)])));
+        handler.AddText(ProjectUrl(dependencyProjectId), ProjectTitleJson("Fabric API"));
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(dependencyProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version("1.0.0", "release", dependencyFileName, dependencyUrl, dependencyBytes, sha1Override: new string('0', 40), projectId: dependencyProjectId)));
+        handler.Add(FileUrl, rootBytes);
+        handler.Add(dependencyUrl, dependencyBytes);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("安装必需依赖 Fabric API 失败", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Contains("SHA1 校验失败", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(ModsDirectory(game), dependencyFileName)));
+        Assert.False(File.Exists(Path.Combine(ModsDirectory(game), FileName)));
+        Assert.DoesNotContain(FileUrl, handler.Requests);
+        Assert.Empty(Directory.GetFiles(ModsDirectory(game), "*.part"));
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_WithInvalidRequiredDependencyProjectId_FailsWithoutDependencyRequests()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        var bytes = Encoding.UTF8.GetBytes("root");
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, bytes, dependencies: [Dependency("../evil")])));
+        handler.Add(FileUrl, bytes);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("必需依赖的项目 ID 无效", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.Single(handler.Requests);
+        Assert.DoesNotContain(FileUrl, handler.Requests);
+        Assert.False(File.Exists(Path.Combine(ModsDirectory(game), FileName)));
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_WhenDependencyTitleLookupFails_FallsBackToProjectId()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        const string dependencyProjectId = "P7dR8mSH";
+        const string dependencyFileName = "fabric-api.jar";
+        const string dependencyUrl = "https://cdn.modrinth.com/data/P7dR8mSH/versions/dep/fabric-api.jar";
+        var rootBytes = Encoding.UTF8.GetBytes("root");
+        var dependencyBytes = Encoding.UTF8.GetBytes("dependency");
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, rootBytes, dependencies: [Dependency(dependencyProjectId)])));
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(dependencyProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version("1.0.0", "release", dependencyFileName, dependencyUrl, dependencyBytes, projectId: dependencyProjectId)));
+        handler.Add(FileUrl, rootBytes);
+        handler.Add(dependencyUrl, dependencyBytes);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game));
+
+        Assert.True(result.Succeeded, result.ErrorMessage);
+        var dependency = Assert.Single(result.Dependencies);
+        Assert.Equal(dependencyProjectId, dependency.Title);
+        Assert.True(File.Exists(Path.Combine(ModsDirectory(game), dependencyFileName)));
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_WhenRequiredDependenciesExceedLimit_FailsWithoutInstallingAnything()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        var rootBytes = Encoding.UTF8.GetBytes("root");
+        const int limit = 16;
+        var dependencies = Enumerable.Range(0, limit + 1)
+            .Select(index => Dependency($"Dep{index:D6}"))
+            .ToArray();
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, rootBytes, dependencies: dependencies)));
+        for (var index = 0; index < limit; index++)
+        {
+            var projectId = $"Dep{index:D6}";
+            var fileName = $"dep-{index}.jar";
+            var url = $"https://cdn.modrinth.com/data/{projectId}/versions/v/dep-{index}.jar";
+            handler.AddText(ProjectUrl(projectId), ProjectTitleJson($"Dependency {index}"));
+            handler.AddText(
+                Canon(ModrinthService.BuildVersionsUrl(projectId, McVersion, GameLoaderKind.Fabric)),
+                VersionsJson(Version("1.0.0", "release", fileName, url, Encoding.UTF8.GetBytes($"dep-{index}"), projectId: projectId)));
+            handler.Add(url, Encoding.UTF8.GetBytes($"dep-{index}"));
+        }
+        handler.Add(FileUrl, rootBytes);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains($"必需依赖数量超过上限（{limit} 个）", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain(FileUrl, handler.Requests);
+        Assert.False(File.Exists(Path.Combine(ModsDirectory(game), FileName)));
+        Assert.False(Directory.Exists(ModsDirectory(game)) && Directory.EnumerateFiles(ModsDirectory(game)).Any());
+    }
+
+    [Fact]
+    public async Task InstallLatestAsync_WhenDependencyDepthExceedsLimit_FailsWithoutInstallingAnything()
+    {
+        using var temp = new TempDirectory();
+        var game = CreateGame(temp);
+        var (service, handler) = CreateServices();
+        var rootBytes = Encoding.UTF8.GetBytes("root");
+        var nodeIds = Enumerable.Range(1, 9).Select(index => $"Node{index:D4}").ToArray();
+        handler.AddText(
+            Canon(ModrinthService.BuildVersionsUrl(ProjectId, McVersion, GameLoaderKind.Fabric)),
+            VersionsJson(Version(ReleaseVersionNumber, "release", FileName, FileUrl, rootBytes, dependencies: [Dependency(nodeIds[0])])));
+        for (var index = 0; index < nodeIds.Length - 1; index++)
+        {
+            var projectId = nodeIds[index];
+            var fileName = $"node-{index}.jar";
+            var url = $"https://cdn.modrinth.com/data/{projectId}/versions/v/{fileName}";
+            handler.AddText(ProjectUrl(projectId), ProjectTitleJson($"Node {index}"));
+            handler.AddText(
+                Canon(ModrinthService.BuildVersionsUrl(projectId, McVersion, GameLoaderKind.Fabric)),
+                VersionsJson(Version("1.0.0", "release", fileName, url, Encoding.UTF8.GetBytes($"node-{index}"), projectId: projectId, dependencies: [Dependency(nodeIds[index + 1])])));
+            handler.Add(url, Encoding.UTF8.GetBytes($"node-{index}"));
+        }
+        handler.Add(FileUrl, rootBytes);
+
+        var result = await service.InstallLatestAsync(CreateInstallRequest(game));
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("必需依赖层级超过上限（8 层）", result.ErrorMessage, StringComparison.Ordinal);
+        Assert.DoesNotContain(FileUrl, handler.Requests);
+        Assert.False(File.Exists(Path.Combine(ModsDirectory(game), FileName)));
+        Assert.False(Directory.Exists(ModsDirectory(game)) && Directory.EnumerateFiles(ModsDirectory(game)).Any());
     }
 
     [Fact]

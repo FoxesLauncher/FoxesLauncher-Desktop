@@ -352,7 +352,7 @@ public sealed partial class HomePageViewModel : PageViewModelBase
         : "当前版本未识别到受支持的 mod 加载器（Fabric / Quilt / Forge / NeoForge）；原版或其它加载器实例无法按加载器筛选并安装 Modrinth mod。";
 
     public string ModrinthFilterHint => SelectedVersion is { IsBroken: false } selected && IsSupportedModrinthLoader(selected.Version.Loader)
-        ? $"筛选条件：{selected.LoaderLabel} · Minecraft {selected.Version.MinecraftVersion}；安装到 versions/{selected.Id}/mods；不会自动安装依赖 mod，也不会覆盖同名文件。"
+        ? $"筛选条件：{selected.LoaderLabel} · Minecraft {selected.Version.MinecraftVersion}；安装到 versions/{selected.Id}/mods；会自动安装必需依赖（不安装可选/嵌入依赖），不会覆盖同名文件。"
         : string.Empty;
 
     public string ModrinthSearchButtonText => IsSearchingModrinth ? "搜索中…" : "搜索";
@@ -935,24 +935,50 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             if (!result.Succeeded)
             {
                 var message = result.ErrorMessage ?? "安装 mod 失败。";
-                SetModrinthMessage($"安装 {item.Title} 失败：{message}", isError: true);
+                var installedDependencies = result.Dependencies.Where(dependency => dependency.Succeeded).ToList();
+                var dependencyNote = installedDependencies.Count == 0
+                    ? string.Empty
+                    : " 已安装的必需依赖：" + string.Join("、", installedDependencies.Select(dependency => dependency.AlreadyInstalled
+                        ? $"{dependency.Title}（已存在）"
+                        : $"{dependency.Title} {dependency.VersionNumber}")) + "。";
+                SetModrinthMessage($"安装 {item.Title} 失败：{message}{dependencyNote}", isError: true);
                 AddLog($"安装 Modrinth mod 失败：{item.Title}：{message}", isError: true);
                 SetStatus("安装 mod 失败：" + message, HomeStatusTone.Error);
+                if (installedDependencies.Count > 0)
+                {
+                    // 根 mod 失败或某个依赖失败时，之前已成功安装的依赖仍保留；刷新列表与数量以反映磁盘状态。
+                    await ReloadModsAsync();
+                    await RefreshModsCountAsync(version.Id);
+                }
                 return;
             }
 
             item.IsInstalled = true;
+            var dependencySummary = BuildModrinthDependencySummary(result.Dependencies);
             var summary = result.AlreadyInstalled
                 ? $"mods 目录中已存在相同文件 {result.FileName}，未重复下载。"
                 : $"已安装 {item.Title} {result.VersionNumber}（{result.FileName}，{FormatModByteSize(result.BytesDownloaded)}）。";
-            SetModrinthMessage(summary + " 不会自动安装依赖 mod，请按 mod 说明另行安装依赖。", isError: false);
-            AddLog(result.AlreadyInstalled
-                ? $"Modrinth：{item.Title} 已存在相同文件 {result.FileName}，跳过下载。"
-                : $"已从 Modrinth 安装 mod：{item.Title} {result.VersionNumber}（{result.FileName}，{result.BytesDownloaded} 字节）。");
+            SetModrinthMessage(summary + dependencySummary, isError: false);
+            if (result.AlreadyInstalled)
+                AddLog($"Modrinth：{item.Title} 已存在相同文件 {result.FileName}，跳过下载。");
+            else
+                AddLog($"已从 Modrinth 安装 mod：{item.Title} {result.VersionNumber}（{result.FileName}，{result.BytesDownloaded} 字节）。");
+            foreach (var dependency in result.Dependencies)
+            {
+                AddLog(dependency.AlreadyInstalled
+                    ? $"Modrinth 必需依赖 {dependency.Title} 已存在，跳过下载：{dependency.FileName}。"
+                    : $"已从 Modrinth 安装必需依赖：{dependency.Title} {dependency.VersionNumber}（{dependency.FileName}）。");
+            }
+
+            var dependencyCount = result.Dependencies.Count;
             SetStatus(
                 result.AlreadyInstalled
-                    ? $"mod {item.Title} 已存在，未重复下载。"
-                    : $"已安装 mod：{item.Title} {result.VersionNumber}。",
+                    ? (dependencyCount > 0
+                        ? $"mod {item.Title} 已存在；必需依赖 {dependencyCount} 个已就绪。"
+                        : $"mod {item.Title} 已存在，未重复下载。")
+                    : (dependencyCount > 0
+                        ? $"已安装 mod：{item.Title} {result.VersionNumber}（含 {dependencyCount} 个必需依赖）。"
+                        : $"已安装 mod：{item.Title} {result.VersionNumber}。"),
                 HomeStatusTone.Success);
             await ReloadModsAsync();
             await RefreshModsCountAsync(version.Id);
@@ -970,6 +996,17 @@ public sealed partial class HomePageViewModel : PageViewModelBase
             item.IsInstalling = false;
             IsInstallingModrinthMod = false;
         }
+    }
+
+    private static string BuildModrinthDependencySummary(IReadOnlyList<ModDependencyInstallResult> dependencies)
+    {
+        if (dependencies.Count == 0)
+            return string.Empty;
+
+        var parts = dependencies.Select(dependency => dependency.AlreadyInstalled
+            ? $"{dependency.Title}（已存在）"
+            : $"{dependency.Title} {dependency.VersionNumber}");
+        return " 必需依赖：" + string.Join("、", parts) + "；可选/嵌入依赖不会自动安装，请按 mod 说明处理。";
     }
 
     private void SetModrinthMessage(string message, bool isError)
